@@ -544,20 +544,31 @@ func (f *fleet) move(ctx context.Context, req cli.MoveRequest, names []string) (
 }
 
 // Clean cleans this peer only: what other peers keep is theirs to clean. A Job
-// this peer does not hold is looked up, to say where it is and how to clean it
-// there.
+// this peer does not hold is looked up, to say where it is and what to do: clean
+// it there when it is over, stop it first when it is still active. If the peers
+// that might hold it did not answer, that is the error, not a plain not-found.
 func (f *fleet) Clean(ctx context.Context, id string, force bool) (cli.JobView, error) {
 	v, err := f.local.Clean(ctx, id, force)
 	if codeOf(err) != domain.CodeNotFound {
 		return v, err
 	}
 	o, locErr := f.locate(ctx, id)
+	if codeOf(locErr) == domain.CodePeerNoAnswer {
+		return v, locErr
+	}
 	if locErr != nil || o.peer == nil {
 		return v, err
 	}
-	return v, domain.NewError(domain.CodeNotFound, fmt.Sprintf(
-		"job %s is not on this peer: it is on %s (%s). Clean it there: ssh %s %s clean %s",
-		id, o.peer.Name, o.view.State, o.peer.Host, cmp.Or(o.peer.Cflk, discovery.DefaultCflk), id), nil)
+	where := fmt.Sprintf("job %s is not on this peer: it is on %s (%s). ", id, o.peer.Name, o.view.State)
+	cflk := cmp.Or(o.peer.Cflk, discovery.DefaultCflk)
+	switch job.State(o.view.State) {
+	case job.Moved, job.Done, job.Stopped:
+		return v, domain.NewError(domain.CodeNotFound, where+fmt.Sprintf(
+			"Clean it there: ssh %s %s clean %s", o.peer.Host, cflk, id), nil)
+	default:
+		return v, domain.NewError(domain.CodeNotFound, where+fmt.Sprintf(
+			"It is still active there: stop it first (ssh %s %s stop %s), then clean it", o.peer.Host, cflk, id), nil)
+	}
 }
 
 func (f *fleet) Send(ctx context.Context, id, text string) (cli.JobView, error) {

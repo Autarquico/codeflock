@@ -147,12 +147,12 @@ func toolError(e *domain.Error) *sdk.CallToolResult {
 	}
 }
 
-// cleanText drops control characters (a newline or an escape sequence has no
-// place in an error line) and cuts the text to maxErrorText runes.
+// cleanText drops control and format characters (a newline, an escape sequence
+// or a bidi or zero-width mark has no place in an error line) and cuts the text to maxErrorText runes.
 func cleanText(s string) string {
 	runes := make([]rune, 0, min(len(s), maxErrorText))
 	for _, r := range s {
-		if unicode.IsControl(r) {
+		if unicode.IsControl(r) || unicode.Is(unicode.Cf, r) {
 			continue
 		}
 		if len(runes) == maxErrorText {

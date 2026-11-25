@@ -390,8 +390,8 @@ func register(ctx context.Context, res *mcpInstall, run execCommand, c mcpClient
 	case c.scoped && effectiveScope(current) != "" && effectiveScope(current) != scope:
 		effective := effectiveScope(current)
 		return domain.NewError(domain.CodeInvalidRequest, fmt.Sprintf("the server called %s that %s uses comes from the %s scope, not from %s: "+
-			"nothing was changed; run `%s` and then this again, or use --scope %s", mcpServerName, c.name, effective, scope,
-			strings.Join(c.removeArgs(effective), " "), effective), nil)
+			"nothing was changed; run `%s` and then this again", mcpServerName, c.name, effective, scope,
+			strings.Join(c.removeArgs(effective), " ")), nil)
 	case !replaceable(current):
 		command, args, _ := registration(current)
 		return domain.NewError(domain.CodeInvalidRequest, fmt.Sprintf("%s already has a server called %s that cflk cannot replace without losing settings (%s): "+

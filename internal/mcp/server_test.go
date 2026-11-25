@@ -349,3 +349,12 @@ func TestMoveAndPullRejectWhatTheCLIRejects(t *testing.T) {
 		t.Errorf("an invalid request reached the peer: %+v %+v", f.moves, f.pulls)
 	}
 }
+
+func TestErrorTextReachesTheModelWithoutBidiOrZeroWidthCharacters(t *testing.T) {
+	hostile := domain.NewError(domain.CodePeerUnreachable, "mac\u200b-mini: \u202eknil\u2066 down", map[string]any{"cause": "a\u200db"})
+	s := connect(t, mcp.Write, &fakeJobs{attach: hostile})
+	got := structured(t, call(t, s, "jobs_attach", map[string]any{"job": "job-0000000001"}))
+	if got["message"] != "mac-mini: knil down" || got["details"].(map[string]any)["cause"] != "ab" {
+		t.Errorf("format characters survive: %q", got)
+	}
+}

@@ -10,6 +10,7 @@ import (
 	"github.com/Autarquico/codeflock/internal/cli"
 	"github.com/Autarquico/codeflock/internal/domain"
 	"github.com/Autarquico/codeflock/internal/peer/job"
+	"github.com/Autarquico/codeflock/internal/peer/wire"
 	"github.com/Autarquico/codeflock/internal/testutil/fakeharness"
 )
 
@@ -76,8 +77,8 @@ func TestCleanOfAJobThatLivesOnAnotherPeerSaysWhereItIsAndHowToCleanIt(t *testin
 	v := n.delegated(t, "mini")
 	_, err := n.fleet("laptop").Clean(t.Context(), v.ID, false)
 	requireCode(t, err, domain.CodeNotFound)
-	if !strings.Contains(err.Error(), "mini") || !strings.Contains(err.Error(), "clean "+v.ID) {
-		t.Fatalf("the error does not say where or how: %v", err)
+	if !strings.Contains(err.Error(), "mini") || !strings.Contains(err.Error(), "stop "+v.ID) || strings.Contains(err.Error(), "Clean it there") {
+		t.Fatalf("a running Job must be stopped first: %v", err)
 	}
 	if got := n.record(t, "mini", v.ID); got.State == job.Done {
 		t.Fatal("a remote clean must not purge")
@@ -129,4 +130,22 @@ func TestHideMovedKeepsThePointerNobodyConfirmedAndFollowsChains(t *testing.T) {
 			t.Fatalf("got %+v", got)
 		}
 	})
+}
+
+func TestCleanOfAJobWhosePeersDidNotAnswerKeepsThatError(t *testing.T) {
+	n := newMoveNet(t, []fakeharness.Step{neverEnds}, "laptop", "mini")
+	v := n.delegated(t, "mini")
+	n.cutNext("mini", wire.OpShow, false)
+	_, err := n.fleet("laptop").Clean(t.Context(), v.ID, false)
+	requireCode(t, err, domain.CodePeerNoAnswer)
+}
+
+func TestCleanOfAFinishedJobOnAnotherPeerSaysToCleanItThere(t *testing.T) {
+	n := newMoveNet(t, []fakeharness.Step{neverEnds}, "laptop", "mini")
+	v := n.delegated(t, "mini")
+	n.done(t, "mini", v.ID)
+	_, err := n.fleet("laptop").Clean(t.Context(), v.ID, false)
+	if err == nil || !strings.Contains(err.Error(), "Clean it there: ssh") || !strings.Contains(err.Error(), "clean "+v.ID) {
+		t.Fatalf("a finished Job is cleaned where it is: %v", err)
+	}
 }

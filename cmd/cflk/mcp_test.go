@@ -242,7 +242,7 @@ func TestInstallDoesNotRemoveAServerThatComesFromAnotherScope(t *testing.T) {
 		withFakeClaude(t)
 		f := &fakeTool{registered: claudeGet(scope, "execute")}
 		_, err := installMCP(t.Context(), f.run, claudeClient, "user", mcp.Write, false)
-		if err == nil || verbs(f.calls) != "get" || !strings.Contains(err.Error(), "--scope "+strings.ToLower(scope)) {
+		if err == nil || verbs(f.calls) != "get" || !strings.Contains(err.Error(), "claude mcp remove --scope "+strings.ToLower(scope)+" cflk") || strings.Contains(err.Error(), "or use --scope") {
 			t.Errorf("%s: err %v calls %v", scope, err, verbs(f.calls))
 		}
 	}

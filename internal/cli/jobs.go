@@ -115,7 +115,7 @@ type Jobs interface {
 	Move(ctx context.Context, req MoveRequest) (JobView, error)
 	// Pull moves the Job to this peer, or finishes it here; see PullRequest.
 	Pull(ctx context.Context, req PullRequest) (JobView, error)
-	// Clean deletes what is left of a moved or done Job on this peer.
+	// Clean deletes what is left of a moved, done or stopped Job on this peer.
 	// Clean refuses a Job whose work nothing retrieved, unless force.
 	Clean(ctx context.Context, id string, force bool) (JobView, error)
 	Screen(ctx context.Context, id string) (string, error)
@@ -289,7 +289,7 @@ func newJobCmds(opts Options) []*cobra.Command {
 	pull.Flags().Bool("push", false, "with --finish, also push the branch to origin")
 	pull.Flags().Bool("abort", false, "with --finish, give up a finish that was left unconfirmed: the Job goes back to stopped")
 
-	clean := jobCmd(opts, "clean JOB", "Delete what is left on this peer of a moved or done Job (worktrees, trust, mirror refs)", cobra.ExactArgs(1),
+	clean := jobCmd(opts, "clean JOB", "Delete what is left on this peer of a moved, done or stopped Job (worktrees, trust, mirror refs)", cobra.ExactArgs(1),
 		func(cmd *cobra.Command, jobs Jobs, args []string) error {
 			force, _ := cmd.Flags().GetBool("force")
 			v, err := jobs.Clean(cmd.Context(), args[0], force)
@@ -299,7 +299,7 @@ func newJobCmds(opts Options) []*cobra.Command {
 			return emitJob(cmd, v)
 		})
 
-	clean.Long = `Delete what is left on this peer of a moved or done Job: its worktrees, trust
+	clean.Long = `Delete what is left on this peer of a moved, done or stopped Job: its worktrees, trust
 entries and refs. Without --force it refuses when that would delete work nothing
 else holds:
 
