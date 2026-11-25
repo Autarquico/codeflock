@@ -13,7 +13,7 @@ import (
 // loginShellTimeout bounds the shell asked for its PATH: a profile that hangs
 // must not hold the request that triggered it, and it stays well under the
 // budget the client gives a peer to answer.
-const loginShellTimeout = loginshell.Timeout
+const loginShellTimeout = loginshell.DefaultTimeout
 
 // loginPathTTL is how long the PATH of the login shell is reused: each `cflk
 // peer` is a new process, and a profile can take seconds to run.

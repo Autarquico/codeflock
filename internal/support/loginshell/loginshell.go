@@ -15,9 +15,12 @@ import (
 	"time"
 )
 
-// Timeout bounds the shell: a profile that hangs must not hold the request that
+// DefaultTimeout bounds the shell: a profile that hangs must not hold the request that
 // triggered it.
-const Timeout = time.Second
+const DefaultTimeout = time.Second
+
+// Timeout is DefaultTimeout; only this package's tests lengthen it.
+var Timeout = DefaultTimeout
 
 // pipeGrace is how long after the shell is killed its output is still waited
 // for: a descendant that kept the pipe must not hold the probe past its deadline.
