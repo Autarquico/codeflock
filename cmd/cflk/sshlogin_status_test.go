@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/Autarquico/codeflock/internal/peer/wire"
 )
@@ -117,5 +118,39 @@ func TestACredentialInTheEnvironmentKeepsClaudeAvailable(t *testing.T) {
 	t.Setenv("ANTHROPIC_API_KEY", "set")
 	if p := loginProblem("claude"); p != "" {
 		t.Errorf("a key is set: %q", p)
+	}
+}
+
+func TestACredentialInTheEnvironmentBeatsARememberedRejection(t *testing.T) {
+	t.Setenv("SSH_CONNECTION", "")
+	fakeStatus(t, []byte(`{"loggedIn":false}`), nil)
+	if p := loginProblem("claude"); p == "" {
+		t.Fatal("a closed login is a problem")
+	}
+	t.Setenv("ANTHROPIC_API_KEY", "set")
+	if p := loginProblem("claude"); p != "" {
+		t.Errorf("a key is set, the remembered rejection does not count: %q", p)
+	}
+}
+
+func TestAVerdictFromTheFutureOrAnotherConfigDirIsNotReused(t *testing.T) {
+	t.Setenv("SSH_CONNECTION", "")
+	t.Setenv("CLAUDE_CONFIG_DIR", "")
+	fakeStatus(t, []byte(`{"loggedIn":false}`), nil)
+	if p := loginProblem("claude"); p == "" {
+		t.Fatal("a closed login is a problem")
+	}
+	claudeAuthStatus = func(context.Context) ([]byte, error) { return []byte(`{"loggedIn":true}`), nil }
+	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
+	if p := loginProblem("claude"); p != "" {
+		t.Errorf("another config directory has its own verdict: %q", p)
+	}
+	t.Setenv("CLAUDE_CONFIG_DIR", "")
+	future := time.Now().Add(24 * time.Hour)
+	if err := os.Chtimes(claudeVerdictFile(), future, future); err != nil {
+		t.Fatal(err)
+	}
+	if p := loginProblem("claude"); p != "" {
+		t.Errorf("a verdict dated in the future is asked again: %q", p)
 	}
 }

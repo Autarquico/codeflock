@@ -112,13 +112,14 @@ func CheckLogin(ctx context.Context, run AuthStatusRunner, now time.Time) (Login
 		return LoginUnverified, ""
 	}
 	state, reason := ParseAuthStatus(out, now)
-	if state == LoginRejected && credentialInEnv() {
+	if state == LoginRejected && CredentialInEnv() {
 		return LoginUnverified, ""
 	}
 	return state, reason
 }
 
-func credentialInEnv() bool {
+// CredentialInEnv is whether a token or key that gives a Job its login is set.
+func CredentialInEnv() bool {
 	for _, name := range credentialEnv {
 		if os.Getenv(name) != "" {
 			return true

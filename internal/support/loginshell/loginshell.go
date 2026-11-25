@@ -10,6 +10,7 @@ import (
 	"os/exec"
 	"os/user"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"syscall"
 	"time"
@@ -27,7 +28,16 @@ var Timeout = DefaultTimeout
 const pipeGrace = 200 * time.Millisecond
 
 // SSHDPath is the PATH sshd gives the command it runs.
-const SSHDPath = "/usr/bin:/bin:/usr/sbin:/sbin"
+var SSHDPath = sshdPath(runtime.GOOS)
+
+// sshdPath is the PATH sshd gives a command: OpenSSH's default on macOS, and
+// with /usr/local/bin first as the Linux distributions build it.
+func sshdPath(goos string) string {
+	if goos == "linux" {
+		return "/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
+	}
+	return "/usr/bin:/bin:/usr/sbin:/sbin"
+}
 
 const (
 	begin = "__CFLK_PATH__"
@@ -50,7 +60,11 @@ func SSHDEnv(shell string) []string {
 		}
 		name = u.Username
 	}
-	return []string{"HOME=" + home, "USER=" + name, "LOGNAME=" + name, "SHELL=" + shell, "PATH=" + SSHDPath}
+	// SSH_CLIENT is what makes bash read ~/.bashrc for a command over ssh.
+	return []string{
+		"HOME=" + home, "USER=" + name, "LOGNAME=" + name, "SHELL=" + shell, "PATH=" + SSHDPath,
+		"SSH_CLIENT=127.0.0.1 0 22",
+	}
 }
 
 // Path is the PATH that `shell <args>` ("-c", "-lc") has, or empty if it cannot

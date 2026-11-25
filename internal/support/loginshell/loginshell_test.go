@@ -32,7 +32,7 @@ func TestTheSSHDEnvironmentHidesThePathOfThisProcess(t *testing.T) {
 		t.Errorf("PATH = %q, want the sshd default %q", got, loginshell.SSHDPath)
 	}
 	env := strings.Join(loginshell.SSHDEnv(shell), "\n")
-	for _, key := range []string{"HOME=", "USER=", "LOGNAME=", "SHELL=" + shell} {
+	for _, key := range []string{"HOME=", "USER=", "LOGNAME=", "SHELL=" + shell, "SSH_CLIENT="} {
 		if !strings.Contains(env, key) {
 			t.Errorf("sshd environment lacks %s", key)
 		}

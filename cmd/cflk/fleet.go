@@ -565,9 +565,12 @@ func (f *fleet) Clean(ctx context.Context, id string, force bool) (cli.JobView, 
 	case job.Moved, job.Done, job.Stopped:
 		return v, domain.NewError(domain.CodeNotFound, where+fmt.Sprintf(
 			"Clean it there: ssh %s %s clean %s", o.peer.Host, cflk, id), nil)
-	default:
+	case job.Running, job.Waiting:
 		return v, domain.NewError(domain.CodeNotFound, where+fmt.Sprintf(
 			"It is still active there: stop it first (ssh %s %s stop %s), then clean it", o.peer.Host, cflk, id), nil)
+	default:
+		return v, domain.NewError(domain.CodeNotFound, where+fmt.Sprintf(
+			"clean takes a Job that is moved, done or stopped; see it with: ssh %s %s show %s", o.peer.Host, cflk, id), nil)
 	}
 }
 

@@ -149,3 +149,17 @@ func TestCleanOfAFinishedJobOnAnotherPeerSaysToCleanItThere(t *testing.T) {
 		t.Fatalf("a finished Job is cleaned where it is: %v", err)
 	}
 }
+
+func TestCleanOfALostJobOnAnotherPeerDoesNotSayItIsActive(t *testing.T) {
+	n := newMoveNet(t, []fakeharness.Step{neverEnds}, "laptop", "mini")
+	v := n.delegated(t, "mini")
+	n.done(t, "mini", v.ID)
+	p, _ := n.peers["mini"].open()
+	if err := p.store.WithLock(v.ID, func(j *job.Job) error { j.State = job.Lost; return nil }); err != nil {
+		t.Fatal(err)
+	}
+	_, err := n.fleet("laptop").Clean(t.Context(), v.ID, false)
+	if err == nil || strings.Contains(err.Error(), "still active") || !strings.Contains(err.Error(), "show "+v.ID) {
+		t.Fatalf("a lost Job is not active: %v", err)
+	}
+}

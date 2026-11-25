@@ -2,6 +2,8 @@ package main
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -55,10 +57,10 @@ var claudeAuthStatus claude.AuthStatusRunner = claude.RunAuthStatus
 // is closed or expired, or "" if it is active or cannot be told. Only a verdict
 // is remembered: a probe that failed or timed out is asked again next time.
 func claudeLoginProblem(ctx context.Context) string {
-	file := ""
-	if cache, err := os.UserCacheDir(); err == nil {
-		file = filepath.Join(cache, cacheDirName, "claude-login")
+	if claude.CredentialInEnv() {
+		return ""
 	}
+	file := claudeVerdictFile()
 	if problem, ok := readVerdict(file); ok {
 		return problem
 	}
@@ -75,13 +77,29 @@ func claudeLoginProblem(ctx context.Context) string {
 	return problem
 }
 
+// claudeVerdictFile is where the verdict is remembered, one per config
+// directory: CLAUDE_CONFIG_DIR changes what the CLI reads. Empty if there is no
+// cache directory.
+func claudeVerdictFile() string {
+	cache, err := os.UserCacheDir()
+	if err != nil {
+		return ""
+	}
+	sum := sha256.Sum256([]byte(os.Getenv("CLAUDE_CONFIG_DIR")))
+	return filepath.Join(cache, cacheDirName, "claude-login-"+hex.EncodeToString(sum[:6]))
+}
+
 // readVerdict is the problem remembered in file, if it is recent enough.
 func readVerdict(file string) (problem string, ok bool) {
 	if file == "" {
 		return "", false
 	}
 	info, err := os.Stat(file)
-	if err != nil || time.Since(info.ModTime()) >= claudeVerdictTTL {
+	if err != nil {
+		return "", false
+	}
+	// A file from the future (a clock set back) is as unknown as an old one.
+	if age := time.Since(info.ModTime()); age < 0 || age >= claudeVerdictTTL {
 		return "", false
 	}
 	data, err := os.ReadFile(file) //nolint:gosec // our own cache file
