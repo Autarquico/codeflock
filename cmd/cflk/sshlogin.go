@@ -1,10 +1,13 @@
 package main
 
 import (
+	"context"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
+	"time"
 
 	"github.com/Autarquico/codeflock/internal/adapters/harness/claude"
 	"github.com/Autarquico/codeflock/internal/domain"
@@ -19,8 +22,48 @@ import (
 // environment ssh sessions read works, as do ANTHROPIC_API_KEY and a
 // .credentials.json in ~/.claude or CLAUDE_CONFIG_DIR. `claude auth login` run
 // over ssh is not enough: it still writes to the keychain when it can.
+//
+// Past that, `claude auth status` has the last word, but only a login it reports
+// closed or expired is a problem: a probe that fails or times out proves nothing
+// (see claudeLoginProblem), so it never takes away a harness that may well work.
 func loginProblem(harness string) string {
-	if harnessIDs[harness] != claude.ID || !overSSH() || runtime.GOOS != "darwin" ||
+	if harnessIDs[harness] != claude.ID {
+		return ""
+	}
+	if p := keychainProblem(); p != "" {
+		return p
+	}
+	return claudeLoginProblem()
+}
+
+// claudeLoginProblem is the reason `claude auth status` gives for a login that
+// is closed or expired, or "" if it is active or cannot be told.
+func claudeLoginProblem() string {
+	ctx, cancel := context.WithTimeout(context.Background(), claudeStatusTimeout)
+	defer cancel()
+	// A non-zero exit still prints its verdict: what counts is whether the
+	// answer arrived in time and can be read.
+	out, _ := claudeAuthStatus(ctx)
+	if ctx.Err() != nil {
+		return ""
+	}
+	if state, reason := claude.ParseAuthStatus(out, time.Now()); state == claude.LoginRejected {
+		return reason + "; ejecuta `claude auth login` en esta máquina"
+	}
+	return ""
+}
+
+// claudeStatusTimeout bounds the probe: Hello asks it once per peer.
+const claudeStatusTimeout = 3 * time.Second
+
+// claudeAuthStatus runs `claude auth status`; a seam of the tests.
+var claudeAuthStatus = func(ctx context.Context) ([]byte, error) {
+	argv := claude.AuthStatusArgv
+	return exec.CommandContext(ctx, argv[0], argv[1:]...).Output() //nolint:gosec // a fixed command
+}
+
+func keychainProblem() string {
+	if !overSSH() || runtime.GOOS != "darwin" ||
 		os.Getenv("CLAUDE_CODE_OAUTH_TOKEN") != "" || os.Getenv("ANTHROPIC_API_KEY") != "" {
 		return ""
 	}

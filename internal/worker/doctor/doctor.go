@@ -12,6 +12,7 @@ import (
 	"runtime"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/Autarquico/codeflock/internal/adapters/harness"
 	"github.com/Autarquico/codeflock/internal/adapters/harness/claude"
@@ -39,7 +40,10 @@ type Component struct {
 // ClaudeKeychainItem is where Claude Code keeps its login on macOS.
 const ClaudeKeychainItem = "Claude Code-credentials"
 
-// loginCommands is what a person runs, on the Worker, to log in to a harness.
+// authProbeTimeout bounds `claude auth status`: Hello asks for it once per peer.
+const authProbeTimeout = 5 * time.Second
+
+// loginCommands is what a person runs, on the machine, to log in to a harness.
 var loginCommands = map[string]string{claude.ID: "claude login", "codex": "codex login"}
 
 // globalAuth is a harness that keeps its login in a file of the host.
@@ -66,6 +70,13 @@ type Options struct {
 	RuntimeName string
 	// Disk measures the filesystem of dir; nil is sysinfo.DiskOf.
 	Disk func(dir string) (sysinfo.Disk, error)
+	// ShellPath is the PATH the shell that ssh starts has, run with args ("-c" is
+	// what `ssh host cmd` runs, "-lc" a login shell); empty if it cannot be known.
+	// Nil asks $SHELL.
+	ShellPath func(ctx context.Context, args string) string
+	// ToolDir is the directory of the cflk binary, which a peer must find in that
+	// PATH; empty is the one of this executable.
+	ToolDir string
 	// GOOS is the platform, for the checks that depend on it; empty is this one.
 	GOOS string
 	// RuntimeIsolated says the runtime confines the Runs (a container, a VM).
@@ -114,6 +125,9 @@ func New(o Options) *Doctor {
 // Check runs every check; what it returns is fit for a terminal (Clean).
 func (d *Doctor) Check(ctx context.Context) []Component {
 	out := []Component{d.runtime(ctx), d.git(ctx), d.disk()}
+	if c, warn := d.sshPath(ctx); warn {
+		out = append(out, c)
+	}
 	for _, a := range d.o.Adapters {
 		out = append(out, d.harness(ctx, a)...)
 	}
@@ -260,7 +274,7 @@ func (d *Doctor) isolation(a harness.Adapter) (Component, bool) {
 	return Component{
 		Name: "isolation:" + a.ID(), Status: ComponentWarn,
 		Message: strings.Join(reasons, "; "),
-		Action:  "usa un Worker dedicado o un runtime aislado para " + a.ID() + " en " + d.o.Worker,
+		Action:  "usa una máquina dedicada o un runtime aislado para " + a.ID() + " en " + d.o.Worker,
 	}, true
 }
 
@@ -276,13 +290,19 @@ func (d *Doctor) hostConfigBypasses(a harness.Adapter) bool {
 // auth says whether a login is there, never what it is.
 func (d *Doctor) auth(ctx context.Context, a harness.Adapter) Component {
 	name := "auth:" + a.ID()
+	present := ""
 	if a.ID() == claude.ID && d.hasKeychainLogin(ctx) {
-		return ok(name, "login de Claude Code presente")
-	}
-	if auth, isAuth := a.(globalAuth); isAuth {
+		present = "login de Claude Code presente"
+	} else if auth, isAuth := a.(globalAuth); isAuth {
 		if _, err := os.Stat(auth.GlobalAuth(d.o.Host)); err == nil {
-			return ok(name, "login presente")
+			present = "login presente"
 		}
+	}
+	if present != "" {
+		if a.ID() == claude.ID {
+			return d.claudeLogin(ctx, name, present)
+		}
+		return ok(name, present)
 	}
 	login := loginCommands[a.ID()]
 	if login == "" {
@@ -292,6 +312,34 @@ func (d *Doctor) auth(ctx context.Context, a harness.Adapter) Component {
 		Name: name, Status: ComponentFail, Message: "sin login de " + a.ID(),
 		Action: login + " en " + d.o.Worker,
 	}
+}
+
+// claudeLogin refines a login that is there with what `claude auth status`
+// says. Only the CLI's own verdict that the login is closed or expired fails;
+// when it cannot be asked, or does not answer in time, the login stays present
+// and the message says its validity was not verified. The check is local to the
+// CLI: it never proves that the service accepts the login.
+func (d *Doctor) claudeLogin(ctx context.Context, name, present string) Component {
+	ctx, cancel := context.WithTimeout(ctx, authProbeTimeout)
+	defer cancel()
+	res, err := d.o.Host.Run(ctx, harness.Cmd{Argv: claude.AuthStatusArgv})
+	switch {
+	case errors.Is(ctx.Err(), context.DeadlineExceeded), errors.Is(err, context.DeadlineExceeded):
+		return ok(name, present+"; validez sin verificar (claude auth status no respondió a tiempo)")
+	case err != nil:
+		return ok(name, present+"; validez sin verificar (no se pudo ejecutar claude auth status)")
+	}
+	state, reason := claude.ParseAuthStatus(res.Stdout, time.Now())
+	switch state {
+	case claude.LoginRejected:
+		return Component{
+			Name: name, Status: ComponentFail, Message: reason,
+			Action: loginCommands[claude.ID] + " en " + d.o.Worker,
+		}
+	case claude.LoginPresent:
+		return ok(name, present+"; vigente según claude auth status (validez en el servicio sin verificar)")
+	}
+	return ok(name, present+"; validez sin verificar (claude auth status no dio un veredicto)")
 }
 
 // hasKeychainLogin asks the macOS Keychain whether the item exists. Without -w
