@@ -203,27 +203,53 @@ func (f *fleet) List(ctx context.Context, only string) (cli.JobList, error) {
 			list.Jobs = append(list.Jobs, cli.JobView(v))
 		}
 	}
-	list.Jobs = hideMoved(list.Jobs, list.Unreachable)
+	answered := map[string]bool{}
+	if wantLocal {
+		if self, err := f.selfName(); err == nil {
+			answered[self] = true
+		}
+	}
+	for _, r := range replies {
+		answered[r.peer.Name] = r.err == nil
+	}
+	list.Jobs = hideMoved(list.Jobs, answered)
 	return list, nil
 }
 
-// hideMoved leaves out the record of a Job that moved when the peer that has it
-// now is listed too: one row per Job. If that peer did not answer, the record
-// stays and says where the Job went and that nobody confirmed it.
-func hideMoved(jobs []cli.JobView, unreachable []cli.UnreachablePeer) []cli.JobView {
+// hideMoved leaves out the record of a Job that moved when it adds nothing: the
+// peer that has the Job now is listed too (one row per Job), or the peer it
+// moved to answered and holds no record of it, because it was cleaned there.
+// A pointer is kept, and says it is unconfirmed, when the peer it names did not
+// answer or was not asked; a chain of moves is followed to its end, so a pointer
+// to a peer that kept only a pointer to nowhere goes too.
+func hideMoved(jobs []cli.JobView, answered map[string]bool) []cli.JobView {
 	live := map[string]bool{}
+	held := map[[2]string]bool{}
 	for _, v := range jobs {
+		held[[2]string{v.Peer, v.ID}] = true
 		if v.State != string(job.Moved) {
 			live[v.ID] = true
+		}
+	}
+	orphan := func(v cli.JobView) bool {
+		return v.State == string(job.Moved) && !live[v.ID] && answered[v.MovedTo] && !held[[2]string{v.MovedTo, v.ID}]
+	}
+	for changed := true; changed; {
+		changed = false
+		for _, v := range jobs {
+			if held[[2]string{v.Peer, v.ID}] && orphan(v) {
+				delete(held, [2]string{v.Peer, v.ID})
+				changed = true
+			}
 		}
 	}
 	out := jobs[:0:0]
 	for _, v := range jobs {
 		if v.State == string(job.Moved) {
-			if live[v.ID] {
+			if live[v.ID] || !held[[2]string{v.Peer, v.ID}] {
 				continue
 			}
-			if slices.ContainsFunc(unreachable, func(u cli.UnreachablePeer) bool { return u.Peer == v.MovedTo }) {
+			if !answered[v.MovedTo] {
 				v.Problem = "in " + v.MovedTo + ", unconfirmed"
 			}
 		}
@@ -517,9 +543,21 @@ func (f *fleet) move(ctx context.Context, req cli.MoveRequest, names []string) (
 	return cli.JobView(*resp.Job), nil
 }
 
-// Clean cleans this peer only: what other peers keep is theirs to clean.
+// Clean cleans this peer only: what other peers keep is theirs to clean. A Job
+// this peer does not hold is looked up, to say where it is and how to clean it
+// there.
 func (f *fleet) Clean(ctx context.Context, id string, force bool) (cli.JobView, error) {
-	return f.local.Clean(ctx, id, force)
+	v, err := f.local.Clean(ctx, id, force)
+	if codeOf(err) != domain.CodeNotFound {
+		return v, err
+	}
+	o, locErr := f.locate(ctx, id)
+	if locErr != nil || o.peer == nil {
+		return v, err
+	}
+	return v, domain.NewError(domain.CodeNotFound, fmt.Sprintf(
+		"job %s is not on this peer: it is on %s (%s). Clean it there: ssh %s %s clean %s",
+		id, o.peer.Name, o.view.State, o.peer.Host, cmp.Or(o.peer.Cflk, discovery.DefaultCflk), id), nil)
 }
 
 func (f *fleet) Send(ctx context.Context, id, text string) (cli.JobView, error) {

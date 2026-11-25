@@ -20,7 +20,7 @@ import (
 // Clean deletes what a Job that is over left on this peer: its worktrees, the
 // trust entries that were written for them, and the refs of its generations, in
 // the repositories of the worktrees and in the mirror. A Job that moved keeps its
-// record, the pointer to where it went; a Job that is done is forgotten whole.
+// record, the pointer to where it went; a Job that is done or stopped is forgotten whole.
 // Branches in the user's repository stay: they are the user's.
 func (l *localJobs) Clean(ctx context.Context, id string, force bool) (cli.JobView, error) {
 	p, err := l.open()
@@ -33,8 +33,8 @@ func (l *localJobs) Clean(ctx context.Context, id string, force bool) (cli.JobVi
 	var out job.Job
 	err = p.store.WithLock(id, func(j *job.Job) error {
 		out = *j
-		if j.State != job.Moved && j.State != job.Done {
-			return domain.NewError(domain.CodeInvalidTransition, fmt.Sprintf("job %s is %s: only a Job that moved or is done can be cleaned", j.ID, j.State), nil)
+		if j.State != job.Moved && j.State != job.Done && j.State != job.Stopped {
+			return domain.NewError(domain.CodeInvalidTransition, fmt.Sprintf("job %s is %s: only a Job that moved, is done or is stopped can be cleaned", j.ID, j.State), nil)
 		}
 		if !force {
 			if err := p.unretrieved(ctx, *j); err != nil {
@@ -44,7 +44,7 @@ func (l *localJobs) Clean(ctx context.Context, id string, force bool) (cli.JobVi
 		if err := p.removeWork(ctx, *j); err != nil {
 			return err
 		}
-		if j.State == job.Done {
+		if j.State != job.Moved {
 			return os.RemoveAll(p.store.Dir(j.ID))
 		}
 		return nil
@@ -58,7 +58,7 @@ func (l *localJobs) Clean(ctx context.Context, id string, force bool) (cli.JobVi
 //   - a worktree has nothing (file, untracked file or staged change) beyond what
 //     was sealed when the Job left it (a Job that ended by itself sealed nothing:
 //     any change at all counts), and
-//   - a Job that ended by itself has every commit of its work in a branch, tag
+//   - a Job that ended by itself, or is stopped, has every commit of its work in a branch, tag
 //     or remote-tracking ref that the clean leaves (the mirror's own cflk/<id>
 //     does not count), or in the commit the Job started from.
 //
@@ -82,7 +82,7 @@ func (p *peer) unretrieved(ctx context.Context, j job.Job) error {
 		if err := changedSince(ctx, wt, sealed); err != nil {
 			return refuseClean(j, wt, err)
 		}
-		if gen == j.Gen && j.State == job.Done && j.Finish == nil {
+		if gen == j.Gen && (j.State == job.Done || j.State == job.Stopped) && j.Finish == nil {
 			if err := p.unpublished(ctx, j, wt); err != nil {
 				return refuseClean(j, wt, err)
 			}
