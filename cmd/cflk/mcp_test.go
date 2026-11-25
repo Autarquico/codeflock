@@ -207,6 +207,67 @@ func TestInstallReplacesARegistrationThatItCanWriteAgain(t *testing.T) {
 	}
 }
 
+// claudeGet is what `claude mcp get cflk` prints for a registration of cflk 0.4.
+func claudeGet(scope, profile string) string {
+	return "cflk:\n  Scope: " + scope + " config\n  Status: ✓ Connected\n  Type: stdio\n  Command: /opt/homebrew/bin/cflk\n" +
+		"  Args: mcp serve --profile " + profile + "\n  Environment:\n\nTo remove this server, run: claude mcp remove \"cflk\" -s user\n"
+}
+
+func TestInstallReplacesTheRegistrationOfCflk04(t *testing.T) {
+	for _, profile := range []string{"read", "execute", "modify"} {
+		withFakeClaude(t)
+		f := &fakeTool{registered: claudeGet("User", profile)}
+		if _, err := installMCP(t.Context(), f.run, claudeClient, "user", mcp.Write, false); err != nil {
+			t.Fatalf("%s: %v", profile, err)
+		}
+		if verbs(f.calls) != "get remove add" || !strings.Contains(f.registered, "--profile write") {
+			t.Errorf("%s: calls %v, now %q", profile, verbs(f.calls), f.registered)
+		}
+	}
+}
+
+func TestInstallPutsBackAProfileOf04WhenTheReplacementFails(t *testing.T) {
+	withFakeClaude(t)
+	f := &fakeTool{registered: claudeGet("User", "execute"), addFails: func(n int) bool { return n == 1 }}
+	if _, err := installMCP(t.Context(), f.run, claudeClient, "user", mcp.Write, false); err == nil || !strings.Contains(err.Error(), "put back") {
+		t.Fatalf("err %v", err)
+	}
+	if !strings.Contains(f.registered, "--profile execute") {
+		t.Errorf("now %q", f.registered)
+	}
+}
+
+func TestInstallDoesNotRemoveAServerThatComesFromAnotherScope(t *testing.T) {
+	for _, scope := range []string{"Local", "Project"} {
+		withFakeClaude(t)
+		f := &fakeTool{registered: claudeGet(scope, "execute")}
+		_, err := installMCP(t.Context(), f.run, claudeClient, "user", mcp.Write, false)
+		if err == nil || verbs(f.calls) != "get" || !strings.Contains(err.Error(), "--scope "+strings.ToLower(scope)) {
+			t.Errorf("%s: err %v calls %v", scope, err, verbs(f.calls))
+		}
+	}
+}
+
+func TestNotFoundRecognisesBothWordings(t *testing.T) {
+	for _, out := range []string{`No MCP server named "cflk"`, "No MCP server found with name: cflk"} {
+		if !notFound([]byte(out)) {
+			t.Errorf("%q", out)
+		}
+	}
+	if notFound([]byte("cannot read config")) {
+		t.Error("an unreadable config is not a missing server")
+	}
+}
+
+func TestProjectScopeRefusesARepositoryThatIsNotTheUsers(t *testing.T) {
+	if os.Getuid() == 0 {
+		t.Skip("root owns everything it can reach")
+	}
+	if ownedByUser("/") || !ownedByUser(t.TempDir()) {
+		t.Error("ownership of / and of a temp dir is the other way round")
+	}
+}
+
 func TestInstallNeverTouchesARegistrationItCannotWriteAgain(t *testing.T) {
 	withFakeClaude(t)
 	for _, other := range []string{
