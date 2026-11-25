@@ -107,8 +107,7 @@ func readVerdict(file string) (problem string, ok bool) {
 }
 
 func keychainProblem() string {
-	if !overSSH() || runtime.GOOS != "darwin" ||
-		os.Getenv("CLAUDE_CODE_OAUTH_TOKEN") != "" || os.Getenv("ANTHROPIC_API_KEY") != "" {
+	if !overSSH() || runtime.GOOS != "darwin" || claude.CredentialInEnv() {
 		return ""
 	}
 	dir := os.Getenv("CLAUDE_CONFIG_DIR")
