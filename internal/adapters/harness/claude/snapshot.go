@@ -293,9 +293,20 @@ func readRegular(r *os.Root, name, shown string, used *budget, trusted func(fs.F
 // readLinkedFile is the content of the regular file the link at abs points to,
 // recorded as p: a CLAUDE.md kept in a dotfiles repository is the usual case, and
 // what travels is its content (the destination gets a regular file). A link that
-// is broken, or ends in anything but a regular file, is an error.
+// is broken, or ends in anything but a regular file, is an error. It is trusted
+// like a linked directory (see readLinked): every directory and link on the way
+// and the file itself belong to this user or root and cannot be written by
+// others, and the file opened is the one that was checked.
 func readLinkedFile(abs, p string, used *budget) (harness.File, error) {
-	resolved, err := filepath.EvalSymlinks(abs)
+	target, err := os.Readlink(abs)
+	if err != nil {
+		return harness.File{}, err
+	}
+	resolved, err := osResolver.resolveFile(p, filepath.Dir(abs), target)
+	if err != nil {
+		return harness.File{}, err
+	}
+	checked, err := os.Lstat(resolved)
 	if err != nil {
 		return harness.File{}, fmt.Errorf("claude-code: %q links to a target that cannot be read", p)
 	}
@@ -304,9 +315,14 @@ func readLinkedFile(abs, p string, used *budget) (harness.File, error) {
 		return harness.File{}, fmt.Errorf("claude-code: %q: %w", p, err)
 	}
 	defer func() { _ = dir.Close() }()
-	f, err := readRegular(dir, filepath.Base(resolved), p, used, nil)
+	f, err := readRegular(dir, filepath.Base(resolved), p, used, func(opened fs.FileInfo) error {
+		if !os.SameFile(checked, opened) { // a link put there since the walk
+			return fmt.Errorf("%q: the linked file changed while it was read (not followed)", p)
+		}
+		return trustedEntry(p, opened)
+	})
 	if err != nil {
-		return harness.File{}, fmt.Errorf("claude-code: %q links to something that is not a regular file: %w", p, err)
+		return harness.File{}, fmt.Errorf("claude-code: %q (link): %w", p, err)
 	}
 	f.Path = p
 	return f, nil
@@ -427,6 +443,17 @@ func (r resolver) owns(fi fs.FileInfo) bool {
 //     so nobody else can have swapped it;
 //   - a final component that is not a directory.
 func (r resolver) resolve(p, dir, target string) (string, error) {
+	return r.walk(p, dir, target, false)
+}
+
+// resolveFile is resolve for a link that leads to a regular file: the same
+// walk, every directory and link crossed judged, and the final component a
+// regular file instead of a directory.
+func (r resolver) resolveFile(p, dir, target string) (string, error) {
+	return r.walk(p, dir, target, true)
+}
+
+func (r resolver) walk(p, dir, target string, wantFile bool) (string, error) {
 	queue := splitPath(target)
 	cur := "/"
 	if !filepath.IsAbs(target) {
@@ -472,9 +499,16 @@ func (r resolver) resolve(p, dir, target string) (string, error) {
 				return "", err
 			}
 			cur = next
+		case wantFile && fi.Mode().IsRegular() && len(queue) == 0:
+			return next, nil
+		case wantFile:
+			return "", fmt.Errorf("%q is a link to something that is not a regular file (not followed)", p)
 		default:
 			return "", fmt.Errorf("%q is a link to something that is not a directory (not followed)", p)
 		}
+	}
+	if wantFile {
+		return "", fmt.Errorf("%q is a link to something that is not a regular file (not followed)", p)
 	}
 	return cur, nil
 }
@@ -502,9 +536,9 @@ func splitPath(p string) []string { return strings.Split(p, "/") }
 func trustedEntry(what string, fi fs.FileInfo) error {
 	switch {
 	case !ownedByUserOrRoot(fi):
-		return fmt.Errorf("%q is owned by another user (a linked directory is not followed)", what)
+		return fmt.Errorf("%q is owned by another user (a link to it is not followed)", what)
 	case fi.Mode().Perm()&0o022 != 0:
-		return fmt.Errorf("%q can be written by others (a linked directory is not followed)", what)
+		return fmt.Errorf("%q can be written by others (a link to it is not followed)", what)
 	}
 	return nil
 }

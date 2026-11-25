@@ -1,0 +1,54 @@
+package loginshell_test
+
+import (
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/Autarquico/codeflock/internal/support/loginshell"
+)
+
+func fakeShell(t *testing.T, script string) string {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "fakesh")
+	if err := os.WriteFile(path, []byte("#!/bin/sh\n"+script+"\n"), 0o700); err != nil { //nolint:gosec // a test script
+		t.Fatal(err)
+	}
+	return path
+}
+
+// The shell that sshd starts does not inherit the PATH of the terminal that
+// runs cflk: a probe that did would never see the directory a .zshrc adds.
+func TestTheSSHDEnvironmentHidesThePathOfThisProcess(t *testing.T) {
+	t.Setenv("PATH", "/terminal-only:/usr/bin")
+	// The fake shell keeps what it inherited, as a real one does until its
+	// startup files change it.
+	shell := fakeShell(t, `printf '\n__CFLK_PATH__%s__CFLK_END__\n' "$PATH"`)
+	if got := loginshell.Path(t.Context(), shell, "-c", nil); !strings.Contains(got, "/terminal-only") {
+		t.Fatalf("a nil env is this process's: %q", got)
+	}
+	if got := loginshell.Path(t.Context(), shell, "-c", loginshell.SSHDEnv(shell)); got != loginshell.SSHDPath {
+		t.Errorf("PATH = %q, want the sshd default %q", got, loginshell.SSHDPath)
+	}
+	env := strings.Join(loginshell.SSHDEnv(shell), "\n")
+	for _, key := range []string{"HOME=", "USER=", "LOGNAME=", "SHELL=" + shell} {
+		if !strings.Contains(env, key) {
+			t.Errorf("sshd environment lacks %s", key)
+		}
+	}
+}
+
+func TestCommandIsWhatTheShellFindsAndTellsNotAskedFromNotFound(t *testing.T) {
+	found := fakeShell(t, `printf '\n__CFLK_PATH__%s__CFLK_END__\n' "/opt/bin/cflk"`)
+	if got, ok := loginshell.Command(t.Context(), found, "-c", nil, "cflk"); !ok || got != "/opt/bin/cflk" {
+		t.Errorf("found = %q, %v", got, ok)
+	}
+	none := fakeShell(t, `printf '\n__CFLK_PATH__%s__CFLK_END__\n' ""`)
+	if got, ok := loginshell.Command(t.Context(), none, "-c", nil, "cflk"); !ok || got != "" {
+		t.Errorf("not found = %q, %v", got, ok)
+	}
+	if _, ok := loginshell.Command(t.Context(), fakeShell(t, "exit 3"), "-c", nil, "cflk"); ok {
+		t.Error("a shell that fails was taken as an answer")
+	}
+}

@@ -3,6 +3,7 @@ package claude_test
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/Autarquico/codeflock/internal/adapters/harness"
@@ -60,6 +61,69 @@ func TestAClaudeMDThatIsABrokenLinkOrNotAFileIsStillAnError(t *testing.T) {
 			}
 			if _, err := (claude.Adapter{}).SnapshotConfig(t.Context(), h, harness.SnapshotOptions{}); err == nil {
 				t.Error("snapshot of a CLAUDE.md that cannot be read succeeded")
+			}
+		})
+	}
+}
+
+func TestALinkedClaudeMDThatIsTooBigSaysSoAndNotThatItIsNotAFile(t *testing.T) {
+	h, _ := linkedMemory(t, func(home string) string {
+		big := filepath.Join(home, "dotfiles", "CLAUDE.md")
+		if err := os.MkdirAll(filepath.Dir(big), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(big, nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Truncate(big, 17<<20); err != nil {
+			t.Fatal(err)
+		}
+		return big
+	})
+	v, err := (claude.Adapter{}).ValidateConfig(t.Context(), h)
+	if err != nil || len(v.Issues) != 1 || !strings.Contains(v.Issues[0].Message, "too big") || strings.Contains(v.Issues[0].Message, "not a regular file") {
+		t.Errorf("validation: %+v, %v", v, err)
+	}
+}
+
+func TestAClaudeMDLinkIsFollowedOnlyThroughWhatOnlyTheUserCanWrite(t *testing.T) {
+	for name, link := range map[string]func(home string) string{
+		"a target others can write": func(home string) string {
+			target := filepath.Join(home, "dotfiles", "CLAUDE.md")
+			if err := os.MkdirAll(filepath.Dir(target), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(target, []byte("x\n"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Chmod(target, 0o666); err != nil { //nolint:gosec // the point of the test
+				t.Fatal(err)
+			}
+			return target
+		},
+		"a directory others can write": func(home string) string {
+			dir := filepath.Join(home, "shared")
+			if err := os.MkdirAll(dir, 0o700); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Chmod(dir, 0o777); err != nil { //nolint:gosec // the point of the test
+				t.Fatal(err)
+			}
+			target := filepath.Join(dir, "CLAUDE.md")
+			if err := os.WriteFile(target, []byte("x\n"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			return target
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			h, _ := linkedMemory(t, link)
+			v, err := (claude.Adapter{}).ValidateConfig(t.Context(), h)
+			if err != nil || len(v.Issues) != 1 || v.Issues[0].Component != claude.MemoryComponent {
+				t.Errorf("validation: %+v, %v", v, err)
+			}
+			if _, err := (claude.Adapter{}).SnapshotConfig(t.Context(), h, harness.SnapshotOptions{}); err == nil {
+				t.Error("snapshot followed an untrusted link")
 			}
 		})
 	}
