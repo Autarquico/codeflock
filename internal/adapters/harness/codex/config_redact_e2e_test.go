@@ -2,14 +2,11 @@ package codex_test
 
 import (
 	"encoding/json"
-	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/Autarquico/codeflock/internal/adapters/harness/codex"
 	"github.com/Autarquico/codeflock/internal/support/redact"
-	"github.com/Autarquico/codeflock/internal/worker/host"
 )
 
 // TestRender_ConfigTomlInAnEventIsRedactedInEveryForm walks a secret from
@@ -31,12 +28,6 @@ func TestRender_ConfigTomlInAnEventIsRedactedInEveryForm(t *testing.T) {
 	h := homeWith(t, map[string]string{"config.toml": cfg.String()})
 	snap := snapshot(t, h, codex.ConfigComponent)
 
-	runDir := t.TempDir()
-	m := host.NewMaterializer(h)
-	mat, err := m.Materialize(t.Context(), codex.Adapter{}, runDir, "", snap)
-	if err != nil {
-		t.Fatalf("Materialize: %v", err)
-	}
 	byRef := map[string][]byte{}
 	var needles []redact.Needle
 	for name, v := range values {
@@ -44,14 +35,7 @@ func TestRender_ConfigTomlInAnEventIsRedactedInEveryForm(t *testing.T) {
 		byRef[ref] = []byte(v)
 		needles = append(needles, redact.Needle{Ref: ref, Value: []byte(v)})
 	}
-	fence := func(_ []string, write func() error) error { return write() }
-	if err := m.Render(runDir, mat, byRef, fence); err != nil {
-		t.Fatalf("Render: %v", err)
-	}
-	rendered, err := os.ReadFile(filepath.Join(host.ConfigDir(runDir), "config.toml")) //nolint:gosec // temporary dir
-	if err != nil {
-		t.Fatal(err)
-	}
+	rendered := renderedConfigToml(t, h, snap, byRef)
 	line, err := json.Marshal(map[string]string{"type": "item.completed", "text": string(rendered)})
 	if err != nil {
 		t.Fatal(err)
