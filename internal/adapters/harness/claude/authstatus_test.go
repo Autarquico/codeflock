@@ -1,6 +1,7 @@
 package claude_test
 
 import (
+	"context"
 	"strings"
 	"testing"
 	"time"
@@ -31,5 +32,34 @@ func TestParseAuthStatus(t *testing.T) {
 				t.Fatalf("got %v %q, want %v containing %q", got, reason, tc.want, tc.reason)
 			}
 		})
+	}
+}
+
+func TestACredentialInTheEnvironmentIsNeverRejected(t *testing.T) {
+	now := time.Date(2026, 11, 25, 12, 0, 0, 0, time.UTC)
+	closed := func(context.Context) ([]byte, error) { return []byte(`{"loggedIn":false}`), nil }
+	t.Setenv("CLAUDE_CODE_OAUTH_TOKEN", "")
+	t.Setenv("ANTHROPIC_API_KEY", "")
+	if got, _ := claude.CheckLogin(t.Context(), closed, now); got != claude.LoginRejected {
+		t.Fatalf("without a credential: %v", got)
+	}
+	for _, name := range []string{"CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_API_KEY"} {
+		t.Setenv(name, "x")
+		if got, reason := claude.CheckLogin(t.Context(), closed, now); got != claude.LoginUnverified || reason != "" {
+			t.Errorf("%s set: %v %q", name, got, reason)
+		}
+		t.Setenv(name, "")
+	}
+}
+
+func TestTheLoginProbeEndsWithItsContext(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	hang := func(ctx context.Context) ([]byte, error) {
+		cancel()
+		<-ctx.Done()
+		return []byte(`{"loggedIn":false}`), ctx.Err()
+	}
+	if got, _ := claude.CheckLogin(ctx, hang, time.Now()); got != claude.LoginUnverified {
+		t.Errorf("an ended probe is no verdict: %v", got)
 	}
 }

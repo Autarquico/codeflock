@@ -214,11 +214,11 @@ func TestClaudeAuth(t *testing.T) {
 		want   string
 		action string
 	}{
-		{name: "nothing", want: doctor.ComponentFail, action: "claude login en box"},
+		{name: "nothing", want: doctor.ComponentFail, action: "claude auth login en box"},
 		{name: "credentials file", want: doctor.ComponentOK, setup: func(t *testing.T, h *host) { login(t, h) }},
 		{name: "keychain on macOS", goos: "darwin", want: doctor.ComponentOK, setup: func(_ *testing.T, h *host) { h.commands["security"] = 0 }},
-		{name: "no keychain item on macOS", goos: "darwin", want: doctor.ComponentFail, setup: func(_ *testing.T, h *host) { h.commands["security"] = 44 }, action: "claude login en box"},
-		{name: "keychain is not asked on linux", goos: "linux", want: doctor.ComponentFail, setup: func(_ *testing.T, h *host) { h.commands["security"] = 0 }, action: "claude login en box"},
+		{name: "no keychain item on macOS", goos: "darwin", want: doctor.ComponentFail, setup: func(_ *testing.T, h *host) { h.commands["security"] = 44 }, action: "claude auth login en box"},
+		{name: "keychain is not asked on linux", goos: "linux", want: doctor.ComponentFail, setup: func(_ *testing.T, h *host) { h.commands["security"] = 0 }, action: "claude auth login en box"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

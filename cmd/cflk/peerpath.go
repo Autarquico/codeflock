@@ -7,13 +7,13 @@ import (
 	"strings"
 	"time"
 
-	"github.com/Autarquico/codeflock/internal/worker/doctor"
+	"github.com/Autarquico/codeflock/internal/support/loginshell"
 )
 
 // loginShellTimeout bounds the shell asked for its PATH: a profile that hangs
 // must not hold the request that triggered it, and it stays well under the
 // budget the client gives a peer to answer.
-const loginShellTimeout = doctor.ShellPathTimeout
+const loginShellTimeout = loginshell.Timeout
 
 // loginPathTTL is how long the PATH of the login shell is reused: each `cflk
 // peer` is a new process, and a profile can take seconds to run.
@@ -64,7 +64,7 @@ func peerPath(login, current, home string) string {
 // loginShellPath is the PATH that `$SHELL -lc` has, or empty if it cannot be had
 // in time.
 func loginShellPath(ctx context.Context, shell string) string {
-	return doctor.ShellPath(ctx, shell, "-lc")
+	return loginshell.Path(ctx, shell, "-lc", nil)
 }
 
 // cachedLoginPath is loginShellPath remembered in file, per shell: for

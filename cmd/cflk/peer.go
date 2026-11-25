@@ -23,7 +23,7 @@ type peerService struct{ l *localJobs }
 
 func (s peerService) server() server.Server { return server.Server{Local: s} }
 
-func (s peerService) Hello(context.Context) (wire.Hello, error) {
+func (s peerService) Hello(ctx context.Context) (wire.Hello, error) {
 	p, err := s.l.open()
 	if err != nil {
 		return wire.Hello{}, err
@@ -34,7 +34,7 @@ func (s peerService) Hello(context.Context) (wire.Hello, error) {
 	}
 	installed := []string{}
 	for _, name := range []string{"claude", "codex"} {
-		if _, err := exec.LookPath(name); err == nil && loginProblem(name) == "" {
+		if _, err := exec.LookPath(name); err == nil && loginProblemCtx(ctx, name) == "" {
 			installed = append(installed, name)
 		}
 	}

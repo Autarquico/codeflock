@@ -22,6 +22,10 @@ func fakeStatus(t *testing.T, out []byte, err error) {
 	old := claudeAuthStatus
 	claudeAuthStatus = func(context.Context) ([]byte, error) { return out, err }
 	t.Cleanup(func() { claudeAuthStatus = old })
+	t.Setenv("HOME", t.TempDir()) // a verdict is remembered under it on macOS
+	t.Setenv("XDG_CACHE_HOME", t.TempDir())
+	t.Setenv("CLAUDE_CODE_OAUTH_TOKEN", "")
+	t.Setenv("ANTHROPIC_API_KEY", "")
 }
 
 func TestAnExpiredClaudeLoginIsAProblemAndAProbeThatFailsIsNot(t *testing.T) {
@@ -76,5 +80,42 @@ func TestHelloDoesNotOfferAClaudeWhoseLoginIsClosed(t *testing.T) {
 	fakeStatus(t, []byte(`{"loggedIn":false}`), nil)
 	if got := hello(); !slices.Equal(got, []string{"codex"}) {
 		t.Fatalf("with a closed login: %v", got)
+	}
+}
+
+func TestAVerdictIsReusedForAMinuteAndTheProbeEndsWithTheRequest(t *testing.T) {
+	t.Setenv("SSH_CONNECTION", "")
+	fakeStatus(t, nil, nil)
+	calls := 0
+	claudeAuthStatus = func(context.Context) ([]byte, error) {
+		calls++
+		return []byte(`{"loggedIn":false}`), nil
+	}
+	for range 3 {
+		if p := loginProblem("claude"); p == "" {
+			t.Fatal("a closed login is a problem")
+		}
+	}
+	if calls != 1 {
+		t.Errorf("the probe ran %d times within the TTL", calls)
+	}
+	fakeStatus(t, nil, nil) // a new cache
+	ctx, cancel := context.WithCancel(t.Context())
+	claudeAuthStatus = func(ctx context.Context) ([]byte, error) {
+		cancel()
+		<-ctx.Done()
+		return []byte(`{"loggedIn":false}`), ctx.Err()
+	}
+	if p := loginProblemCtx(ctx, "claude"); p != "" {
+		t.Errorf("a probe cut short is not a rejection: %q", p)
+	}
+}
+
+func TestACredentialInTheEnvironmentKeepsClaudeAvailable(t *testing.T) {
+	t.Setenv("SSH_CONNECTION", "")
+	fakeStatus(t, []byte(`{"loggedIn":false}`), nil)
+	t.Setenv("ANTHROPIC_API_KEY", "set")
+	if p := loginProblem("claude"); p != "" {
+		t.Errorf("a key is set: %q", p)
 	}
 }

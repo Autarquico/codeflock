@@ -43,8 +43,11 @@ const ClaudeKeychainItem = "Claude Code-credentials"
 // authProbeTimeout bounds `claude auth status`: Hello asks for it once per peer.
 const authProbeTimeout = 5 * time.Second
 
+// defaultAuthStatus runs the real CLI; a variable so that tests never do.
+var defaultAuthStatus claude.AuthStatusRunner = claude.RunAuthStatus
+
 // loginCommands is what a person runs, on the machine, to log in to a harness.
-var loginCommands = map[string]string{claude.ID: "claude login", "codex": "codex login"}
+var loginCommands = map[string]string{claude.ID: "claude auth login", "codex": "codex login"}
 
 // globalAuth is a harness that keeps its login in a file of the host.
 type globalAuth interface {
@@ -55,7 +58,7 @@ type globalAuth interface {
 type Options struct {
 	Host     harness.Host
 	Adapters []harness.Adapter
-	// Worker names the machine in the actions ("claude login en <worker>").
+	// Worker names the machine in the actions ("claude auth login en <worker>").
 	Worker string
 	// DataDir is the data directory of the Worker: its disk is the one measured,
 	// and its baselines say what was applied.
@@ -70,13 +73,12 @@ type Options struct {
 	RuntimeName string
 	// Disk measures the filesystem of dir; nil is sysinfo.DiskOf.
 	Disk func(dir string) (sysinfo.Disk, error)
-	// ShellPath is the PATH the shell that ssh starts has, run with args ("-c" is
-	// what `ssh host cmd` runs, "-lc" a login shell); empty if it cannot be known.
-	// Nil asks $SHELL.
-	ShellPath func(ctx context.Context, args string) string
-	// ToolDir is the directory of the cflk binary, which a peer must find in that
-	// PATH; empty is the one of this executable.
-	ToolDir string
+	// ShellCommand is what `command -v name` prints in the shell sshd starts, run
+	// with args ("-c" is what `ssh host cmd` runs, "-lc" a login shell); asked is
+	// false if the shell cannot be asked. Nil asks $SHELL.
+	ShellCommand func(ctx context.Context, args, name string) (found string, asked bool)
+	// AuthStatus runs `claude auth status`; nil runs the real one.
+	AuthStatus claude.AuthStatusRunner
 	// GOOS is the platform, for the checks that depend on it; empty is this one.
 	GOOS string
 	// RuntimeIsolated says the runtime confines the Runs (a container, a VM).
@@ -322,15 +324,11 @@ func (d *Doctor) auth(ctx context.Context, a harness.Adapter) Component {
 func (d *Doctor) claudeLogin(ctx context.Context, name, present string) Component {
 	ctx, cancel := context.WithTimeout(ctx, authProbeTimeout)
 	defer cancel()
-	res, err := d.o.Host.Run(ctx, harness.Cmd{Argv: claude.AuthStatusArgv})
-	switch {
-	case errors.Is(ctx.Err(), context.DeadlineExceeded), errors.Is(err, context.DeadlineExceeded):
-		return ok(name, present+"; validez sin verificar (claude auth status no respondió a tiempo)")
-	case err != nil:
-		return ok(name, present+"; validez sin verificar (no se pudo ejecutar claude auth status)")
+	run := d.o.AuthStatus
+	if run == nil {
+		run = defaultAuthStatus
 	}
-	state, reason := claude.ParseAuthStatus(res.Stdout, time.Now())
-	switch state {
+	switch state, reason := claude.CheckLogin(ctx, run, time.Now()); state {
 	case claude.LoginRejected:
 		return Component{
 			Name: name, Status: ComponentFail, Message: reason,
@@ -339,7 +337,7 @@ func (d *Doctor) claudeLogin(ctx context.Context, name, present string) Componen
 	case claude.LoginPresent:
 		return ok(name, present+"; vigente según claude auth status (validez en el servicio sin verificar)")
 	}
-	return ok(name, present+"; validez sin verificar (claude auth status no dio un veredicto)")
+	return ok(name, present+"; validez sin verificar (claude auth status no dio un veredicto a tiempo)")
 }
 
 // hasKeychainLogin asks the macOS Keychain whether the item exists. Without -w

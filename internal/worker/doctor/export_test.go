@@ -1,9 +1,13 @@
 package doctor
 
-import "context"
+import (
+	"context"
+	"errors"
+)
 
-// The checks that ask $SHELL are never the real ones in tests: each test that
-// wants them says what the shell answers.
+// What asks $SHELL or the claude CLI is never the real one in tests: each test
+// that wants an answer says it.
 func init() {
-	defaultShellPath = func(context.Context, string) string { return "" }
+	sshdShell = func(context.Context, string, string) (string, bool) { return "", false }
+	defaultAuthStatus = func(context.Context) ([]byte, error) { return nil, errors.New("not asked") }
 }

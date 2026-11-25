@@ -1,8 +1,13 @@
 package claude
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"os"
+	"os/exec"
+	"syscall"
 	"time"
 )
 
@@ -45,4 +50,79 @@ func ParseAuthStatus(stdout []byte, now time.Time) (LoginState, string) {
 		}
 	}
 	return LoginPresent, ""
+}
+
+// authStatusMax caps what `claude auth status` may print: its verdict is a few
+// hundred bytes.
+const authStatusMax = 64 << 10
+
+// authStatusGrace is how long after the CLI is killed its output is still
+// waited for: a descendant that kept the pipe must not hold the probe.
+const authStatusGrace = 200 * time.Millisecond
+
+// AuthStatusRunner runs AuthStatusArgv and returns its stdout; a non-zero exit
+// still carries the verdict. It is the seam of the tests.
+type AuthStatusRunner func(ctx context.Context) ([]byte, error)
+
+// RunAuthStatus is the AuthStatusRunner that runs the real CLI. It ends with
+// ctx: the whole process group is killed, and the output is capped.
+func RunAuthStatus(ctx context.Context) ([]byte, error) {
+	argv := AuthStatusArgv
+	cmd := exec.CommandContext(ctx, argv[0], argv[1:]...) //nolint:gosec // a fixed command
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) }
+	cmd.WaitDelay = authStatusGrace
+	var out cappedBuffer
+	cmd.Stdout = &out
+	err := cmd.Run()
+	if errors.Is(err, exec.ErrWaitDelay) {
+		err = nil // what was printed is whole
+	}
+	return out.b, err
+}
+
+// cappedBuffer keeps the first authStatusMax bytes and drops the rest, so that
+// the child is never blocked on a full pipe.
+type cappedBuffer struct{ b []byte }
+
+func (c *cappedBuffer) Write(p []byte) (int, error) {
+	if room := authStatusMax - len(c.b); room > 0 {
+		c.b = append(c.b, p[:min(room, len(p))]...)
+	}
+	return len(p), nil
+}
+
+// credentialEnv are the variables that give a Job its login without the CLI's
+// stored one. Only whether they are set is ever looked at.
+var credentialEnv = []string{"CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_API_KEY"}
+
+// CheckLogin is the one probe of the login: `claude auth status`, run with ctx
+// (the caller bounds it) and judged at now. Only a login the CLI itself reports
+// closed or expired is LoginRejected, and never when a token or key is in the
+// environment: the CLI may not look at it, and the Job would use it. A probe
+// that cannot run or ends with ctx is LoginUnverified.
+func CheckLogin(ctx context.Context, run AuthStatusRunner, now time.Time) (LoginState, string) {
+	if run == nil {
+		run = RunAuthStatus
+	}
+	// A non-zero exit still prints its verdict: what counts is whether the
+	// answer arrived in time and can be read.
+	out, _ := run(ctx)
+	if ctx.Err() != nil {
+		return LoginUnverified, ""
+	}
+	state, reason := ParseAuthStatus(out, now)
+	if state == LoginRejected && credentialInEnv() {
+		return LoginUnverified, ""
+	}
+	return state, reason
+}
+
+func credentialInEnv() bool {
+	for _, name := range credentialEnv {
+		if os.Getenv(name) != "" {
+			return true
+		}
+	}
+	return false
 }

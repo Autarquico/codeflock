@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"runtime"
 	"time"
@@ -26,40 +25,67 @@ import (
 // Past that, `claude auth status` has the last word, but only a login it reports
 // closed or expired is a problem: a probe that fails or times out proves nothing
 // (see claudeLoginProblem), so it never takes away a harness that may well work.
-func loginProblem(harness string) string {
+func loginProblem(harness string) string { return loginProblemCtx(context.Background(), harness) }
+
+// loginProblemCtx is loginProblem for a request: the probe ends with ctx.
+func loginProblemCtx(ctx context.Context, harness string) string {
 	if harnessIDs[harness] != claude.ID {
 		return ""
 	}
 	if p := keychainProblem(); p != "" {
 		return p
 	}
-	return claudeLoginProblem()
+	return claudeLoginProblem(ctx)
 }
 
-// claudeLoginProblem is the reason `claude auth status` gives for a login that
-// is closed or expired, or "" if it is active or cannot be told.
-func claudeLoginProblem() string {
-	ctx, cancel := context.WithTimeout(context.Background(), claudeStatusTimeout)
-	defer cancel()
-	// A non-zero exit still prints its verdict: what counts is whether the
-	// answer arrived in time and can be read.
-	out, _ := claudeAuthStatus(ctx)
-	if ctx.Err() != nil {
-		return ""
-	}
-	if state, reason := claude.ParseAuthStatus(out, time.Now()); state == claude.LoginRejected {
-		return reason + "; ejecuta `claude auth login` en esta máquina"
-	}
-	return ""
-}
+// claudeStatusTimeout bounds the probe inside a request: Hello answers within
+// the budget a peer is given.
+const claudeStatusTimeout = 2 * time.Second
 
-// claudeStatusTimeout bounds the probe: Hello asks it once per peer.
-const claudeStatusTimeout = 3 * time.Second
+// claudeVerdictTTL is how long a verdict of the probe is reused. Hello is asked
+// by every `cflk peers` and every placement, each in a process of its own, so
+// the verdict is remembered in a file, not in memory: the probe runs once a
+// minute and the rest of the Hellos pay nothing.
+const claudeVerdictTTL = time.Minute
 
 // claudeAuthStatus runs `claude auth status`; a seam of the tests.
-var claudeAuthStatus = func(ctx context.Context) ([]byte, error) {
-	argv := claude.AuthStatusArgv
-	return exec.CommandContext(ctx, argv[0], argv[1:]...).Output() //nolint:gosec // a fixed command
+var claudeAuthStatus claude.AuthStatusRunner = claude.RunAuthStatus
+
+// claudeLoginProblem is the reason `claude auth status` gives for a login that
+// is closed or expired, or "" if it is active or cannot be told. Only a verdict
+// is remembered: a probe that failed or timed out is asked again next time.
+func claudeLoginProblem(ctx context.Context) string {
+	file := ""
+	if cache, err := os.UserCacheDir(); err == nil {
+		file = filepath.Join(cache, cacheDirName, "claude-login")
+	}
+	if problem, ok := readVerdict(file); ok {
+		return problem
+	}
+	ctx, cancel := context.WithTimeout(ctx, claudeStatusTimeout)
+	defer cancel()
+	state, reason := claude.CheckLogin(ctx, claudeAuthStatus, time.Now())
+	problem := ""
+	if state == claude.LoginRejected {
+		problem = reason + "; ejecuta `claude auth login` en esta máquina"
+	}
+	if state != claude.LoginUnverified && file != "" {
+		writeAtomically(file, []byte(problem))
+	}
+	return problem
+}
+
+// readVerdict is the problem remembered in file, if it is recent enough.
+func readVerdict(file string) (problem string, ok bool) {
+	if file == "" {
+		return "", false
+	}
+	info, err := os.Stat(file)
+	if err != nil || time.Since(info.ModTime()) >= claudeVerdictTTL {
+		return "", false
+	}
+	data, err := os.ReadFile(file) //nolint:gosec // our own cache file
+	return string(data), err == nil
 }
 
 func keychainProblem() string {
