@@ -221,6 +221,12 @@ func readFiles(root string, l layout, used *budget) ([]harness.File, bool, error
 		return nil, false, nil
 	case err != nil:
 		return nil, false, fmt.Errorf("claude-code: %w", err)
+	case l.name == MemoryComponent && fi.Mode()&fs.ModeSymlink != 0:
+		f, err := readLinkedFile(filepath.Join(root, l.path), l.path, used)
+		if err != nil {
+			return nil, false, err
+		}
+		return []harness.File{f}, true, nil
 	case l.kind == harness.KindDir && !fi.IsDir():
 		return nil, false, fmt.Errorf("claude-code: %s is not a directory", l.path)
 	case l.kind != harness.KindDir && !fi.Mode().IsRegular():
@@ -282,6 +288,28 @@ func readRegular(r *os.Root, name, shown string, used *budget, trusted func(fs.F
 		return harness.File{}, err
 	}
 	return harness.File{Path: name, Mode: info.Mode().Perm(), Content: content, SecretRefs: harness.SecretRefs(content)}, nil
+}
+
+// readLinkedFile is the content of the regular file the link at abs points to,
+// recorded as p: a CLAUDE.md kept in a dotfiles repository is the usual case, and
+// what travels is its content (the destination gets a regular file). A link that
+// is broken, or ends in anything but a regular file, is an error.
+func readLinkedFile(abs, p string, used *budget) (harness.File, error) {
+	resolved, err := filepath.EvalSymlinks(abs)
+	if err != nil {
+		return harness.File{}, fmt.Errorf("claude-code: %q links to a target that cannot be read", p)
+	}
+	dir, err := os.OpenRoot(filepath.Dir(resolved))
+	if err != nil {
+		return harness.File{}, fmt.Errorf("claude-code: %q: %w", p, err)
+	}
+	defer func() { _ = dir.Close() }()
+	f, err := readRegular(dir, filepath.Base(resolved), p, used, nil)
+	if err != nil {
+		return harness.File{}, fmt.Errorf("claude-code: %q links to something that is not a regular file: %w", p, err)
+	}
+	f.Path = p
+	return f, nil
 }
 
 // readLinked reads the directory the link at abs (p in the snapshot) points

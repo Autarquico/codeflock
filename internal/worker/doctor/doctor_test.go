@@ -29,7 +29,10 @@ type host struct {
 	// commands maps the argv[0] of a command to its exit code; one that is not
 	// there cannot run.
 	commands map[string]int
-	ran      [][]string
+	// outputs replaces the stdout of a command; errs makes it fail to run.
+	outputs map[string]string
+	errs    map[string]error
+	ran     [][]string
 }
 
 func (h *host) Home() string           { return h.home }
@@ -45,7 +48,13 @@ func (h *host) LookPath(f string) (string, error) {
 
 func (h *host) Run(_ context.Context, c harness.Cmd) (harness.CmdResult, error) {
 	h.ran = append(h.ran, c.Argv)
+	if err := h.errs[c.Argv[0]]; err != nil {
+		return harness.CmdResult{}, err
+	}
 	code, ok := h.commands[c.Argv[0]]
+	if out, set := h.outputs[c.Argv[0]]; set && ok {
+		return harness.CmdResult{ExitCode: code, Stdout: []byte(out)}, nil
+	}
 	if !ok {
 		return harness.CmdResult{}, exec.ErrNotFound
 	}
