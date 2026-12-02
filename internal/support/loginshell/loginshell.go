@@ -113,13 +113,19 @@ func Eval(ctx context.Context, shell, args string, env []string, expr string) (v
 
 // startDir is where sshd would start the command: the account's home, or / if
 // that is not a directory (sshd goes on there), never whatever directory asked.
+// A nil env is this process's, and so is its HOME.
 func startDir(env []string) string {
+	home := ""
+	if env == nil {
+		home = os.Getenv("HOME")
+	}
 	for _, kv := range env {
-		if home, found := strings.CutPrefix(kv, "HOME="); found {
-			if info, err := os.Stat(home); err == nil && info.IsDir() {
-				return home
-			}
+		if v, found := strings.CutPrefix(kv, "HOME="); found {
+			home = v
 		}
+	}
+	if info, err := os.Stat(home); home != "" && err == nil && info.IsDir() { //nolint:gosec // the account's own home
+		return home
 	}
 	return "/"
 }
