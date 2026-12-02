@@ -98,9 +98,9 @@ var credentialEnv = []string{"CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_API_KEY"}
 
 // CheckLogin is the one probe of the login: `claude auth status`, run with ctx
 // (the caller bounds it) and judged at now. Only a login the CLI itself reports
-// closed or expired is LoginRejected, and never when a token or key is in the
-// environment: the CLI may not look at it, and the Job would use it. A probe
-// that cannot run or ends with ctx is LoginUnverified.
+// closed or expired is LoginRejected. A probe that cannot run or ends with ctx
+// is LoginUnverified. A token or key in the environment is the callers' rule:
+// they do not ask when the Job would use one.
 func CheckLogin(ctx context.Context, run AuthStatusRunner, now time.Time) (LoginState, string) {
 	if run == nil {
 		run = RunAuthStatus
@@ -111,11 +111,7 @@ func CheckLogin(ctx context.Context, run AuthStatusRunner, now time.Time) (Login
 	if ctx.Err() != nil {
 		return LoginUnverified, ""
 	}
-	state, reason := ParseAuthStatus(out, now)
-	if state == LoginRejected && CredentialInEnv() {
-		return LoginUnverified, ""
-	}
-	return state, reason
+	return ParseAuthStatus(out, now)
 }
 
 // CredentialInEnv is whether a token or key that gives a Job its login is set.

@@ -35,20 +35,15 @@ func TestParseAuthStatus(t *testing.T) {
 	}
 }
 
-func TestACredentialInTheEnvironmentIsNeverRejected(t *testing.T) {
+// A token or key in the environment is the callers' rule, not the probe's: they
+// do not ask when the Job would use one, so the probe judges only the CLI.
+func TestTheProbeJudgesOnlyWhatTheCLISays(t *testing.T) {
 	now := time.Date(2026, 11, 25, 12, 0, 0, 0, time.UTC)
 	closed := func(context.Context) ([]byte, error) { return []byte(`{"loggedIn":false}`), nil }
-	t.Setenv("CLAUDE_CODE_OAUTH_TOKEN", "")
-	t.Setenv("ANTHROPIC_API_KEY", "")
-	if got, _ := claude.CheckLogin(t.Context(), closed, now); got != claude.LoginRejected {
-		t.Fatalf("without a credential: %v", got)
-	}
-	for _, name := range []string{"CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_API_KEY"} {
-		t.Setenv(name, "x")
-		if got, reason := claude.CheckLogin(t.Context(), closed, now); got != claude.LoginUnverified || reason != "" {
-			t.Errorf("%s set: %v %q", name, got, reason)
-		}
-		t.Setenv(name, "")
+	t.Setenv("CLAUDE_CODE_OAUTH_TOKEN", "x")
+	t.Setenv("ANTHROPIC_API_KEY", "x")
+	if got, reason := claude.CheckLogin(t.Context(), closed, now); got != claude.LoginRejected || reason == "" {
+		t.Errorf("a closed login is rejected whatever the environment: %v %q", got, reason)
 	}
 }
 
