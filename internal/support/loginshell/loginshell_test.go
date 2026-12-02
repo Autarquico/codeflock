@@ -66,3 +66,14 @@ func TestTheSSHDShellStartsInTheHome(t *testing.T) {
 		t.Errorf("the shell ran in %q, want %q", got, want)
 	}
 }
+
+// sshd goes on in / when the account's home does not exist; so does the probe,
+// instead of failing to start the shell.
+func TestTheSSHDShellStartsInTheRootWithoutAHome(t *testing.T) {
+	t.Setenv("HOME", filepath.Join(t.TempDir(), "gone"))
+	shell := fakeShell(t, `printf '\n__CFLK_PATH__%s__CFLK_END__\n' "$(pwd -P)"`)
+	got, ok := loginshell.Eval(t.Context(), shell, "-c", loginshell.SSHDEnv(shell), `"$(pwd -P)"`)
+	if !ok || got != "/" {
+		t.Errorf("the shell ran in %q (answered %v), want /", got, ok)
+	}
+}
