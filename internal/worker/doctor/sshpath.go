@@ -18,6 +18,19 @@ var sshdShell = func(ctx context.Context, args, name string) (string, bool) {
 	return loginshell.Command(ctx, shell, args, loginshell.SSHDEnv(shell), name)
 }
 
+// sshdCredential is whether CLAUDE_CODE_OAUTH_TOKEN or ANTHROPIC_API_KEY is set
+// in the shell sshd starts for `ssh host cmd`, which is where a delegated Job
+// gets its environment: a key exported only in the terminal's profile is not
+// there. Only whether one is set is printed, never its value. A variable so
+// that tests never ask the real shell.
+var sshdCredential = askSSHDCredential
+
+func askSSHDCredential(ctx context.Context) (set, asked bool) {
+	shell := os.Getenv("SHELL")
+	value, asked := loginshell.Eval(ctx, shell, "-c", loginshell.SSHDEnv(shell), `"${CLAUDE_CODE_OAUTH_TOKEN:+1}${ANTHROPIC_API_KEY:+1}"`)
+	return value != "", asked
+}
+
 // sshPath warns when `ssh host cflk` would not run this binary: a peer runs
 // that, which starts $SHELL -c, not the terminal of the user. What counts is
 // that the shell finds a cflk that is this very file (a Homebrew link to its

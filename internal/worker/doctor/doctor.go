@@ -77,6 +77,10 @@ type Options struct {
 	// with args ("-c" is what `ssh host cmd` runs, "-lc" a login shell); asked is
 	// false if the shell cannot be asked. Nil asks $SHELL.
 	ShellCommand func(ctx context.Context, args, name string) (found string, asked bool)
+	// ShellCredential says whether a Claude token or key is set in the shell
+	// sshd starts for `ssh host cmd`; asked is false if the shell cannot be
+	// asked. Nil asks $SHELL.
+	ShellCredential func(ctx context.Context) (set, asked bool)
 	// AuthStatus runs `claude auth status`; nil runs the real one.
 	AuthStatus claude.AuthStatusRunner
 	// GOOS is the platform, for the checks that depend on it; empty is this one.
@@ -292,8 +296,19 @@ func (d *Doctor) hostConfigBypasses(a harness.Adapter) bool {
 // auth says whether a login is there, never what it is.
 func (d *Doctor) auth(ctx context.Context, a harness.Adapter) Component {
 	name := "auth:" + a.ID()
-	if a.ID() == claude.ID && claude.CredentialInEnv() {
-		return ok(name, "token o clave de Claude en el entorno")
+	// A delegated Job starts with the environment sshd gives, not this
+	// terminal's: a token or key counts only if that shell has it.
+	terminalOnly, unasked := false, false
+	if a.ID() == claude.ID {
+		ask := d.o.ShellCredential
+		if ask == nil {
+			ask = sshdCredential
+		}
+		set, asked := ask(ctx)
+		if set {
+			return ok(name, "token o clave de Claude en el entorno de ssh")
+		}
+		terminalOnly, unasked = claude.CredentialInEnv(), !asked
 	}
 	present := ""
 	if a.ID() == claude.ID && d.hasKeychainLogin(ctx) {
@@ -308,6 +323,16 @@ func (d *Doctor) auth(ctx context.Context, a harness.Adapter) Component {
 			return d.claudeLogin(ctx, name, present)
 		}
 		return ok(name, present)
+	}
+	if terminalOnly {
+		status, message := ComponentFail, "token o clave de Claude solo en el entorno de este terminal, no en el de un comando de ssh"
+		if unasked {
+			status, message = ComponentWarn, "token o clave de Claude en el entorno de este terminal; no se pudo comprobar que un comando de ssh lo tenga"
+		}
+		return Component{
+			Name: name, Status: status, Message: message,
+			Action: "exporta CLAUDE_CODE_OAUTH_TOKEN o ANTHROPIC_API_KEY en ~/.zshenv (zsh; $ZDOTDIR/.zshenv si ZDOTDIR está definido) o en ~/.bashrc (bash) en " + d.o.Worker + ", o " + loginCommands[claude.ID],
+		}
 	}
 	login := loginCommands[a.ID()]
 	if login == "" {

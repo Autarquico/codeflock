@@ -50,16 +50,61 @@ func TestClaudeLoginIsJudgedByClaudeAuthStatus(t *testing.T) {
 	}
 }
 
+// A delegated Job starts with the environment sshd gives, not the terminal's
+// that runs the doctor: a token or key is a login only if that shell has it.
 func TestATokenInTheEnvironmentIsALoginWithoutAStoredOne(t *testing.T) {
+	cases := []struct {
+		name     string
+		process  string // ANTHROPIC_API_KEY of the doctor's own process
+		sshd     bool   // the shell sshd starts has a token or key
+		asked    bool   // that shell answered
+		want     string
+		contains string
+	}{
+		{name: "in the shell of ssh", sshd: true, asked: true, want: doctor.ComponentOK, contains: "entorno de ssh"},
+		{name: "in both", process: "set", sshd: true, asked: true, want: doctor.ComponentOK, contains: "entorno de ssh"},
+		{name: "only in this terminal", process: "set", asked: true, want: doctor.ComponentFail, contains: "solo en el entorno de este terminal"},
+		{name: "in this terminal, ssh not asked", process: "set", want: doctor.ComponentWarn, contains: "no se pudo comprobar"},
+		{name: "nowhere", asked: true, want: doctor.ComponentFail, contains: "sin login"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv("CLAUDE_CODE_OAUTH_TOKEN", "")
+			t.Setenv("ANTHROPIC_API_KEY", tc.process)
+			d := doctor.New(doctor.Options{
+				Host: newHost(t), Adapters: []harness.Adapter{claude.Adapter{}}, Worker: "box", DataDir: t.TempDir(), Disk: plenty, GOOS: "linux",
+				Runtime:         func(context.Context) error { return nil },
+				AuthStatus:      func(context.Context) ([]byte, error) { return []byte(`{"loggedIn":false}`), nil },
+				ShellCredential: func(context.Context) (bool, bool) { return tc.sshd, tc.asked },
+			})
+			c := find(t, d.Check(t.Context()), "auth:claude-code")
+			if c.Status != tc.want || !strings.Contains(c.Message, tc.contains) || strings.Contains(c.Message+c.Action, "set") {
+				t.Errorf("auth = %+v, want %s containing %q", c, tc.want, tc.contains)
+			}
+			if tc.want != doctor.ComponentOK && !strings.Contains(c.Action, "box") {
+				t.Errorf("action %q", c.Action)
+			}
+		})
+	}
+}
+
+// A stored login still counts when the key is only in this terminal: the Job
+// has the login even without it.
+func TestAStoredLoginStandsWhenTheKeyIsOnlyInThisTerminal(t *testing.T) {
 	t.Setenv("CLAUDE_CODE_OAUTH_TOKEN", "")
 	t.Setenv("ANTHROPIC_API_KEY", "set")
+	h := newHost(t)
+	writeFile(t, filepath.Join(h.home, ".claude", ".credentials.json"), `{}`)
 	d := doctor.New(doctor.Options{
-		Host: newHost(t), Adapters: []harness.Adapter{claude.Adapter{}}, Worker: "box", DataDir: t.TempDir(), Disk: plenty, GOOS: "linux",
-		Runtime:    func(context.Context) error { return nil },
-		AuthStatus: func(context.Context) ([]byte, error) { return []byte(`{"loggedIn":false}`), nil },
+		Host: h, Adapters: []harness.Adapter{claude.Adapter{}}, Worker: "box", DataDir: t.TempDir(), Disk: plenty, GOOS: "linux",
+		Runtime: func(context.Context) error { return nil },
+		AuthStatus: func(context.Context) ([]byte, error) {
+			return []byte(`{"loggedIn":true,"loginExpiresAt":"2999-01-01T00:00:00Z"}`), nil
+		},
+		ShellCredential: func(context.Context) (bool, bool) { return false, true },
 	})
-	if c := find(t, d.Check(t.Context()), "auth:claude-code"); c.Status != doctor.ComponentOK {
-		t.Errorf("a key in the environment is a login: %+v", c)
+	if c := find(t, d.Check(t.Context()), "auth:claude-code"); c.Status != doctor.ComponentOK || !strings.Contains(c.Message, "vigente") {
+		t.Errorf("auth = %+v", c)
 	}
 }
 
