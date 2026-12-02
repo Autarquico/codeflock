@@ -91,6 +91,13 @@ func Eval(ctx context.Context, shell, args string, env []string, expr string) (v
 	defer cancel()
 	cmd := exec.CommandContext(ctx, shell, args, `printf '\n`+begin+`%s`+end+`\n' `+expr) //nolint:gosec // the user's own shell, a script of ours
 	cmd.Env = env
+	// sshd starts the command in the account's home; so does the probe that
+	// stands for it, not in whatever directory asked.
+	for _, kv := range env {
+		if home, found := strings.CutPrefix(kv, "HOME="); found {
+			cmd.Dir = home
+		}
+	}
 	// The shell leads its own group so that the deadline kills what the profile
 	// started too, and WaitDelay ends the wait for a pipe some descendant holds.
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}

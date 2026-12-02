@@ -52,3 +52,17 @@ func TestCommandIsWhatTheShellFindsAndTellsNotAskedFromNotFound(t *testing.T) {
 		t.Error("a shell that fails was taken as an answer")
 	}
 }
+
+// A command over ssh starts in the account's home, not where cflk was run.
+func TestTheSSHDShellStartsInTheHome(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	shell := fakeShell(t, `printf '\n__CFLK_PATH__%s__CFLK_END__\n' "$(pwd -P)"`)
+	want, err := filepath.EvalSymlinks(home)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := loginshell.Path(t.Context(), shell, "-c", loginshell.SSHDEnv(shell)); got != want {
+		t.Errorf("the shell ran in %q, want %q", got, want)
+	}
+}

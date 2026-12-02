@@ -204,6 +204,8 @@ func TestHarnessNotInstalledIsNotOffered(t *testing.T) {
 }
 
 func TestClaudeAuth(t *testing.T) {
+	t.Setenv("CLAUDE_CODE_OAUTH_TOKEN", "")
+	t.Setenv("ANTHROPIC_API_KEY", "")
 	login := func(t *testing.T, h *host) {
 		writeFile(t, filepath.Join(h.home, ".claude", ".credentials.json"), `{"token":"`+secretValue+`"}`)
 	}

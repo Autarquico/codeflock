@@ -50,6 +50,19 @@ func TestClaudeLoginIsJudgedByClaudeAuthStatus(t *testing.T) {
 	}
 }
 
+func TestATokenInTheEnvironmentIsALoginWithoutAStoredOne(t *testing.T) {
+	t.Setenv("CLAUDE_CODE_OAUTH_TOKEN", "")
+	t.Setenv("ANTHROPIC_API_KEY", "set")
+	d := doctor.New(doctor.Options{
+		Host: newHost(t), Adapters: []harness.Adapter{claude.Adapter{}}, Worker: "box", DataDir: t.TempDir(), Disk: plenty, GOOS: "linux",
+		Runtime:    func(context.Context) error { return nil },
+		AuthStatus: func(context.Context) ([]byte, error) { return []byte(`{"loggedIn":false}`), nil },
+	})
+	if c := find(t, d.Check(t.Context()), "auth:claude-code"); c.Status != doctor.ComponentOK {
+		t.Errorf("a key in the environment is a login: %+v", c)
+	}
+}
+
 func TestIsolationAdviceDoesNotMentionAWorker(t *testing.T) {
 	c := find(t, newDoctor(t, newHost(t), claude.Adapter{}).Check(t.Context()), "isolation:claude-code")
 	if strings.Contains(c.Action, "Worker") || !strings.Contains(c.Action, "box") {

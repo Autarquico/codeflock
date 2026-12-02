@@ -292,6 +292,9 @@ func (d *Doctor) hostConfigBypasses(a harness.Adapter) bool {
 // auth says whether a login is there, never what it is.
 func (d *Doctor) auth(ctx context.Context, a harness.Adapter) Component {
 	name := "auth:" + a.ID()
+	if a.ID() == claude.ID && claude.CredentialInEnv() {
+		return ok(name, "token o clave de Claude en el entorno")
+	}
 	present := ""
 	if a.ID() == claude.ID && d.hasKeychainLogin(ctx) {
 		present = "login de Claude Code presente"
