@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"slices"
+	"strings"
 	"syscall"
 	"time"
 )
@@ -65,10 +67,13 @@ const authStatusGrace = 200 * time.Millisecond
 type AuthStatusRunner func(ctx context.Context) ([]byte, error)
 
 // RunAuthStatus is the AuthStatusRunner that runs the real CLI. It ends with
-// ctx: the whole process group is killed, and the output is capped.
+// ctx: the whole process group is killed, and the output is capped. The CLI
+// never sees a token or key of this environment: it judges the stored login,
+// which is what a caller asks about once it knows the Job has none of those.
 func RunAuthStatus(ctx context.Context) ([]byte, error) {
 	argv := AuthStatusArgv
 	cmd := exec.CommandContext(ctx, argv[0], argv[1:]...) //nolint:gosec // a fixed command
+	cmd.Env = withoutCredentials(os.Environ())
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) }
 	cmd.WaitDelay = authStatusGrace
@@ -96,11 +101,11 @@ func (c *cappedBuffer) Write(p []byte) (int, error) {
 // stored one. Only whether they are set is ever looked at.
 var credentialEnv = []string{"CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_API_KEY"}
 
-// CheckLogin is the one probe of the login: `claude auth status`, run with ctx
-// (the caller bounds it) and judged at now. Only a login the CLI itself reports
-// closed or expired is LoginRejected. A probe that cannot run or ends with ctx
-// is LoginUnverified. A token or key in the environment is the callers' rule:
-// they do not ask when the Job would use one.
+// CheckLogin is the one probe of the stored login: `claude auth status`, run
+// with ctx (the caller bounds it) and judged at now. Only a login the CLI itself
+// reports closed or expired is LoginRejected. A probe that cannot run or ends
+// with ctx is LoginUnverified. Whether the Job has a token or key instead is
+// the callers' rule, not the probe's.
 func CheckLogin(ctx context.Context, run AuthStatusRunner, now time.Time) (LoginState, string) {
 	if run == nil {
 		run = RunAuthStatus
@@ -112,6 +117,18 @@ func CheckLogin(ctx context.Context, run AuthStatusRunner, now time.Time) (Login
 		return LoginUnverified, ""
 	}
 	return ParseAuthStatus(out, now)
+}
+
+// withoutCredentials is environ with no variable of credentialEnv.
+func withoutCredentials(environ []string) []string {
+	kept := environ[:0:0]
+	for _, kv := range environ {
+		name, _, _ := strings.Cut(kv, "=")
+		if !slices.Contains(credentialEnv, name) {
+			kept = append(kept, kv)
+		}
+	}
+	return kept
 }
 
 // CredentialInEnv is whether a token or key that gives a Job its login is set.

@@ -2,6 +2,8 @@ package claude_test
 
 import (
 	"context"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -56,5 +58,21 @@ func TestTheLoginProbeEndsWithItsContext(t *testing.T) {
 	}
 	if got, _ := claude.CheckLogin(ctx, hang, time.Now()); got != claude.LoginUnverified {
 		t.Errorf("an ended probe is no verdict: %v", got)
+	}
+}
+
+// The real probe judges the stored login only: a token or key of this
+// environment would make the CLI say "logged in" for a Job that lacks it.
+func TestTheRealProbeNeverShowsTheCLIACredentialOfThisEnvironment(t *testing.T) {
+	bin := t.TempDir()
+	script := "#!/bin/sh\nif [ -n \"$CLAUDE_CODE_OAUTH_TOKEN$ANTHROPIC_API_KEY\" ]; then echo '{\"loggedIn\":true}'; else echo '{\"loggedIn\":false}'; fi\n"
+	if err := os.WriteFile(filepath.Join(bin, "claude"), []byte(script), 0o700); err != nil { //nolint:gosec // a test script
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin+":/usr/bin:/bin")
+	t.Setenv("CLAUDE_CODE_OAUTH_TOKEN", "x")
+	t.Setenv("ANTHROPIC_API_KEY", "x")
+	if got, _ := claude.CheckLogin(t.Context(), claude.RunAuthStatus, time.Now()); got != claude.LoginRejected {
+		t.Errorf("the CLI saw a credential of this environment: %v", got)
 	}
 }
