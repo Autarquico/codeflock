@@ -62,9 +62,9 @@ func TestATokenInTheEnvironmentIsALoginWithoutAStoredOne(t *testing.T) {
 		contains string
 	}{
 		{name: "in the shell of ssh", sshd: true, asked: true, want: doctor.ComponentOK, contains: "entorno de ssh"},
-		{name: "in both", process: "set", sshd: true, asked: true, want: doctor.ComponentOK, contains: "entorno de ssh"},
-		{name: "only in this terminal", process: "set", asked: true, want: doctor.ComponentFail, contains: "solo en el entorno de este terminal"},
-		{name: "in this terminal, ssh not asked", process: "set", want: doctor.ComponentWarn, contains: "no se pudo comprobar"},
+		{name: "in both", process: "sk-CANARY-7f3a", sshd: true, asked: true, want: doctor.ComponentOK, contains: "entorno de ssh"},
+		{name: "only in this terminal", process: "sk-CANARY-7f3a", asked: true, want: doctor.ComponentFail, contains: "solo en el entorno de este terminal"},
+		{name: "in this terminal, ssh not asked", process: "sk-CANARY-7f3a", want: doctor.ComponentWarn, contains: "no se pudo comprobar"},
 		{name: "nowhere", asked: true, want: doctor.ComponentFail, contains: "sin login"},
 	}
 	for _, tc := range cases {
@@ -78,7 +78,7 @@ func TestATokenInTheEnvironmentIsALoginWithoutAStoredOne(t *testing.T) {
 				ShellCredential: func(context.Context) (bool, bool) { return tc.sshd, tc.asked },
 			})
 			c := find(t, d.Check(t.Context()), "auth:claude-code")
-			if c.Status != tc.want || !strings.Contains(c.Message, tc.contains) || strings.Contains(c.Message+c.Action, "set") {
+			if c.Status != tc.want || !strings.Contains(c.Message, tc.contains) || strings.Contains(c.Message+c.Action, "CANARY") {
 				t.Errorf("auth = %+v, want %s containing %q", c, tc.want, tc.contains)
 			}
 			if tc.want != doctor.ComponentOK && !strings.Contains(c.Action, "box") {

@@ -218,7 +218,8 @@ func TestClaudeAuth(t *testing.T) {
 	}{
 		{name: "nothing", want: doctor.ComponentFail, action: "claude auth login en box"},
 		{name: "credentials file", want: doctor.ComponentOK, setup: func(t *testing.T, h *host) { login(t, h) }},
-		{name: "keychain on macOS", goos: "darwin", want: doctor.ComponentOK, setup: func(_ *testing.T, h *host) { h.commands["security"] = 0 }},
+		{name: "only in the keychain on macOS, which ssh cannot read", goos: "darwin", want: doctor.ComponentWarn, setup: func(_ *testing.T, h *host) { h.commands["security"] = 0 }, action: "exporta CLAUDE_CODE_OAUTH_TOKEN (de `claude setup-token`) o ANTHROPIC_API_KEY en ~/.zshenv (zsh; $ZDOTDIR/.zshenv si ZDOTDIR está definido) o en ~/.bashrc (bash) en box"},
+		{name: "keychain and credentials file on macOS", goos: "darwin", want: doctor.ComponentOK, setup: func(t *testing.T, h *host) { h.commands["security"] = 0; login(t, h) }},
 		{name: "no keychain item on macOS", goos: "darwin", want: doctor.ComponentFail, setup: func(_ *testing.T, h *host) { h.commands["security"] = 44 }, action: "claude auth login en box"},
 		{name: "keychain is not asked on linux", goos: "linux", want: doctor.ComponentFail, setup: func(_ *testing.T, h *host) { h.commands["security"] = 0 }, action: "claude auth login en box"},
 	}

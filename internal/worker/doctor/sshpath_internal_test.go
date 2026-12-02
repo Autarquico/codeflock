@@ -4,12 +4,19 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
+
+	"github.com/Autarquico/codeflock/internal/support/loginshell"
 )
 
 // The probe of the credential asks the shell sshd starts, which never inherits
 // this process's environment: a key exported only in the terminal's profile is
 // not there, one the shell's own startup sets is.
 func TestTheSSHDCredentialIsTheShellsNotThisProcesss(t *testing.T) {
+	// Real shells: a loaded machine must not turn an answer into a timeout.
+	timeout := loginshell.Timeout
+	loginshell.Timeout = 10 * time.Second
+	t.Cleanup(func() { loginshell.Timeout = timeout })
 	t.Setenv("CLAUDE_CODE_OAUTH_TOKEN", "")
 	t.Setenv("ANTHROPIC_API_KEY", "from-the-terminal")
 	shell := func(startup string) string {

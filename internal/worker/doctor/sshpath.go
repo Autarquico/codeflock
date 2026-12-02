@@ -15,7 +15,11 @@ import (
 // ask the real one.
 var sshdShell = func(ctx context.Context, args, name string) (string, bool) {
 	shell := os.Getenv("SHELL")
-	return loginshell.Command(ctx, shell, args, loginshell.SSHDEnv(shell), name)
+	env := loginshell.SSHDEnv(shell)
+	if env == nil { // nil would be this process's environment
+		return "", false
+	}
+	return loginshell.Command(ctx, shell, args, env, name)
 }
 
 // sshdCredential is whether CLAUDE_CODE_OAUTH_TOKEN or ANTHROPIC_API_KEY is set
@@ -27,7 +31,11 @@ var sshdCredential = askSSHDCredential
 
 func askSSHDCredential(ctx context.Context) (set, asked bool) {
 	shell := os.Getenv("SHELL")
-	value, asked := loginshell.Eval(ctx, shell, "-c", loginshell.SSHDEnv(shell), `"${CLAUDE_CODE_OAUTH_TOKEN:+1}${ANTHROPIC_API_KEY:+1}"`)
+	env := loginshell.SSHDEnv(shell)
+	if env == nil { // nil would be this process's environment
+		return false, false
+	}
+	value, asked := loginshell.Eval(ctx, shell, "-c", env, `"${CLAUDE_CODE_OAUTH_TOKEN:+1}${ANTHROPIC_API_KEY:+1}"`)
 	return value != "", asked
 }
 

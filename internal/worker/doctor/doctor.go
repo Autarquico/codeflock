@@ -40,7 +40,7 @@ type Component struct {
 // ClaudeKeychainItem is where Claude Code keeps its login on macOS.
 const ClaudeKeychainItem = "Claude Code-credentials"
 
-// authProbeTimeout bounds `claude auth status`: Hello asks for it once per peer.
+// authProbeTimeout bounds `claude auth status`: a slow CLI must not hold the doctor.
 const authProbeTimeout = 5 * time.Second
 
 // defaultAuthStatus runs the real CLI; a variable so that tests never do.
@@ -310,29 +310,39 @@ func (d *Doctor) auth(ctx context.Context, a harness.Adapter) Component {
 		}
 		terminalOnly, unasked = claude.CredentialInEnv(), !asked
 	}
-	present := ""
-	if a.ID() == claude.ID && d.hasKeychainLogin(ctx) {
-		present = "login de Claude Code presente"
-	} else if auth, isAuth := a.(globalAuth); isAuth {
+	present, inFile := "", false
+	if auth, isAuth := a.(globalAuth); isAuth {
 		if _, err := os.Stat(auth.GlobalAuth(d.o.Host)); err == nil {
-			present = "login presente"
+			present, inFile = "login presente", true
 		}
 	}
+	if a.ID() == claude.ID && d.hasKeychainLogin(ctx) {
+		present = "login de Claude Code presente"
+	}
 	if present != "" {
-		if a.ID() == claude.ID {
-			return d.claudeLogin(ctx, name, present)
+		if a.ID() != claude.ID {
+			return ok(name, present)
 		}
-		return ok(name, present)
+		c := d.claudeLogin(ctx, name, present)
+		// A command over ssh cannot read the macOS keychain: a login kept only
+		// there serves the Jobs started here, never the delegated ones.
+		if c.Status == ComponentOK && d.o.GOOS == "darwin" && !inFile {
+			c.Status = ComponentWarn
+			c.Message += "; solo en el llavero de macOS, que un comando de ssh no lee: los Jobs delegados no tendrán login"
+			c.Action = d.envLoginAction()
+		}
+		return c
 	}
 	if terminalOnly {
 		status, message := ComponentFail, "token o clave de Claude solo en el entorno de este terminal, no en el de un comando de ssh"
 		if unasked {
 			status, message = ComponentWarn, "token o clave de Claude en el entorno de este terminal; no se pudo comprobar que un comando de ssh lo tenga"
 		}
-		return Component{
-			Name: name, Status: status, Message: message,
-			Action: "exporta CLAUDE_CODE_OAUTH_TOKEN o ANTHROPIC_API_KEY en ~/.zshenv (zsh; $ZDOTDIR/.zshenv si ZDOTDIR está definido) o en ~/.bashrc (bash) en " + d.o.Worker + ", o " + loginCommands[claude.ID],
+		action := d.envLoginAction()
+		if d.o.GOOS != "darwin" {
+			action += ", o " + loginCommands[claude.ID]
 		}
+		return Component{Name: name, Status: status, Message: message, Action: action}
 	}
 	login := loginCommands[a.ID()]
 	if login == "" {
@@ -342,6 +352,12 @@ func (d *Doctor) auth(ctx context.Context, a harness.Adapter) Component {
 		Name: name, Status: ComponentFail, Message: "sin login de " + a.ID(),
 		Action: login + " en " + d.o.Worker,
 	}
+}
+
+// envLoginAction is how Claude gets a login that a command over ssh sees: a
+// token or key exported where a non-interactive shell reads it.
+func (d *Doctor) envLoginAction() string {
+	return "exporta CLAUDE_CODE_OAUTH_TOKEN (de `claude setup-token`) o ANTHROPIC_API_KEY en ~/.zshenv (zsh; $ZDOTDIR/.zshenv si ZDOTDIR está definido) o en ~/.bashrc (bash) en " + d.o.Worker
 }
 
 // claudeLogin refines a login that is there with what `claude auth status`
