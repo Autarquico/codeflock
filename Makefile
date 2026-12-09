@@ -7,6 +7,8 @@ LDFLAGS  := -s -w \
 	-X $(MODULE)/internal/buildinfo.commit=$(COMMIT) \
 	-X $(MODULE)/internal/buildinfo.date=$(DATE)
 GORELEASER ?= go run github.com/goreleaser/goreleaser/v2@v2.18.3
+# Same version as CI (.github/workflows/ci.yml): keep both in step.
+GOLANGCI_LINT ?= go run github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.14.0
 TARGETS  := linux/amd64 linux/arm64 darwin/amd64 darwin/arm64
 
 export CGO_ENABLED := 0
@@ -26,10 +28,10 @@ test-integration:
 	CGO_ENABLED=1 go test -race -tags integration -count=1 -timeout 60m ./...
 
 lint:
-	golangci-lint run
+	$(GOLANGCI_LINT) run
 
 fmt:
-	golangci-lint fmt
+	$(GOLANGCI_LINT) fmt
 
 cover:
 	go test -coverprofile=coverage.out ./...

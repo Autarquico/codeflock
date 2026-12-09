@@ -12,6 +12,7 @@ import (
 	"runtime"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/Autarquico/codeflock/internal/adapters/harness"
 	"github.com/Autarquico/codeflock/internal/adapters/harness/claude"
@@ -39,8 +40,14 @@ type Component struct {
 // ClaudeKeychainItem is where Claude Code keeps its login on macOS.
 const ClaudeKeychainItem = "Claude Code-credentials"
 
-// loginCommands is what a person runs, on the Worker, to log in to a harness.
-var loginCommands = map[string]string{claude.ID: "claude login", "codex": "codex login"}
+// authProbeTimeout bounds `claude auth status`: a slow CLI must not hold the doctor.
+const authProbeTimeout = 5 * time.Second
+
+// defaultAuthStatus runs the real CLI; a variable so that tests never do.
+var defaultAuthStatus claude.AuthStatusRunner = claude.RunAuthStatus
+
+// loginCommands is what a person runs, on the machine, to log in to a harness.
+var loginCommands = map[string]string{claude.ID: "claude auth login", "codex": "codex login"}
 
 // globalAuth is a harness that keeps its login in a file of the host.
 type globalAuth interface {
@@ -51,7 +58,7 @@ type globalAuth interface {
 type Options struct {
 	Host     harness.Host
 	Adapters []harness.Adapter
-	// Worker names the machine in the actions ("claude login en <worker>").
+	// Worker names the machine in the actions ("claude auth login en <worker>").
 	Worker string
 	// DataDir is the data directory of the Worker: its disk is the one measured,
 	// and its baselines say what was applied.
@@ -66,6 +73,16 @@ type Options struct {
 	RuntimeName string
 	// Disk measures the filesystem of dir; nil is sysinfo.DiskOf.
 	Disk func(dir string) (sysinfo.Disk, error)
+	// ShellCommand is what `command -v name` prints in the shell sshd starts, run
+	// with args ("-c" is what `ssh host cmd` runs, "-lc" a login shell); asked is
+	// false if the shell cannot be asked. Nil asks $SHELL.
+	ShellCommand func(ctx context.Context, args, name string) (found string, asked bool)
+	// ShellCredential says whether a Claude token or key is set in the shell
+	// sshd starts for `ssh host cmd`; asked is false if the shell cannot be
+	// asked. Nil asks $SHELL.
+	ShellCredential func(ctx context.Context) (set, asked bool)
+	// AuthStatus runs `claude auth status`; nil runs the real one.
+	AuthStatus claude.AuthStatusRunner
 	// GOOS is the platform, for the checks that depend on it; empty is this one.
 	GOOS string
 	// RuntimeIsolated says the runtime confines the Runs (a container, a VM).
@@ -114,6 +131,9 @@ func New(o Options) *Doctor {
 // Check runs every check; what it returns is fit for a terminal (Clean).
 func (d *Doctor) Check(ctx context.Context) []Component {
 	out := []Component{d.runtime(ctx), d.git(ctx), d.disk()}
+	if c, warn := d.sshPath(ctx); warn {
+		out = append(out, c)
+	}
 	for _, a := range d.o.Adapters {
 		out = append(out, d.harness(ctx, a)...)
 	}
@@ -260,7 +280,7 @@ func (d *Doctor) isolation(a harness.Adapter) (Component, bool) {
 	return Component{
 		Name: "isolation:" + a.ID(), Status: ComponentWarn,
 		Message: strings.Join(reasons, "; "),
-		Action:  "usa un Worker dedicado o un runtime aislado para " + a.ID() + " en " + d.o.Worker,
+		Action:  "usa una máquina dedicada o un runtime aislado para " + a.ID() + " en " + d.o.Worker,
 	}, true
 }
 
@@ -276,13 +296,53 @@ func (d *Doctor) hostConfigBypasses(a harness.Adapter) bool {
 // auth says whether a login is there, never what it is.
 func (d *Doctor) auth(ctx context.Context, a harness.Adapter) Component {
 	name := "auth:" + a.ID()
-	if a.ID() == claude.ID && d.hasKeychainLogin(ctx) {
-		return ok(name, "login de Claude Code presente")
+	// A delegated Job starts with the environment sshd gives, not this
+	// terminal's: a token or key counts only if that shell has it.
+	terminalOnly, unasked := false, false
+	if a.ID() == claude.ID {
+		ask := d.o.ShellCredential
+		if ask == nil {
+			ask = sshdCredential
+		}
+		set, asked := ask(ctx)
+		if set {
+			return ok(name, "token o clave de Claude en el entorno de ssh")
+		}
+		terminalOnly, unasked = claude.CredentialInEnv(), !asked
 	}
+	present, inFile := "", false
 	if auth, isAuth := a.(globalAuth); isAuth {
 		if _, err := os.Stat(auth.GlobalAuth(d.o.Host)); err == nil {
-			return ok(name, "login presente")
+			present, inFile = "login presente", true
 		}
+	}
+	if a.ID() == claude.ID && d.hasKeychainLogin(ctx) {
+		present = "login de Claude Code presente"
+	}
+	if present != "" {
+		if a.ID() != claude.ID {
+			return ok(name, present)
+		}
+		c := d.claudeLogin(ctx, name, present)
+		// A command over ssh cannot read the macOS keychain: a login kept only
+		// there serves the Jobs started here, never the delegated ones.
+		if c.Status == ComponentOK && d.o.GOOS == "darwin" && !inFile {
+			c.Status = ComponentWarn
+			c.Message += "; solo en el llavero de macOS, que un comando de ssh no lee: los Jobs delegados no tendrán login"
+			c.Action = d.envLoginAction()
+		}
+		return c
+	}
+	if terminalOnly {
+		status, message := ComponentFail, "token o clave de Claude solo en el entorno de este terminal, no en el de un comando de ssh"
+		if unasked {
+			status, message = ComponentWarn, "token o clave de Claude en el entorno de este terminal; no se pudo comprobar que un comando de ssh lo tenga"
+		}
+		action := d.envLoginAction()
+		if d.o.GOOS != "darwin" {
+			action += ", o " + loginCommands[claude.ID]
+		}
+		return Component{Name: name, Status: status, Message: message, Action: action}
 	}
 	login := loginCommands[a.ID()]
 	if login == "" {
@@ -292,6 +352,36 @@ func (d *Doctor) auth(ctx context.Context, a harness.Adapter) Component {
 		Name: name, Status: ComponentFail, Message: "sin login de " + a.ID(),
 		Action: login + " en " + d.o.Worker,
 	}
+}
+
+// envLoginAction is how Claude gets a login that a command over ssh sees: a
+// token or key exported where a non-interactive shell reads it.
+func (d *Doctor) envLoginAction() string {
+	return "exporta CLAUDE_CODE_OAUTH_TOKEN (de `claude setup-token`) o ANTHROPIC_API_KEY en ~/.zshenv (zsh; $ZDOTDIR/.zshenv si ZDOTDIR está definido) o en ~/.bashrc (bash) en " + d.o.Worker
+}
+
+// claudeLogin refines a login that is there with what `claude auth status`
+// says. Only the CLI's own verdict that the login is closed or expired fails;
+// when it cannot be asked, or does not answer in time, the login stays present
+// and the message says its validity was not verified. The check is local to the
+// CLI: it never proves that the service accepts the login.
+func (d *Doctor) claudeLogin(ctx context.Context, name, present string) Component {
+	ctx, cancel := context.WithTimeout(ctx, authProbeTimeout)
+	defer cancel()
+	run := d.o.AuthStatus
+	if run == nil {
+		run = defaultAuthStatus
+	}
+	switch state, reason := claude.CheckLogin(ctx, run, time.Now()); state {
+	case claude.LoginRejected:
+		return Component{
+			Name: name, Status: ComponentFail, Message: reason,
+			Action: loginCommands[claude.ID] + " en " + d.o.Worker,
+		}
+	case claude.LoginPresent:
+		return ok(name, present+"; vigente según claude auth status (validez en el servicio sin verificar)")
+	}
+	return ok(name, present+"; validez sin verificar (claude auth status no dio un veredicto a tiempo)")
 }
 
 // hasKeychainLogin asks the macOS Keychain whether the item exists. Without -w

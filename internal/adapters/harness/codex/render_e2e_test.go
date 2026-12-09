@@ -1,8 +1,6 @@
 package codex_test
 
 import (
-	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 
@@ -10,7 +8,6 @@ import (
 
 	"github.com/Autarquico/codeflock/internal/adapters/harness"
 	"github.com/Autarquico/codeflock/internal/adapters/harness/codex"
-	"github.com/Autarquico/codeflock/internal/worker/host"
 )
 
 // awkwardValues are secrets that every TOML string form writes differently.
@@ -38,12 +35,6 @@ func TestRender_EveryValueRoundTripsThroughConfigToml(t *testing.T) {
 	h := homeWith(t, map[string]string{"config.toml": cfg.String()})
 	snap := snapshot(t, h, codex.ConfigComponent)
 
-	runDir := t.TempDir()
-	m := host.NewMaterializer(h)
-	mat, err := m.Materialize(t.Context(), codex.Adapter{}, runDir, "", snap)
-	if err != nil {
-		t.Fatalf("Materialize: %v", err)
-	}
 	refs := file(t, snap, codex.ConfigComponent).SecretRefs
 	if len(refs) != len(awkwardValues)+1 {
 		t.Fatalf("refs = %v, want %d", refs, len(awkwardValues)+1)
@@ -56,15 +47,7 @@ func TestRender_EveryValueRoundTripsThroughConfigToml(t *testing.T) {
 		want[ref] = v
 	}
 	values["codex/model_providers/corp/experimental_bearer_token"] = []byte(`tok'"\`)
-	fence := func(_ []string, write func() error) error { return write() }
-	if err := m.Render(runDir, mat, values, fence); err != nil {
-		t.Fatalf("Render: %v", err)
-	}
-
-	raw, err := os.ReadFile(filepath.Join(host.ConfigDir(runDir), "config.toml")) //nolint:gosec // temporary dir
-	if err != nil {
-		t.Fatal(err)
-	}
+	raw := renderedConfigToml(t, h, snap, values)
 	var got struct {
 		MCP       map[string]struct{ Env map[string]string } `toml:"mcp_servers"`
 		Providers map[string]struct {
@@ -98,7 +81,7 @@ func TestApply_RejectsAMarkerOutsideABasicString(t *testing.T) {
 				Files: []harness.File{{Path: "config.toml", Content: []byte(content), SecretRefs: harness.SecretRefs([]byte(content))}},
 			}}}
 			h := homeWith(t, nil)
-			_, err := host.NewMaterializer(h).Materialize(t.Context(), codex.Adapter{}, t.TempDir(), "", snap)
+			_, err := applyToRun(t, h, snap)
 			if err == nil || !strings.Contains(err.Error(), harness.ErrSecretUnavailable.Error()) {
 				t.Fatalf("err = %v, want ErrSecretUnavailable", err)
 			}

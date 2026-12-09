@@ -11,7 +11,9 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
+	"syscall"
 
 	"github.com/spf13/cobra"
 
@@ -198,15 +200,20 @@ func ours(command string, args []string) bool {
 	return isBinary && len(args) >= 2 && args[0] == "mcp" && args[1] == "serve"
 }
 
+// legacyProfiles are the profiles that cflk 0.4 registered besides read; its
+// `mcp serve --profile execute|modify` is the same command with other names.
+var legacyProfiles = []string{"execute", "modify"}
+
 // replaceable says whether the output of `mcp get` is a registration that
 // install may replace because it can write it again as it was: ours, with
-// exactly the arguments `mcp serve --profile <profile>` and no environment.
+// exactly the arguments `mcp serve --profile <profile>` (a profile of this
+// version or of 0.4) and no environment.
 func replaceable(out []byte) bool {
 	command, args, found := registration(out)
 	if !found || !ours(command, args) || len(args) != 4 || args[2] != "--profile" {
 		return false
 	}
-	if _, err := mcp.ParseProfile(args[3]); err != nil {
+	if _, err := mcp.ParseProfile(args[3]); err != nil && !slices.Contains(legacyProfiles, args[3]) {
 		return false
 	}
 	inEnv := false
@@ -228,10 +235,28 @@ func replaceable(out []byte) bool {
 	return true
 }
 
-// notFound says whether the output of a failed `mcp get` is the tool saying
-// there is no server of that name, which both clients word as `No MCP server named ...`.
+// notFoundPhrases are how the tools say, in the output of a failed `mcp get`,
+// that there is no server of that name. The tools offer no exit code for it, so
+// an output that matches none is a failure that is not "nothing registered".
+var notFoundPhrases = []string{"no mcp server named", "no mcp server found"}
+
 func notFound(out []byte) bool {
-	return strings.Contains(strings.ToLower(string(out)), "no mcp server named")
+	text := strings.ToLower(string(out))
+	return slices.ContainsFunc(notFoundPhrases, func(p string) bool { return strings.Contains(text, p) })
+}
+
+// effectiveScope is the scope that `claude mcp get` says the server comes from
+// (it prints `Scope: User config (...)`, or Project or Local); empty when the
+// output does not say, as Codex's does not.
+func effectiveScope(out []byte) string {
+	for line := range strings.Lines(string(out)) {
+		key, value, _ := strings.Cut(strings.TrimSpace(line), ":")
+		if strings.EqualFold(key, "scope") {
+			word, _, _ := strings.Cut(strings.ToLower(strings.TrimSpace(value)), " ")
+			return word
+		}
+	}
+	return ""
 }
 
 // managesServer says whether the server is registered in this scope: Codex
@@ -246,7 +271,23 @@ var repoRoot = func(ctx context.Context) (string, error) {
 	if err != nil {
 		return "", domain.NewError(domain.CodeInvalidRequest, "--scope project needs a git repository: run this inside one", nil)
 	}
-	return strings.TrimSpace(string(out)), nil
+	top := strings.TrimSpace(string(out))
+	if !ownedByUser(top) {
+		return "", domain.NewError(domain.CodeInvalidRequest, fmt.Sprintf("--scope project would write the skill into %s, which is not yours: run this inside a repository of yours", top), nil)
+	}
+	return top, nil
+}
+
+// ownedByUser says whether the directory belongs to whoever runs cflk, so that
+// a git repository above the working directory in someone else's tree (a
+// shared /tmp with a .git) does not receive the skill.
+func ownedByUser(dir string) bool {
+	info, err := os.Stat(dir)
+	if err != nil {
+		return false
+	}
+	st, ok := info.Sys().(*syscall.Stat_t)
+	return ok && int(st.Uid) == os.Getuid()
 }
 
 func (c mcpClient) skillPath(ctx context.Context, scope string) (string, error) {
@@ -346,6 +387,17 @@ func register(ctx context.Context, res *mcpInstall, run execCommand, c mcpClient
 			return failed(add, out, err)
 		}
 		return nil
+	case c.scoped && effectiveScope(current) != "" && effectiveScope(current) != scope:
+		effective := effectiveScope(current)
+		if command, args, _ := registration(current); !ours(command, args) {
+			// Not ours: removing it is the user's call, so no command to do it.
+			return domain.NewError(domain.CodeInvalidRequest, fmt.Sprintf("%s uses a server called %s from the %s scope that is not cflk's (%s), and it hides one in %s: "+
+				"nothing was changed; rename or remove it yourself if you want cflk's", c.name, mcpServerName, effective,
+				strings.TrimSpace(command+" "+strings.Join(args, " ")), scope), nil)
+		}
+		return domain.NewError(domain.CodeInvalidRequest, fmt.Sprintf("the server called %s that %s uses comes from the %s scope, not from %s: "+
+			"nothing was changed; run `%s` and then this again", mcpServerName, c.name, effective, scope,
+			strings.Join(c.removeArgs(effective), " ")), nil)
 	case !replaceable(current):
 		command, args, _ := registration(current)
 		return domain.NewError(domain.CodeInvalidRequest, fmt.Sprintf("%s already has a server called %s that cflk cannot replace without losing settings (%s): "+

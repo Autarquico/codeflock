@@ -5,10 +5,13 @@ package mcp
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"slices"
+	"unicode"
 
 	"github.com/google/jsonschema-go/jsonschema"
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
@@ -122,16 +125,85 @@ func withoutNull(s *jsonschema.Schema) {
 	withoutNull(s.AdditionalProperties)
 }
 
+// Bounds of what a failure shows the model: the message and details of an
+// error can come from another machine (a peer's answer), so they are cut to a
+// size and stripped of control characters; the code is kept.
+const (
+	maxErrorText    = 512
+	maxErrorEntries = 20
+	maxErrorDepth   = 4
+)
+
 func toolError(e *domain.Error) *sdk.CallToolResult {
-	structured := map[string]any{"code": e.Code, "message": e.Message}
-	if e.Details != nil {
-		structured["details"] = e.Details
+	code, message := cleanText(string(e.Code)), cleanText(e.Message)
+	structured := map[string]any{"code": code, "message": message}
+	if details := cleanDetails(e.Details); len(details) > 0 {
+		structured["details"] = details
 	}
 	return &sdk.CallToolResult{
 		IsError:           true,
-		Content:           []sdk.Content{&sdk.TextContent{Text: fmt.Sprintf("%s: %s", e.Code, e.Message)}},
+		Content:           []sdk.Content{&sdk.TextContent{Text: fmt.Sprintf("%s: %s", code, message)}},
 		StructuredContent: structured,
 	}
+}
+
+// cleanText drops control and format characters (a newline, an escape sequence
+// or a bidi or zero-width mark has no place in an error line) and cuts the text to maxErrorText runes.
+func cleanText(s string) string {
+	runes := make([]rune, 0, min(len(s), maxErrorText))
+	for _, r := range s {
+		if unicode.IsControl(r) || unicode.Is(unicode.Cf, r) {
+			continue
+		}
+		if len(runes) == maxErrorText {
+			return string(runes) + "..."
+		}
+		runes = append(runes, r)
+	}
+	return string(runes)
+}
+
+// cleanDetails is details as plain JSON values with bounded text, entries and depth.
+func cleanDetails(details map[string]any) map[string]any {
+	raw, err := json.Marshal(details)
+	if err != nil {
+		return nil
+	}
+	var plain map[string]any
+	if json.Unmarshal(raw, &plain) != nil {
+		return nil
+	}
+	cleaned, _ := cleanValue(plain, 0).(map[string]any)
+	return cleaned
+}
+
+func cleanValue(v any, depth int) any {
+	switch v := v.(type) {
+	case string:
+		return cleanText(v)
+	case map[string]any:
+		if depth >= maxErrorDepth {
+			return nil
+		}
+		out := map[string]any{}
+		for _, key := range slices.Sorted(maps.Keys(v)) {
+			if len(out) == maxErrorEntries {
+				break
+			}
+			out[cleanText(key)] = cleanValue(v[key], depth+1)
+		}
+		return out
+	case []any:
+		if depth >= maxErrorDepth {
+			return nil
+		}
+		out := make([]any, 0, min(len(v), maxErrorEntries))
+		for _, item := range v[:min(len(v), maxErrorEntries)] {
+			out = append(out, cleanValue(item, depth+1))
+		}
+		return out
+	}
+	return v
 }
 
 // objectOf is the schema of an object with the named properties, all required.

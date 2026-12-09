@@ -2,19 +2,18 @@ package main
 
 import (
 	"context"
-	"errors"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
-	"syscall"
 	"time"
+
+	"github.com/Autarquico/codeflock/internal/support/loginshell"
 )
 
 // loginShellTimeout bounds the shell asked for its PATH: a profile that hangs
 // must not hold the request that triggered it, and it stays well under the
 // budget the client gives a peer to answer.
-const loginShellTimeout = time.Second
+const loginShellTimeout = loginshell.DefaultTimeout
 
 // loginPathTTL is how long the PATH of the login shell is reused: each `cflk
 // peer` is a new process, and a profile can take seconds to run.
@@ -25,10 +24,6 @@ const loginPathTTL = time.Hour
 // every request, short enough that a one-off failure does not take the tools
 // away for an hour.
 const failedLoginPathTTL = time.Minute
-
-// pipeGrace is how long after the shell is killed its output is still waited
-// for: a descendant that kept the pipe must not hold the probe past its deadline.
-const pipeGrace = 200 * time.Millisecond
 
 // cacheDirName is the directory of cflk under the user's cache; it is the
 // name of the state and configuration directories.
@@ -66,41 +61,10 @@ func peerPath(login, current, home string) string {
 	return strings.Join(out, string(os.PathListSeparator))
 }
 
-const (
-	pathBegin = "__CFLK_PATH__"
-	pathEnd   = "__CFLK_END__"
-)
-
 // loginShellPath is the PATH that `$SHELL -lc` has, or empty if it cannot be had
-// in time. What the profile prints around it is ignored: the value is the text
-// between two markers.
+// in time.
 func loginShellPath(ctx context.Context, shell string) string {
-	if !filepath.IsAbs(shell) {
-		return ""
-	}
-	ctx, cancel := context.WithTimeout(ctx, loginShellTimeout)
-	defer cancel()
-	cmd := exec.CommandContext(ctx, shell, "-lc", `printf '\n`+pathBegin+`%s`+pathEnd+`\n' "$PATH"`) //nolint:gosec // the user's own login shell, a fixed script
-	// The shell leads its own group so that the deadline kills what the profile
-	// started too, and WaitDelay ends the wait for a pipe some descendant holds.
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
-	cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) }
-	cmd.WaitDelay = pipeGrace
-	// A descendant that holds the pipe after the shell is done ends in
-	// ErrWaitDelay: what was printed is whole, and is judged by its markers.
-	out, err := cmd.Output()
-	if err != nil && !errors.Is(err, exec.ErrWaitDelay) {
-		return ""
-	}
-	_, rest, ok := strings.Cut(string(out), "\n"+pathBegin)
-	if !ok {
-		return ""
-	}
-	value, _, ok := strings.Cut(rest, pathEnd)
-	if !ok {
-		return ""
-	}
-	return value
+	return loginshell.Path(ctx, shell, "-lc", nil)
 }
 
 // cachedLoginPath is loginShellPath remembered in file, per shell: for

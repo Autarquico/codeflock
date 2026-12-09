@@ -29,7 +29,10 @@ type host struct {
 	// commands maps the argv[0] of a command to its exit code; one that is not
 	// there cannot run.
 	commands map[string]int
-	ran      [][]string
+	// outputs replaces the stdout of a command; errs makes it fail to run.
+	outputs map[string]string
+	errs    map[string]error
+	ran     [][]string
 }
 
 func (h *host) Home() string           { return h.home }
@@ -45,7 +48,13 @@ func (h *host) LookPath(f string) (string, error) {
 
 func (h *host) Run(_ context.Context, c harness.Cmd) (harness.CmdResult, error) {
 	h.ran = append(h.ran, c.Argv)
+	if err := h.errs[c.Argv[0]]; err != nil {
+		return harness.CmdResult{}, err
+	}
 	code, ok := h.commands[c.Argv[0]]
+	if out, set := h.outputs[c.Argv[0]]; set && ok {
+		return harness.CmdResult{ExitCode: code, Stdout: []byte(out)}, nil
+	}
 	if !ok {
 		return harness.CmdResult{}, exec.ErrNotFound
 	}
@@ -195,6 +204,8 @@ func TestHarnessNotInstalledIsNotOffered(t *testing.T) {
 }
 
 func TestClaudeAuth(t *testing.T) {
+	t.Setenv("CLAUDE_CODE_OAUTH_TOKEN", "")
+	t.Setenv("ANTHROPIC_API_KEY", "")
 	login := func(t *testing.T, h *host) {
 		writeFile(t, filepath.Join(h.home, ".claude", ".credentials.json"), `{"token":"`+secretValue+`"}`)
 	}
@@ -205,11 +216,12 @@ func TestClaudeAuth(t *testing.T) {
 		want   string
 		action string
 	}{
-		{name: "nothing", want: doctor.ComponentFail, action: "claude login en box"},
+		{name: "nothing", want: doctor.ComponentFail, action: "claude auth login en box"},
 		{name: "credentials file", want: doctor.ComponentOK, setup: func(t *testing.T, h *host) { login(t, h) }},
-		{name: "keychain on macOS", goos: "darwin", want: doctor.ComponentOK, setup: func(_ *testing.T, h *host) { h.commands["security"] = 0 }},
-		{name: "no keychain item on macOS", goos: "darwin", want: doctor.ComponentFail, setup: func(_ *testing.T, h *host) { h.commands["security"] = 44 }, action: "claude login en box"},
-		{name: "keychain is not asked on linux", goos: "linux", want: doctor.ComponentFail, setup: func(_ *testing.T, h *host) { h.commands["security"] = 0 }, action: "claude login en box"},
+		{name: "only in the keychain on macOS, which ssh cannot read", goos: "darwin", want: doctor.ComponentWarn, setup: func(_ *testing.T, h *host) { h.commands["security"] = 0 }, action: "exporta CLAUDE_CODE_OAUTH_TOKEN (de `claude setup-token`) o ANTHROPIC_API_KEY en ~/.zshenv (zsh; $ZDOTDIR/.zshenv si ZDOTDIR está definido) o en ~/.bashrc (bash) en box"},
+		{name: "keychain and credentials file on macOS", goos: "darwin", want: doctor.ComponentOK, setup: func(t *testing.T, h *host) { h.commands["security"] = 0; login(t, h) }},
+		{name: "no keychain item on macOS", goos: "darwin", want: doctor.ComponentFail, setup: func(_ *testing.T, h *host) { h.commands["security"] = 44 }, action: "claude auth login en box"},
+		{name: "keychain is not asked on linux", goos: "linux", want: doctor.ComponentFail, setup: func(_ *testing.T, h *host) { h.commands["security"] = 0 }, action: "claude auth login en box"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

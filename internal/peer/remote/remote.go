@@ -85,11 +85,14 @@ func peerError(e *wire.Error) error {
 	return domain.NewError(domain.Code(e.Code), cleanText(e.Message), nil)
 }
 
-// cleanText drops control characters and bounds the length of text from outside.
+// cleanText drops control characters and format ones (bidi, zero-width) and bounds the length of text from outside.
 func cleanText(s string) string {
 	s = strings.Map(func(r rune) rune {
 		if unicode.IsControl(r) {
 			return ' '
+		}
+		if unicode.Is(unicode.Cf, r) {
+			return -1
 		}
 		return r
 	}, s)
