@@ -164,6 +164,20 @@ Después `pages.yml` construye y despliega el sitio con la versión del tag.
 
 Lleva sobre beta.1: el aviso de login de Claude en un Mac por ssh (`claude setup-token`, #233), la doc de la prueba de la flota (#234) y #235 (un comando sobre un Job espera hasta 15 s a los peers, ssh 15 s a conectar, `move --abort`/`--retry` va al peer con `moving`, la guía documenta Ctrl+] para salir del attach, la landing sin «What is not there any more»). Mismo flujo que beta.1 desde el paso 3, con el tag `v0.5.0-beta.2` sobre `main` tras mergear el PR que sube los comandos de instalación a beta.2.
 
+### v0.5.0-beta.3 (login de Claude por sshd, /handto y /workers)
+
+Lleva sobre beta.2:
+- **#239:**
+  - retira el código del Controller;
+  - comprueba el login de Claude tal como lo ve sshd, con `claude auth status` como veredicto, así que un login caducado deja de ofrecerse;
+  - `doctor` añade `path:cflk` por ssh, login caducado y `CLAUDE.md` como symlink;
+  - `mcp install` reemplaza la registración de la 0.4;
+  - arregla `ps` y `clean`: punteros huérfanos, nombres de peer, limpiar Jobs `stopped`;
+  - incluye las revisiones interna y de Codex.
+- **#240:** `mcp install --claude` vuelve a escribir `/handto` y `/workers` para la 0.5, y reemplaza los de la 0.4.
+
+Mismo flujo que beta.1 desde el paso 3, con el tag `v0.5.0-beta.3` sobre `main` tras mergear el PR que sube los comandos de instalación a beta.3.
+
 ## 6. Verificar una release a mano
 
 Con la release ya publicada:
