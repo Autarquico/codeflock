@@ -31,7 +31,7 @@ func fakeStatus(t *testing.T, out []byte, err error) {
 
 func TestAnExpiredClaudeLoginIsAProblemAndAProbeThatFailsIsNot(t *testing.T) {
 	t.Setenv("SSH_CONNECTION", "")
-	fakeStatus(t, []byte(`{"loggedIn":true,"loginExpiresAt":"2026-12-23T03:39:25Z"}`), nil)
+	fakeStatus(t, []byte(`{"loggedIn":true,"loginExpiresAt":"2999-01-01T00:00:00Z"}`), nil)
 	if p := loginProblem("claude"); p != "" {
 		t.Fatalf("an active login: %q", p)
 	}
@@ -109,6 +109,35 @@ func TestAVerdictIsReusedForAMinuteAndTheProbeEndsWithTheRequest(t *testing.T) {
 	}
 	if p := loginProblemCtx(ctx, "claude"); p != "" {
 		t.Errorf("a probe cut short is not a rejection: %q", p)
+	}
+	// and it is not remembered: the next request asks again
+	calls = 0
+	claudeAuthStatus = func(context.Context) ([]byte, error) {
+		calls++
+		return []byte(`{"loggedIn":false}`), nil
+	}
+	if p := loginProblem("claude"); p == "" || calls != 1 {
+		t.Errorf("after a request that ended: problem %q, %d probes", p, calls)
+	}
+}
+
+// A CLI that never gives a verdict (too slow, or too old for `auth status`)
+// costs one probe a minute, not the whole timeout on every Hello.
+func TestAProbeWithoutVerdictIsRememberedForAMinute(t *testing.T) {
+	t.Setenv("SSH_CONNECTION", "")
+	fakeStatus(t, nil, nil)
+	calls := 0
+	claudeAuthStatus = func(context.Context) ([]byte, error) {
+		calls++
+		return []byte("Usage: claude [options]"), errors.New("exit status 1")
+	}
+	for range 3 {
+		if p := loginProblem("claude"); p != "" {
+			t.Fatalf("a probe without verdict is not a rejection: %q", p)
+		}
+	}
+	if calls != 1 {
+		t.Errorf("the probe ran %d times within the TTL", calls)
 	}
 }
 

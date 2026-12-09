@@ -54,8 +54,10 @@ const claudeVerdictTTL = time.Minute
 var claudeAuthStatus claude.AuthStatusRunner = claude.RunAuthStatus
 
 // claudeLoginProblem is the reason `claude auth status` gives for a login that
-// is closed or expired, or "" if it is active or cannot be told. Only a verdict
-// is remembered: a probe that failed or timed out is asked again next time.
+// is closed or expired, or "" if it is active or cannot be told. A probe that
+// failed or ran out of its own time is remembered too, as "": otherwise a CLI
+// that never answers would cost every Hello the whole timeout. One cut short
+// because the request ended proves nothing about the CLI and is not remembered.
 func claudeLoginProblem(ctx context.Context) string {
 	if claude.CredentialInEnv() {
 		return ""
@@ -64,14 +66,14 @@ func claudeLoginProblem(ctx context.Context) string {
 	if problem, ok := readVerdict(file); ok {
 		return problem
 	}
-	ctx, cancel := context.WithTimeout(ctx, claudeStatusTimeout)
+	probe, cancel := context.WithTimeout(ctx, claudeStatusTimeout)
 	defer cancel()
-	state, reason := claude.CheckLogin(ctx, claudeAuthStatus, time.Now())
+	state, reason := claude.CheckLogin(probe, claudeAuthStatus, time.Now())
 	problem := ""
 	if state == claude.LoginRejected {
 		problem = reason + "; ejecuta `claude auth login` en esta máquina"
 	}
-	if state != claude.LoginUnverified && file != "" {
+	if file != "" && (state != claude.LoginUnverified || ctx.Err() == nil) {
 		writeAtomically(file, []byte(problem))
 	}
 	return problem
