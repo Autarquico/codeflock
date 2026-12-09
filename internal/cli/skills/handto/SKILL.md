@@ -4,7 +4,7 @@ description: Hand the work of this Claude Code session over to another machine o
 disable-model-invocation: true
 argument-hint: <peer|any>
 arguments: [peer]
-allowed-tools: Bash(cflk peers) Bash(git status --short) Bash(git log --oneline -1) Bash(git branch --show-current) Bash(cflk --json run --on *)
+allowed-tools: Bash(cflk peers) Bash(git status --short) Bash(git log --oneline -1) Bash(git branch --show-current) Bash(cflk --json run --on *) Bash(cflk --json run --id *)
 ---
 <!-- cflk-version: {{cflk-version}} -->
 
@@ -43,9 +43,14 @@ Repository state:
    Also state at the top of the prompt where the work lives. The Job works on branch `cflk/<id>`, created from `<current branch>` at `<commit>`. If the work must end up on `<current branch>`, say how: push to it, or leave it on `cflk/<id>` for the user to bring back.
 
    The agent of a Job may run with its permissions pre-approved, so nothing stops it at a step the user approves in person, such as a merge, a deploy or a deletion. For each such step, write in the prompt that the agent must stop, ask the user and wait for an explicit yes.
-5. **Run.** Run this once, with the prompt as a single argument (`$peer` may be `any`):
+5. **Run.** Run this once (`$peer` may be `any`). The prompt goes in a quoted heredoc, never inside plain quotes: there the shell would run any backtick or `$(...)` in it on this machine. No line of the prompt may be exactly `CFLK_HANDOFF`.
 
-   `cflk --json run --on $peer -- "<prompt>"`
+   ```
+   cflk --json run --on $peer -- "$(cat <<'CFLK_HANDOFF'
+   <prompt>
+   CFLK_HANDOFF
+   )"
+   ```
 
 6. **Success.** Show the user:
    - the Job id, the peer and the branch `cflk/<id>`;
@@ -53,6 +58,7 @@ Repository state:
    - `cflk pull <job> --finish`, to bring its branch back here when it is done.
 
    Then tell them to close this session with `/exit`. Do not keep working here: the Job now has the work.
-7. **Failure.** Show the `code` and the `message` exactly as printed.
-   - If the error names a Job id, run the same command once more with `--id <job>` after the peer. The peer then answers with the Job it already has.
+7. **Failure.** Show the `code` and the `message` as printed, except a token, a key or a password in a URL, which you replace with `***`.
+   - If the message says the Job may be running or exists, do not run again: give the user the `cflk show <job>` it names.
+   - If it ends in `retry with: cflk run --id <job> --on <peer> ...`, run that once, as `cflk --json run --id <job> --on <peer> ...`, with the same prompt in the same heredoc. It names the peer even when you asked for `any`, which `--id` does not take.
    - Otherwise stop. Do not change the arguments or add other flags.

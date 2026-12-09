@@ -335,11 +335,11 @@ func installMCP(ctx context.Context, run execCommand, c mcpClient, scope string,
 		if want[i], err = skills.Render(s.Name, buildinfo.Get().Version); err != nil {
 			return res, err
 		}
-		have, err := readSkill(s.Path)
+		have, linked, err := readSkill(s.Path)
 		if err != nil {
 			return res, err
 		}
-		if have != nil && !bytes.Contains(have, []byte(skills.Marker)) {
+		if linked || (have != nil && !skills.WrittenByCflk(have)) {
 			return res, domain.NewError(domain.CodeInvalidRequest, fmt.Sprintf("%s is a skill that cflk did not write: nothing was changed; move it away and run this again", s.Path), nil)
 		}
 		s.State = "written"
@@ -444,14 +444,16 @@ func uninstallMCP(ctx context.Context, run execCommand, c mcpClient, scope strin
 	}
 	for i := range res.Skills {
 		s := &res.Skills[i]
-		have, err := readSkill(s.Path)
+		have, linked, err := readSkill(s.Path)
 		if err != nil {
 			return res, err
 		}
 		switch {
+		case linked:
+			s.State = "kept"
 		case have == nil:
 			s.State = "absent"
-		case !bytes.Contains(have, []byte(skills.Marker)):
+		case !skills.WrittenByCflk(have):
 			s.State = "kept"
 		default:
 			s.State = "removed"
@@ -470,16 +472,21 @@ func uninstallMCP(ctx context.Context, run execCommand, c mcpClient, scope strin
 	if dryRun {
 		return res, nil
 	}
-	for _, s := range res.Skills {
+	// One skill that cannot be removed does not keep the others: the server is
+	// gone already, and every skill left behind is named in the error.
+	var errs []error
+	for i, s := range res.Skills {
 		if s.State != "removed" {
 			continue
 		}
 		if err := os.Remove(s.Path); err != nil {
-			return res, err
+			res.Skills[i].State = "kept"
+			errs = append(errs, err)
+			continue
 		}
 		_ = os.Remove(filepath.Dir(s.Path)) // only when it is empty
 	}
-	return res, nil
+	return res, errors.Join(errs...)
 }
 
 // removeServer removes the registration if it is ours; none registered is done.
@@ -509,12 +516,27 @@ func removeServer(ctx context.Context, res *mcpInstall, run execCommand, c mcpCl
 }
 
 // readSkill is the content of a SKILL.md, nil when there is none.
-func readSkill(path string) ([]byte, error) {
+// readSkill is the SKILL.md at path, nil if there is none. linked says that it,
+// or the directory of the skill, is a symlink: cflk writes neither, so what is
+// there is someone else's, and writing or removing through it would land
+// elsewhere.
+func readSkill(path string) (content []byte, linked bool, err error) {
+	for _, p := range []string{filepath.Dir(path), path} {
+		fi, err := os.Lstat(p)
+		switch {
+		case errors.Is(err, fs.ErrNotExist):
+			return nil, false, nil
+		case err != nil:
+			return nil, false, err
+		case fi.Mode()&fs.ModeSymlink != 0:
+			return nil, true, nil
+		}
+	}
 	b, err := os.ReadFile(path) //nolint:gosec // the skill path of the tool the user chose
 	if errors.Is(err, fs.ErrNotExist) {
-		return nil, nil
+		return nil, false, nil
 	}
-	return b, err
+	return b, false, err
 }
 
 func printMCP(cmd *cobra.Command, res mcpInstall, verb string) error {

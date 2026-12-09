@@ -3,10 +3,12 @@
 package skills
 
 import (
+	"bufio"
 	"bytes"
 	"embed"
 	"fmt"
 	"regexp"
+	"strings"
 )
 
 //go:embed */SKILL.md
@@ -26,6 +28,26 @@ var (
 )
 
 var versionRE = regexp.MustCompile(`^[A-Za-z0-9._+-]+$`)
+
+// legacyMarker is how cflk 0.4.0-beta.5 and beta.6 marked their skills.
+const legacyMarker = "<!-- cf-version: "
+
+// markerLines is how far into a SKILL.md the marker may be: right after the
+// front matter, where cflk writes it.
+const markerLines = 20
+
+// WrittenByCflk says whether a SKILL.md is one cflk wrote, of this version or
+// an older one: a line near the top starts with the marker. A skill of the user
+// that only mentions the marker further down is not.
+func WrittenByCflk(b []byte) bool {
+	sc := bufio.NewScanner(bytes.NewReader(b))
+	for n := 0; n < markerLines && sc.Scan(); n++ {
+		if line := sc.Text(); strings.HasPrefix(line, Marker) || strings.HasPrefix(line, legacyMarker) {
+			return true
+		}
+	}
+	return false
+}
 
 // Render is the SKILL.md called name that the cflk of this version writes.
 func Render(name, version string) ([]byte, error) {

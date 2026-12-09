@@ -56,3 +56,21 @@ func TestRenderRefusesAVersionThatBreaksTheFileAndAnUnknownSkill(t *testing.T) {
 		t.Error("rendered a skill that is not embedded")
 	}
 }
+
+func TestWrittenByCflkIsAMarkerNearTheTopOfThisOrAnOlderCflk(t *testing.T) {
+	front := "---\nname: handto\n---\n"
+	for name, c := range map[string]struct {
+		text string
+		want bool
+	}{
+		"this cflk":        {front + skills.Marker + "0.5.0 -->\n", true},
+		"0.4.0-beta.6":     {front + "<!-- cf-version: 0.4.0-beta.6 -->\n", true},
+		"no marker":        {front + "# mine\n", false},
+		"quoted in a line": {front + "cflk writes `" + skills.Marker + "x -->` at the top\n", false},
+		"far down":         {front + strings.Repeat("text\n", 30) + skills.Marker + "0.5.0 -->\n", false},
+	} {
+		if got := skills.WrittenByCflk([]byte(c.text)); got != c.want {
+			t.Errorf("%s: %v, want %v", name, got, c.want)
+		}
+	}
+}
