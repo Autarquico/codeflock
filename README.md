@@ -61,7 +61,7 @@ See [Getting started](docs/guide/getting-started.md).
 cflk mcp install --claude
 ```
 
-registers the MCP server and the `codeflock` skill, so Claude Code can use the commands above as tools. See [Use cflk from Claude Code](docs/guide/mcp.md).
+registers the MCP server and the skills of cflk, so Claude Code can use the commands above as tools and gets the `/workers` and `/handto` slash commands. See [Use cflk from Claude Code](docs/guide/mcp.md).
 
 ## What is not there any more
 

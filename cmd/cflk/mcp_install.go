@@ -23,10 +23,7 @@ import (
 	"github.com/Autarquico/codeflock/internal/mcp"
 )
 
-const (
-	mcpServerName = "cflk"
-	skillDirName  = "codeflock"
-)
+const mcpServerName = "cflk"
 
 // mcpClient is what differs between the tools that cflk registers itself in.
 type mcpClient struct {
@@ -35,16 +32,19 @@ type mcpClient struct {
 	// scoped says whether `mcp add` takes --scope; Codex registers for the user only.
 	scoped bool
 	hint   string
+	skills []string // the skills install writes for this tool
 }
 
 var (
 	claudeClient = mcpClient{
 		name: "claude", skillsDir: filepath.Join(".claude", "skills"), scoped: true,
-		hint: "install Claude Code (https://docs.claude.com/en/docs/claude-code) and run this again",
+		hint:   "install Claude Code (https://docs.claude.com/en/docs/claude-code) and run this again",
+		skills: skills.Claude,
 	}
 	codexClient = mcpClient{
 		name: "codex", skillsDir: filepath.Join(".agents", "skills"),
-		hint: "install Codex (npm install -g @openai/codex) and run this again",
+		hint:   "install Codex (npm install -g @openai/codex) and run this again",
+		skills: skills.Codex,
 	}
 )
 
@@ -58,12 +58,13 @@ type mcpInstall struct {
 	Commands [][]string `json:"commands"` // what ran, or in a dry run what would run first
 	// Fallback is what a dry run of install would run, before add, only if a
 	// registration of ours that it can write again exists: remove it.
-	Fallback [][]string `json:"fallback,omitempty"`
-	Skill    skillState `json:"skill"`
-	Note     string     `json:"note,omitempty"`
+	Fallback [][]string   `json:"fallback,omitempty"`
+	Skills   []skillState `json:"skills"`
+	Note     string       `json:"note,omitempty"`
 }
 
 type skillState struct {
+	Name  string `json:"name"`
 	Path  string `json:"path"`
 	State string `json:"state"` // written, current, removed, kept or absent
 }
@@ -85,7 +86,7 @@ func (f *mcpFlags) bind(cmd *cobra.Command, withProfile bool) {
 	fl := cmd.Flags()
 	fl.BoolVar(&f.claude, "claude", false, "Claude Code")
 	fl.BoolVar(&f.codex, "codex", false, "Codex")
-	fl.StringVar(&f.scope, "scope", "user", "user (this machine) or project (this repository). Codex registers servers for the user only: with project, only the skill goes to the repository (the server is not touched)")
+	fl.StringVar(&f.scope, "scope", "user", "user (this machine) or project (this repository). Codex registers servers for the user only: with project, only the skills go to the repository (the server is not touched)")
 	fl.BoolVar(&f.dryRun, "dry-run", false, "print what would be done, and do nothing")
 	if withProfile {
 		fl.StringVar(&f.profile, "profile", string(mcp.Write), "what the model may do: read or write")
@@ -108,10 +109,10 @@ func newMCPInstallCommand() *cobra.Command {
 	var f mcpFlags
 	cmd := &cobra.Command{
 		Use:   "install --claude|--codex [--scope user|project] [--profile read|write] [--dry-run]",
-		Short: "Register `cflk mcp serve` in Claude Code or Codex and install the codeflock skill",
+		Short: "Register `cflk mcp serve` in Claude Code or Codex and install the skills of cflk",
 		Long: "Registers `cflk mcp serve` with the CLI of the tool (claude mcp add, codex mcp add) and writes the\n" +
-			"codeflock skill where the tool reads skills. It is idempotent: it replaces a registration of its own and\n" +
-			"leaves the skill alone when it is already current.",
+			"skills of cflk where the tool reads skills: codeflock for both, and /handto and /workers for Claude Code.\n" +
+			"It is idempotent: it replaces a registration of its own and leaves a skill alone when it is already current.",
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			c, err := f.client()
@@ -137,7 +138,7 @@ func newMCPUninstallCommand() *cobra.Command {
 	var f mcpFlags
 	cmd := &cobra.Command{
 		Use:   "uninstall --claude|--codex [--scope user|project] [--dry-run]",
-		Short: "Remove the registration of `cflk mcp serve` and the codeflock skill",
+		Short: "Remove the registration of `cflk mcp serve` and the skills of cflk",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			c, err := f.client()
@@ -273,14 +274,14 @@ var repoRoot = func(ctx context.Context) (string, error) {
 	}
 	top := strings.TrimSpace(string(out))
 	if !ownedByUser(top) {
-		return "", domain.NewError(domain.CodeInvalidRequest, fmt.Sprintf("--scope project would write the skill into %s, which is not yours: run this inside a repository of yours", top), nil)
+		return "", domain.NewError(domain.CodeInvalidRequest, fmt.Sprintf("--scope project would write the skills into %s, which is not yours: run this inside a repository of yours", top), nil)
 	}
 	return top, nil
 }
 
 // ownedByUser says whether the directory belongs to whoever runs cflk, so that
 // a git repository above the working directory in someone else's tree (a
-// shared /tmp with a .git) does not receive the skill.
+// shared /tmp with a .git) does not receive the skills.
 func ownedByUser(dir string) bool {
 	info, err := os.Stat(dir)
 	if err != nil {
@@ -290,7 +291,8 @@ func ownedByUser(dir string) bool {
 	return ok && int(st.Uid) == os.Getuid()
 }
 
-func (c mcpClient) skillPath(ctx context.Context, scope string) (string, error) {
+// skillPaths is where each skill of the tool goes, in the order of c.skills.
+func (c mcpClient) skillPaths(ctx context.Context, scope string) ([]skillState, error) {
 	var base string
 	var err error
 	if scope == "user" {
@@ -299,12 +301,16 @@ func (c mcpClient) skillPath(ctx context.Context, scope string) (string, error) 
 		base, err = repoRoot(ctx)
 	}
 	if err != nil {
-		return "", err
+		return nil, err
 	}
-	return filepath.Join(base, c.skillsDir, skillDirName, "SKILL.md"), nil
+	out := make([]skillState, len(c.skills))
+	for i, name := range c.skills {
+		out[i] = skillState{Name: name, Path: filepath.Join(base, c.skillsDir, name, "SKILL.md")}
+	}
+	return out, nil
 }
 
-// installMCP registers the server and writes the skill. The CLI of the tool is
+// installMCP registers the server and writes the skills. The CLI of the tool is
 // looked up before anything is written. The registration is read before it is
 // touched, so that one that is not ours, or that has settings cflk cannot write
 // again, is never replaced.
@@ -315,22 +321,31 @@ func installMCP(ctx context.Context, run execCommand, c mcpClient, scope string,
 		return res, err
 	}
 	res.Binary = bin
-	if res.Skill.Path, err = c.skillPath(ctx, scope); err != nil {
+	if res.Skills, err = c.skillPaths(ctx, scope); err != nil {
 		return res, err
 	}
 	if _, err := exec.LookPath(c.name); err != nil && !dryRun {
 		return res, domain.NewError(domain.CodeInvalidRequest, fmt.Sprintf("%s is not in PATH: %s", c.name, c.hint), nil)
 	}
-	skill, err := skills.Codeflock(buildinfo.Get().Version)
-	if err != nil {
-		return res, err
-	}
-	have, err := readSkill(res.Skill.Path)
-	if err != nil {
-		return res, err
-	}
-	if have != nil && !bytes.Contains(have, []byte(skills.Marker)) {
-		return res, domain.NewError(domain.CodeInvalidRequest, fmt.Sprintf("%s is a skill that cflk did not write: nothing was changed; move it away and run this again", res.Skill.Path), nil)
+	// Every skill is read before anything is touched: one that cflk did not
+	// write stops the whole install, so nothing is left half done.
+	want := make([][]byte, len(res.Skills))
+	for i := range res.Skills {
+		s := &res.Skills[i]
+		if want[i], err = skills.Render(s.Name, buildinfo.Get().Version); err != nil {
+			return res, err
+		}
+		have, linked, err := readSkill(s.Path)
+		if err != nil {
+			return res, err
+		}
+		if linked || (have != nil && !skills.WrittenByCflk(have)) {
+			return res, domain.NewError(domain.CodeInvalidRequest, fmt.Sprintf("%s is a skill that cflk did not write: nothing was changed; move it away and run this again", s.Path), nil)
+		}
+		s.State = "written"
+		if bytes.Equal(have, want[i]) {
+			s.State = "current"
+		}
 	}
 	add := c.addArgs(scope, bin, "mcp", "serve", "--profile", string(p))
 	if c.managesServer(scope) {
@@ -341,12 +356,6 @@ func installMCP(ctx context.Context, run execCommand, c mcpClient, scope string,
 	} else {
 		res.Note = codexProjectNote
 	}
-	switch {
-	case bytes.Equal(have, skill):
-		res.Skill.State = "current"
-	default:
-		res.Skill.State = "written"
-	}
 	if dryRun {
 		return res, nil
 	}
@@ -355,11 +364,14 @@ func installMCP(ctx context.Context, run execCommand, c mcpClient, scope string,
 			return res, err
 		}
 	}
-	if res.Skill.State == "written" {
-		if err := os.MkdirAll(filepath.Dir(res.Skill.Path), 0o755); err != nil { //nolint:gosec // a skills directory is read by the tool
+	for i, s := range res.Skills {
+		if s.State != "written" {
+			continue
+		}
+		if err := os.MkdirAll(filepath.Dir(s.Path), 0o755); err != nil { //nolint:gosec // a skills directory is read by the tool
 			return res, err
 		}
-		if err := os.WriteFile(res.Skill.Path, skill, 0o644); err != nil { //nolint:gosec // idem
+		if err := os.WriteFile(s.Path, want[i], 0o644); err != nil { //nolint:gosec // idem
 			return res, err
 		}
 	}
@@ -420,27 +432,32 @@ func register(ctx context.Context, res *mcpInstall, run execCommand, c mcpClient
 	return fmt.Errorf("%w (the previous registration was put back)", failed(add, out, err))
 }
 
-// uninstallMCP removes the registration and the SKILL.md that cflk wrote; one
+// uninstallMCP removes the registration and each SKILL.md that cflk wrote; one
 // that cflk did not write stays. A registration that cannot be removed is an
-// error, and the skill goes only after the server is gone: a skill that
+// error, and the skills go only after the server is gone: a skill that
 // outlives its server is harmless, a server that outlives its skill is not.
 func uninstallMCP(ctx context.Context, run execCommand, c mcpClient, scope string, dryRun bool) (mcpInstall, error) {
 	res := mcpInstall{Tool: c.name, Scope: scope, DryRun: dryRun, Commands: [][]string{}}
 	var err error
-	if res.Skill.Path, err = c.skillPath(ctx, scope); err != nil {
+	if res.Skills, err = c.skillPaths(ctx, scope); err != nil {
 		return res, err
 	}
-	have, err := readSkill(res.Skill.Path)
-	if err != nil {
-		return res, err
-	}
-	switch {
-	case have == nil:
-		res.Skill.State = "absent"
-	case !bytes.Contains(have, []byte(skills.Marker)):
-		res.Skill.State = "kept"
-	default:
-		res.Skill.State = "removed"
+	for i := range res.Skills {
+		s := &res.Skills[i]
+		have, linked, err := readSkill(s.Path)
+		if err != nil {
+			return res, err
+		}
+		switch {
+		case linked:
+			s.State = "kept"
+		case have == nil:
+			s.State = "absent"
+		case !skills.WrittenByCflk(have):
+			s.State = "kept"
+		default:
+			s.State = "removed"
+		}
 	}
 	switch {
 	case !c.managesServer(scope):
@@ -455,13 +472,21 @@ func uninstallMCP(ctx context.Context, run execCommand, c mcpClient, scope strin
 	if dryRun {
 		return res, nil
 	}
-	if res.Skill.State == "removed" {
-		if err := os.Remove(res.Skill.Path); err != nil {
-			return res, err
+	// One skill that cannot be removed does not keep the others: the server is
+	// gone already, and every skill left behind is named in the error.
+	var errs []error
+	for i, s := range res.Skills {
+		if s.State != "removed" {
+			continue
 		}
-		_ = os.Remove(filepath.Dir(res.Skill.Path)) // only when it is empty
+		if err := os.Remove(s.Path); err != nil {
+			res.Skills[i].State = "kept"
+			errs = append(errs, err)
+			continue
+		}
+		_ = os.Remove(filepath.Dir(s.Path)) // only when it is empty
 	}
-	return res, nil
+	return res, errors.Join(errs...)
 }
 
 // removeServer removes the registration if it is ours; none registered is done.
@@ -491,12 +516,27 @@ func removeServer(ctx context.Context, res *mcpInstall, run execCommand, c mcpCl
 }
 
 // readSkill is the content of a SKILL.md, nil when there is none.
-func readSkill(path string) ([]byte, error) {
+// readSkill is the SKILL.md at path, nil if there is none. linked says that it,
+// or the directory of the skill, is a symlink: cflk writes neither, so what is
+// there is someone else's, and writing or removing through it would land
+// elsewhere.
+func readSkill(path string) (content []byte, linked bool, err error) {
+	for _, p := range []string{filepath.Dir(path), path} {
+		fi, err := os.Lstat(p)
+		switch {
+		case errors.Is(err, fs.ErrNotExist):
+			return nil, false, nil
+		case err != nil:
+			return nil, false, err
+		case fi.Mode()&fs.ModeSymlink != 0:
+			return nil, true, nil
+		}
+	}
 	b, err := os.ReadFile(path) //nolint:gosec // the skill path of the tool the user chose
 	if errors.Is(err, fs.ErrNotExist) {
-		return nil, nil
+		return nil, false, nil
 	}
-	return b, err
+	return b, false, err
 }
 
 func printMCP(cmd *cobra.Command, res mcpInstall, verb string) error {
@@ -520,8 +560,10 @@ func writeMCP(w io.Writer, res mcpInstall, verb string) error {
 			return err
 		}
 	}
-	if _, err := fmt.Fprintf(w, "  skill %s: %s\n", res.Skill.State, res.Skill.Path); err != nil {
-		return err
+	for _, s := range res.Skills {
+		if _, err := fmt.Fprintf(w, "  skill %s %s: %s\n", s.Name, s.State, s.Path); err != nil {
+			return err
+		}
 	}
 	if res.Note != "" {
 		_, err := fmt.Fprintf(w, "  note: %s\n", res.Note)

@@ -14,7 +14,7 @@ cflk mcp install --claude
 cflk mcp install --codex
 ```
 
-Each command registers the server with the CLI of that tool (`claude mcp add`, `codex mcp add`), so `claude` or `codex` must be on your `PATH`; if it is not, the command fails before writing anything. It also writes the `codeflock` skill, which tells the model when to use Code Flock and how. Running it again replaces the registration and leaves a current skill alone.
+Each command registers the server with the CLI of that tool (`claude mcp add`, `codex mcp add`), so `claude` or `codex` must be on your `PATH`; if it is not, the command fails before writing anything. It also writes the skills of cflk. The `codeflock` skill tells the model when to use Code Flock and how. For Claude Code there are also two slash commands: `/workers` lists the peers and their Jobs, with the commands to enter, resume or bring back each one, and `/handto <peer|any>` hands the work of the session over to another machine as a new Job, with a handoff prompt that the model writes. The Job starts from the current branch and its commits, without the conversation or uncommitted changes. Codex gets only `codeflock`. Running it again replaces the registration and leaves a current skill alone. A skill with the same name that cflk did not write stops the install before anything changes, and the `/handto` and `/workers` of cflk 0.4 are replaced.
 
 | Flag | Meaning |
 | --- | --- |
@@ -23,7 +23,7 @@ Each command registers the server with the CLI of that tool (`claude mcp add`, `
 | `--profile read\|write` | What the model may do. |
 | `--dry-run` | Print what would run and what would be written, and change nothing. |
 
-Claude Code and Codex load MCP servers and skills when a session starts: open a new session after an install, or after changing `--profile`. The skill is embedded in the `cflk` binary; after updating `cflk`, run `cflk mcp install` again to refresh it. For Codex, the command also sets `tool_timeout_sec` in `$CODEX_HOME/config.toml`, because Codex cuts a tool call at 60 seconds unless told otherwise.
+Claude Code and Codex load MCP servers and skills when a session starts: open a new session after an install, or after changing `--profile`. The skills are embedded in the `cflk` binary; after updating `cflk`, run `cflk mcp install` again to refresh them. For Codex, the command also sets `tool_timeout_sec` in `$CODEX_HOME/config.toml`, because Codex cuts a tool call at 60 seconds unless told otherwise.
 
 ## Uninstall
 
@@ -32,7 +32,7 @@ cflk mcp uninstall --claude
 cflk mcp uninstall --codex
 ```
 
-It removes the registration and the `SKILL.md` it wrote, and the `codeflock` directory only if it is then empty. Other skills are not touched.
+It removes the registration and each `SKILL.md` it wrote, and the directory of each only if it is then empty. Other skills are not touched.
 
 ## Tools
 
