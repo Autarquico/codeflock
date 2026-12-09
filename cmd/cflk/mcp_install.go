@@ -389,6 +389,12 @@ func register(ctx context.Context, res *mcpInstall, run execCommand, c mcpClient
 		return nil
 	case c.scoped && effectiveScope(current) != "" && effectiveScope(current) != scope:
 		effective := effectiveScope(current)
+		if command, args, _ := registration(current); !ours(command, args) {
+			// Not ours: removing it is the user's call, so no command to do it.
+			return domain.NewError(domain.CodeInvalidRequest, fmt.Sprintf("%s uses a server called %s from the %s scope that is not cflk's (%s), and it hides one in %s: "+
+				"nothing was changed; rename or remove it yourself if you want cflk's", c.name, mcpServerName, effective,
+				strings.TrimSpace(command+" "+strings.Join(args, " ")), scope), nil)
+		}
 		return domain.NewError(domain.CodeInvalidRequest, fmt.Sprintf("the server called %s that %s uses comes from the %s scope, not from %s: "+
 			"nothing was changed; run `%s` and then this again", mcpServerName, c.name, effective, scope,
 			strings.Join(c.removeArgs(effective), " ")), nil)

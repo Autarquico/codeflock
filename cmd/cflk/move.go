@@ -111,14 +111,25 @@ func (l *localJobs) moveStart(ctx context.Context, p *peer, in server.MoveInput)
 	if err := cleanSubmodules(ctx, p.store.WorktreeDir(j.ID, j.Gen)); err != nil {
 		return cli.JobView{}, err
 	}
-	if err := p.runner.Stop(ctx, in.Job, runner.Expect(in.Gen)); err != nil {
-		return cli.JobView{}, mapErr(err)
-	}
-	sealed, archive, err := p.reserve(ctx, in, target.Name)
+	sealed, archive, err := p.stopAndReserve(ctx, in, target.Name)
 	if err != nil {
 		return cli.JobView{}, err
 	}
 	return l.deliver(ctx, p, target, sealed, archive)
+}
+
+// stopAndReserve ends the agent and reserves the transfer under the start lock:
+// between the two the Job is stopped, and a clean must not take it then.
+func (p *peer) stopAndReserve(ctx context.Context, in server.MoveInput, to string) (job.Job, []byte, error) {
+	release, err := p.store.LockStart(in.Job)
+	if err != nil {
+		return job.Job{}, nil, err
+	}
+	defer release()
+	if err := p.runner.Stop(ctx, in.Job, runner.Expect(in.Gen)); err != nil {
+		return job.Job{}, nil, mapErr(err)
+	}
+	return p.reserve(ctx, in, to)
 }
 
 // movable says why a Job cannot start a movement, if it cannot.

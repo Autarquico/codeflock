@@ -204,15 +204,24 @@ func (f *fleet) List(ctx context.Context, only string) (cli.JobList, error) {
 		}
 	}
 	answered := map[string]bool{}
+	alias := map[string]string{} // the name a peer gives itself → its discovery name
 	if wantLocal {
 		if self, err := f.selfName(); err == nil {
 			answered[self] = true
+			for _, v := range local.views {
+				alias[strings.ToLower(v.Peer)] = strings.ToLower(self)
+			}
 		}
 	}
 	for _, r := range replies {
 		answered[r.peer.Name] = r.err == nil
+		if r.err == nil {
+			for _, v := range r.resp.Jobs {
+				alias[strings.ToLower(v.Peer)] = strings.ToLower(r.peer.Name)
+			}
+		}
 	}
-	list.Jobs = hideMoved(list.Jobs, answered)
+	list.Jobs = hideMoved(list.Jobs, answered, alias)
 	return list, nil
 }
 
@@ -222,23 +231,34 @@ func (f *fleet) List(ctx context.Context, only string) (cli.JobList, error) {
 // A pointer is kept, and says it is unconfirmed, when the peer it names did not
 // answer or was not asked; a chain of moves is followed to its end, so a pointer
 // to a peer that kept only a pointer to nowhere goes too.
-func hideMoved(jobs []cli.JobView, answered map[string]bool) []cli.JobView {
+func hideMoved(jobs []cli.JobView, answered map[string]bool, alias map[string]string) []cli.JobView {
+	// A peer has two names: the one discovery gives it, which a move records in
+	// MovedTo, and the one it gives itself in its rows (a Tailscale name against
+	// a hostname, an ssh alias). Both are compared as the discovery name.
+	key := func(name string) string {
+		lower := strings.ToLower(name)
+		return cmp.Or(alias[lower], lower)
+	}
+	heard := map[string]bool{}
+	for name, ok := range answered {
+		heard[key(name)] = heard[key(name)] || ok
+	}
 	live := map[string]bool{}
 	held := map[[2]string]bool{}
 	for _, v := range jobs {
-		held[[2]string{v.Peer, v.ID}] = true
+		held[[2]string{key(v.Peer), v.ID}] = true
 		if v.State != string(job.Moved) {
 			live[v.ID] = true
 		}
 	}
 	orphan := func(v cli.JobView) bool {
-		return v.State == string(job.Moved) && !live[v.ID] && answered[v.MovedTo] && !held[[2]string{v.MovedTo, v.ID}]
+		return v.State == string(job.Moved) && !live[v.ID] && heard[key(v.MovedTo)] && !held[[2]string{key(v.MovedTo), v.ID}]
 	}
 	for changed := true; changed; {
 		changed = false
 		for _, v := range jobs {
-			if held[[2]string{v.Peer, v.ID}] && orphan(v) {
-				delete(held, [2]string{v.Peer, v.ID})
+			if held[[2]string{key(v.Peer), v.ID}] && orphan(v) {
+				delete(held, [2]string{key(v.Peer), v.ID})
 				changed = true
 			}
 		}
@@ -246,10 +266,10 @@ func hideMoved(jobs []cli.JobView, answered map[string]bool) []cli.JobView {
 	out := jobs[:0:0]
 	for _, v := range jobs {
 		if v.State == string(job.Moved) {
-			if live[v.ID] || !held[[2]string{v.Peer, v.ID}] {
+			if live[v.ID] || !held[[2]string{key(v.Peer), v.ID}] {
 				continue
 			}
-			if !answered[v.MovedTo] {
+			if !heard[key(v.MovedTo)] {
 				v.Problem = "in " + v.MovedTo + ", unconfirmed"
 			}
 		}
@@ -552,12 +572,20 @@ func (f *fleet) Clean(ctx context.Context, id string, force bool) (cli.JobView, 
 	if codeOf(err) != domain.CodeNotFound {
 		return v, err
 	}
-	o, locErr := f.locate(ctx, id)
+	replies, askErr := f.showEverywhere(ctx, id)
+	if askErr != nil {
+		return v, err
+	}
+	o, locErr := ownerAmong(id, "", replies)
 	if codeOf(locErr) == domain.CodePeerNoAnswer {
 		return v, locErr
 	}
-	if locErr != nil || o.peer == nil {
-		return v, err
+	if locErr != nil {
+		// No peer has it live, but one may keep the record of a move, which
+		// is cleaned there.
+		if o = movedAmong(id, replies); o.peer == nil {
+			return v, err
+		}
 	}
 	where := fmt.Sprintf("job %s is not on this peer: it is on %s (%s). ", id, o.peer.Name, o.view.State)
 	cflk := cmp.Or(o.peer.Cflk, discovery.DefaultCflk)
@@ -572,6 +600,16 @@ func (f *fleet) Clean(ctx context.Context, id string, force bool) (cli.JobView, 
 		return v, domain.NewError(domain.CodeNotFound, where+fmt.Sprintf(
 			"clean takes a Job that is moved, done or stopped; see it with: ssh %s %s show %s", o.peer.Host, cflk, id), nil)
 	}
+}
+
+// movedAmong is a peer that answered with the moved record of the Job, if any.
+func movedAmong(id string, replies []reply) owner {
+	for _, r := range replies {
+		if r.err == nil && r.resp.Job != nil && r.resp.Job.ID == id && r.resp.Job.State == string(job.Moved) {
+			return owner{peer: &r.peer, view: cli.JobView(*r.resp.Job)}
+		}
+	}
+	return owner{}
 }
 
 func (f *fleet) Send(ctx context.Context, id, text string) (cli.JobView, error) {

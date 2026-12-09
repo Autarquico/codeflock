@@ -6,6 +6,7 @@ import (
 	"os"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/Autarquico/codeflock/internal/cli"
 	"github.com/Autarquico/codeflock/internal/domain"
@@ -72,6 +73,53 @@ func TestCleanOfAStoppedJobKeepsTheProtectionsOfADoneOne(t *testing.T) {
 	})
 }
 
+// A Job is stopped for a moment while it starts, arrives or leaves on a move:
+// a clean then must neither delete it under that operation nor race it.
+func TestCleanDoesNotTakeAStoppedJobThatAStartOrAMoveIsInTheMiddleOf(t *testing.T) {
+	stopped := func(t *testing.T) (*moveNet, cli.JobView, *peer) {
+		n := newMoveNet(t, []fakeharness.Step{neverEnds}, "laptop", "mini")
+		v := n.delegated(t, "mini")
+		p, _ := n.peers["mini"].open()
+		if err := p.runner.Stop(t.Context(), v.ID); err != nil {
+			t.Fatal(err)
+		}
+		return n, v, p
+	}
+	t.Run("never launched: a start in progress, or one that died", func(t *testing.T) {
+		n, v, p := stopped(t)
+		if err := p.store.WithLock(v.ID, func(j *job.Job) error { j.Launch = nil; return nil }); err != nil {
+			t.Fatal(err)
+		}
+		_, err := n.fleet("mini").Clean(t.Context(), v.ID, false)
+		requireCode(t, err, domain.CodeInvalidTransition)
+		if !strings.Contains(err.Error(), "never launched") {
+			t.Fatalf("err = %v", err)
+		}
+		if _, err := n.fleet("mini").Clean(t.Context(), v.ID, true); err != nil {
+			t.Fatalf("force: %v", err)
+		}
+	})
+	t.Run("waits for whoever holds the start lock", func(t *testing.T) {
+		n, v, p := stopped(t)
+		release, err := p.store.LockStart(v.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		done := make(chan error, 1)
+		go func() { _, err := n.fleet("mini").Clean(t.Context(), v.ID, false); done <- err }()
+		select {
+		case err := <-done:
+			release()
+			t.Fatalf("clean ran while a start or a move held the Job: %v", err)
+		case <-time.After(300 * time.Millisecond):
+		}
+		release()
+		if err := <-done; err != nil {
+			t.Fatalf("after the lock: %v", err)
+		}
+	})
+}
+
 func TestCleanOfAJobThatLivesOnAnotherPeerSaysWhereItIsAndHowToCleanIt(t *testing.T) {
 	n := newMoveNet(t, []fakeharness.Step{neverEnds}, "laptop", "mini")
 	v := n.delegated(t, "mini")
@@ -109,27 +157,57 @@ func TestHideMovedKeepsThePointerNobodyConfirmedAndFollowsChains(t *testing.T) {
 		return cli.JobView{ID: "job-aaaaaaaaaa", Peer: peer, State: string(job.Moved), MovedTo: to}
 	}
 	t.Run("the destination did not answer or was not asked", func(t *testing.T) {
-		got := hideMoved([]cli.JobView{moved("a", "b")}, map[string]bool{"a": true, "b": false})
+		got := hideMoved([]cli.JobView{moved("a", "b")}, map[string]bool{"a": true, "b": false}, nil)
 		if len(got) != 1 || !strings.Contains(got[0].Problem, "unconfirmed") {
 			t.Fatalf("got %+v", got)
 		}
-		got = hideMoved([]cli.JobView{moved("a", "outside")}, map[string]bool{"a": true})
+		got = hideMoved([]cli.JobView{moved("a", "outside")}, map[string]bool{"a": true}, nil)
 		if len(got) != 1 || !strings.Contains(got[0].Problem, "unconfirmed") {
 			t.Fatalf("got %+v", got)
 		}
 	})
 	t.Run("the destination answered and has a record: the pointer stays", func(t *testing.T) {
-		got := hideMoved([]cli.JobView{moved("a", "b"), moved("b", "c")}, map[string]bool{"a": true, "b": true, "c": false})
+		got := hideMoved([]cli.JobView{moved("a", "b"), moved("b", "c")}, map[string]bool{"a": true, "b": true, "c": false}, nil)
 		if len(got) != 2 {
 			t.Fatalf("got %+v", got)
 		}
 	})
+	// mini is "mac-mini" to discovery and "Mac-mini" in its own rows: the
+	// pointer of the laptop, recorded with the discovery name, finds its record.
+	t.Run("the destination answers under another name than its rows", func(t *testing.T) {
+		jobs := []cli.JobView{moved("laptop", "mac-mini"), moved("Mac-mini", "omarch")}
+		got := hideMoved(jobs, map[string]bool{"laptop": true, "mac-mini": true, "omarch": false}, map[string]string{"mac-mini": "mac-mini"})
+		if len(got) != 2 {
+			t.Fatalf("the pointer to a record that is there was dropped: %+v", got)
+		}
+		got = hideMoved(jobs, map[string]bool{"laptop": true, "mini": true, "omarch": false}, map[string]string{"mac-mini": "mini"})
+		if len(got) != 2 || got[0].Problem != "" {
+			t.Fatalf("an ssh alias: %+v", got)
+		}
+	})
 	t.Run("a chain that ends in nothing is dropped whole", func(t *testing.T) {
-		got := hideMoved([]cli.JobView{moved("a", "b"), moved("b", "c")}, map[string]bool{"a": true, "b": true, "c": true})
+		got := hideMoved([]cli.JobView{moved("a", "b"), moved("b", "c")}, map[string]bool{"a": true, "b": true, "c": true}, nil)
 		if len(got) != 0 {
 			t.Fatalf("got %+v", got)
 		}
 	})
+}
+
+// The Job moved from the laptop to mini and was cleaned on mini: the record of
+// the move on the laptop is all that is left, and clean on mini says so.
+func TestCleanOfAJobWhoseOnlyRecordIsAMoveOnAnotherPeerSaysWhereItIs(t *testing.T) {
+	n := newMoveNet(t, []fakeharness.Step{neverEnds}, "laptop", "mini")
+	v := n.started(t, "laptop")
+	mustMove(t, n.fleet("laptop"), cli.MoveRequest{ID: v.ID, To: "mini"})
+	n.done(t, "mini", v.ID)
+	if _, err := n.fleet("mini").Clean(t.Context(), v.ID, true); err != nil {
+		t.Fatal(err)
+	}
+	_, err := n.fleet("mini").Clean(t.Context(), v.ID, false)
+	requireCode(t, err, domain.CodeNotFound)
+	if !strings.Contains(err.Error(), "on laptop (moved)") || !strings.Contains(err.Error(), "Clean it there: ssh") {
+		t.Fatalf("err = %v", err)
+	}
 }
 
 func TestCleanOfAJobWhosePeersDidNotAnswerKeepsThatError(t *testing.T) {

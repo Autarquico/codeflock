@@ -248,6 +248,18 @@ func TestInstallDoesNotRemoveAServerThatComesFromAnotherScope(t *testing.T) {
 	}
 }
 
+// A server called cflk in another scope that is not cflk's is named, but the
+// error does not tell how to remove it: following it would delete the user's.
+func TestInstallDoesNotOfferToRemoveAForeignServerOfAnotherScope(t *testing.T) {
+	withFakeClaude(t)
+	foreign := "cflk:\n  Scope: Project config\n  Status: ✓ Connected\n  Type: stdio\n  Command: /usr/local/bin/my-flock\n  Args: serve\n  Environment:\n"
+	f := &fakeTool{registered: foreign}
+	_, err := installMCP(t.Context(), f.run, claudeClient, "user", mcp.Write, false)
+	if err == nil || verbs(f.calls) != "get" || strings.Contains(err.Error(), "mcp remove") || !strings.Contains(err.Error(), "my-flock serve") {
+		t.Errorf("err %v calls %v", err, verbs(f.calls))
+	}
+}
+
 func TestNotFoundRecognisesBothWordings(t *testing.T) {
 	for _, out := range []string{`No MCP server named "cflk"`, "No MCP server found with name: cflk"} {
 		if !notFound([]byte(out)) {

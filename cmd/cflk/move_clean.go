@@ -22,6 +22,12 @@ import (
 // the repositories of the worktrees and in the mirror. A Job that moved keeps its
 // record, the pointer to where it went; a Job that is done or stopped is forgotten whole.
 // Branches in the user's repository stay: they are the user's.
+//
+// A Job is stopped for a moment while it starts (created, not yet launched),
+// arrives from a move, or leaves on one (its agent ended, the transfer not yet
+// reserved). The start lock, which those hold, keeps a clean out of them; a
+// stopped Job that was never launched is a start in progress or one that died,
+// and goes only with force.
 func (l *localJobs) Clean(ctx context.Context, id string, force bool) (cli.JobView, error) {
 	p, err := l.open()
 	if err != nil {
@@ -30,11 +36,19 @@ func (l *localJobs) Clean(ctx context.Context, id string, force bool) (cli.JobVi
 	if !job.ValidID(id) {
 		return cli.JobView{}, invalid("%q is not a Job id (job-xxxxxxxxxx)", id)
 	}
+	release, err := p.store.LockStart(id)
+	if err != nil {
+		return cli.JobView{}, err
+	}
+	defer release()
 	var out job.Job
 	err = p.store.WithLock(id, func(j *job.Job) error {
 		out = *j
 		if j.State != job.Moved && j.State != job.Done && j.State != job.Stopped {
 			return domain.NewError(domain.CodeInvalidTransition, fmt.Sprintf("job %s is %s: only a Job that moved, is done or is stopped can be cleaned", j.ID, j.State), nil)
+		}
+		if j.State == job.Stopped && j.Launch == nil && !force {
+			return domain.NewError(domain.CodeInvalidTransition, fmt.Sprintf("job %s was never launched: it may be starting right now; --force cleans it if that start died", j.ID), nil)
 		}
 		if !force {
 			if err := p.unretrieved(ctx, *j); err != nil {
