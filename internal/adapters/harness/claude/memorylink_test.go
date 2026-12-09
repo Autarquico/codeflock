@@ -52,6 +52,14 @@ func TestAClaudeMDThatIsABrokenLinkOrNotAFileIsStillAnError(t *testing.T) {
 	for name, link := range map[string]func(home string) string{
 		"broken":    func(home string) string { return filepath.Join(home, "nowhere") },
 		"directory": func(home string) string { return home },
+		// The user's own file, so trusted, but not memory: it must not travel.
+		"credentials": func(home string) string {
+			creds := filepath.Join(home, ".claude", claude.AuthFile)
+			if err := os.WriteFile(creds, []byte(`{"claudeAiOauth":{"accessToken":"secret"}}`), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			return creds
+		},
 	} {
 		t.Run(name, func(t *testing.T) {
 			h, _ := linkedMemory(t, link)

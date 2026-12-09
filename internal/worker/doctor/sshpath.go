@@ -35,7 +35,9 @@ func askSSHDCredential(ctx context.Context) (set, asked bool) {
 	if env == nil { // nil would be this process's environment
 		return false, false
 	}
-	value, asked := loginshell.Eval(ctx, shell, "-c", env, `"${CLAUDE_CODE_OAUTH_TOKEN:+1}${ANTHROPIC_API_KEY:+1}"`)
+	// Only an exported variable reaches claude: one the startup files set
+	// without export lives in the shell alone.
+	value, asked := loginshell.Eval(ctx, shell, "-c", env, `"$(env | grep -q -e '^CLAUDE_CODE_OAUTH_TOKEN=.' -e '^ANTHROPIC_API_KEY=.' && echo 1)"`)
 	return value != "", asked
 }
 

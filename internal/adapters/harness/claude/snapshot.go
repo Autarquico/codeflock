@@ -306,6 +306,11 @@ func readLinkedFile(abs, p string, used *budget) (harness.File, error) {
 	if err != nil {
 		return harness.File{}, err
 	}
+	// Memory is Markdown: a link to anything else (.credentials.json, a key)
+	// would carry it in the snapshot as plain text, past what is left out.
+	if !strings.EqualFold(filepath.Ext(resolved), ".md") {
+		return harness.File{}, fmt.Errorf("claude-code: %q links to %s, which is not a Markdown file (not followed)", p, filepath.Base(resolved))
+	}
 	checked, err := os.Lstat(resolved)
 	if err != nil {
 		return harness.File{}, fmt.Errorf("claude-code: %q links to a target that cannot be read", p)

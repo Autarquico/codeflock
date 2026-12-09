@@ -34,6 +34,12 @@ func TestTheSSHDCredentialIsTheShellsNotThisProcesss(t *testing.T) {
 	if set, asked := askSSHDCredential(t.Context()); !set || !asked {
 		t.Errorf("set by the shell: set=%v asked=%v, want true, true", set, asked)
 	}
+	// The command runs in the very shell whose startup set the variable, as
+	// with a .zshenv: the variable is there, but not in the environment.
+	t.Setenv("SHELL", shell("CLAUDE_CODE_OAUTH_TOKEN=not-exported\neval \"$2\"\nexit\n"))
+	if set, asked := askSSHDCredential(t.Context()); set || !asked {
+		t.Errorf("set but not exported, so claude never gets it: set=%v asked=%v, want false, true", set, asked)
+	}
 	t.Setenv("SHELL", "sh")
 	if _, asked := askSSHDCredential(t.Context()); asked {
 		t.Error("a SHELL that is no path was asked")
