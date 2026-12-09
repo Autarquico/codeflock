@@ -69,4 +69,4 @@ Upgrading from 0.4: see the [retire runbook](https://github.com/Autarquico/codef
 
 ## `cflk mcp`
 
-`cflk mcp serve [--profile read|write]` serves the Jobs over MCP on stdin and stdout; the profile limits what the model is offered, it is not a security boundary. `cflk mcp install --claude|--codex [--scope user|project] [--profile read|write] [--dry-run]` registers it and writes the `codeflock` skill; `cflk mcp uninstall` removes both. Codex registers servers for the user only: with `--scope project` only the skill goes to the repository. The tools are listed in [Use cflk from Claude Code](../mcp/).
+`cflk mcp serve [--profile read|write]` serves the Jobs over MCP on stdin and stdout; the profile limits what the model is offered, it is not a security boundary. `cflk mcp install --claude|--codex [--scope user|project] [--profile read|write] [--dry-run]` registers it and writes the skills of cflk (`codeflock`, plus `/handto` and `/workers` for Claude Code); `cflk mcp uninstall` removes them. Codex registers servers for the user only: with `--scope project` only the skill goes to the repository. The tools are listed in [Use cflk from Claude Code](../mcp/).

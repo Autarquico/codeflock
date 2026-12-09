@@ -59,16 +59,20 @@ func TestInstallRegistersTheServerAndWritesTheSkillOnce(t *testing.T) {
 	if verbs(r.calls) != "get add" {
 		t.Errorf("the registration is read, then added: %v", r.calls)
 	}
-	skill := filepath.Join(home, ".claude", "skills", "codeflock", "SKILL.md")
-	if res.Skill.State != "written" || res.Skill.Path != skill {
-		t.Errorf("skill = %+v", res.Skill)
+	if got := states(res); got != "codeflock:written handto:written workers:written" {
+		t.Errorf("skills = %s", got)
 	}
-	if b, err := os.ReadFile(skill); err != nil || !strings.Contains(string(b), "cflk-version: ") || strings.Contains(string(b), "{{") { //nolint:gosec // test file
-		t.Errorf("skill not rendered: %v %q", err, b)
+	for _, s := range res.Skills {
+		if want := filepath.Join(home, ".claude", "skills", s.Name, "SKILL.md"); s.Path != want {
+			t.Errorf("%s at %s, not %s", s.Name, s.Path, want)
+		}
+		if b, err := os.ReadFile(s.Path); err != nil || !strings.Contains(string(b), "cflk-version: ") || strings.Contains(string(b), "{{") {
+			t.Errorf("%s not rendered: %v %q", s.Name, err, b)
+		}
 	}
 
-	if res, err = installMCP(t.Context(), r.run, claudeClient, "user", mcp.Read, false); err != nil || res.Skill.State != "current" {
-		t.Errorf("second install: %v %+v", err, res.Skill)
+	if res, err = installMCP(t.Context(), r.run, claudeClient, "user", mcp.Read, false); err != nil || states(res) != "codeflock:current handto:current workers:current" {
+		t.Errorf("second install: %v %s", err, states(res))
 	}
 }
 
@@ -125,11 +129,13 @@ func TestUninstallRemovesWhatInstallWrote(t *testing.T) {
 		t.Fatal(err)
 	}
 	res, err := uninstallMCP(t.Context(), r.run, claudeClient, "user", false)
-	if err != nil || res.Skill.State != "removed" {
-		t.Fatalf("%v %+v", err, res)
+	if err != nil || states(res) != "codeflock:removed handto:removed workers:removed" {
+		t.Fatalf("%v %s", err, states(res))
 	}
-	if _, err := os.Stat(filepath.Join(home, ".claude", "skills", "codeflock")); err == nil {
-		t.Error("the skill directory stayed")
+	for _, name := range []string{"codeflock", "handto", "workers"} {
+		if _, err := os.Stat(filepath.Join(home, ".claude", "skills", name)); err == nil {
+			t.Errorf("the directory of %s stayed", name)
+		}
 	}
 	if last := r.calls[len(r.calls)-1]; last[2] != "remove" {
 		t.Errorf("last call = %v", last)
@@ -447,10 +453,10 @@ func TestCodexUserScopeAddsWithoutScopeAndProjectScopeOnlyWritesTheSkill(t *test
 	if err != nil || len(r.calls) != 0 || res.Note == "" {
 		t.Fatalf("install project: %v calls %v note %q", err, r.calls, res.Note)
 	}
-	if want := filepath.Join(repo, ".agents", "skills", "codeflock", "SKILL.md"); res.Skill.Path != want || res.Skill.State != "written" {
-		t.Errorf("skill = %+v", res.Skill)
+	if want := filepath.Join(repo, ".agents", "skills", "codeflock", "SKILL.md"); len(res.Skills) != 1 || res.Skills[0].Path != want || res.Skills[0].State != "written" {
+		t.Errorf("Codex gets only codeflock: %+v", res.Skills)
 	}
-	if res, err = uninstallMCP(t.Context(), r.run, codexClient, "project", false); err != nil || len(r.calls) != 0 || res.Skill.State != "removed" {
+	if res, err = uninstallMCP(t.Context(), r.run, codexClient, "project", false); err != nil || len(r.calls) != 0 || states(res) != "codeflock:removed" {
 		t.Errorf("uninstall project: %v calls %v %+v", err, r.calls, res)
 	}
 }
@@ -463,5 +469,79 @@ func TestProjectScopeNeedsARepository(t *testing.T) {
 	var r recorded
 	if _, err := installMCP(t.Context(), r.run, claudeClient, "project", mcp.Read, false); err == nil || len(r.calls) != 0 {
 		t.Errorf("err %v calls %v", err, r.calls)
+	}
+}
+
+// states is name:state of every skill, in order.
+func states(res mcpInstall) string {
+	var out []string
+	for _, s := range res.Skills {
+		out = append(out, s.Name+":"+s.State)
+	}
+	return strings.Join(out, " ")
+}
+
+func writeSkill(t *testing.T, home, name, body string) string {
+	t.Helper()
+	path := filepath.Join(home, ".claude", "skills", name, "SKILL.md")
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil { //nolint:gosec // test dir
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte(body), 0o644); err != nil { //nolint:gosec // test file
+		t.Fatal(err)
+	}
+	return path
+}
+
+// The /handto and /workers that cflk 0.4 wrote call commands that are gone;
+// they carry the marker, so install replaces them.
+func TestInstallReplacesTheSlashCommandsThatCflk04Wrote(t *testing.T) {
+	home := withFakeClaude(t)
+	old := writeSkill(t, home, "handto", "---\nname: handto\n---\n<!-- cflk-version: 0.4.0-beta.7 -->\n!`cflk worker list --state online,degraded`\n")
+	var r recorded
+	res, err := installMCP(t.Context(), r.run, claudeClient, "user", mcp.Write, false)
+	if err != nil || states(res) != "codeflock:written handto:written workers:written" {
+		t.Fatalf("%v %s", err, states(res))
+	}
+	if b, _ := os.ReadFile(old); strings.Contains(string(b), "worker list") { //nolint:gosec // test file
+		t.Errorf("the skill of 0.4 stayed: %q", b)
+	}
+}
+
+// One foreign skill stops the install before anything is registered or
+// written, so no skill of cflk lands without the others.
+func TestInstallWritesNoSkillWhenOneOfThemIsNotCflks(t *testing.T) {
+	home := withFakeClaude(t)
+	mine := writeSkill(t, home, "workers", "my own /workers")
+	var r recorded
+	if _, err := installMCP(t.Context(), r.run, claudeClient, "user", mcp.Write, false); err == nil || !strings.Contains(err.Error(), mine) {
+		t.Fatalf("err = %v", err)
+	}
+	if len(r.calls) != 0 {
+		t.Errorf("ran %v", r.calls)
+	}
+	for _, name := range []string{"codeflock", "handto"} {
+		if _, err := os.Stat(filepath.Join(home, ".claude", "skills", name)); err == nil {
+			t.Errorf("%s was written", name)
+		}
+	}
+	if b, _ := os.ReadFile(mine); string(b) != "my own /workers" { //nolint:gosec // test file
+		t.Errorf("the foreign skill changed: %q", b)
+	}
+}
+
+func TestUninstallKeepsAForeignSkillAndRemovesTheRest(t *testing.T) {
+	home := withFakeClaude(t)
+	r := &fakeTool{}
+	if _, err := installMCP(t.Context(), r.run, claudeClient, "user", mcp.Write, false); err != nil {
+		t.Fatal(err)
+	}
+	mine := writeSkill(t, home, "workers", "my own /workers")
+	res, err := uninstallMCP(t.Context(), r.run, claudeClient, "user", false)
+	if err != nil || states(res) != "codeflock:removed handto:removed workers:kept" {
+		t.Fatalf("%v %s", err, states(res))
+	}
+	if b, _ := os.ReadFile(mine); string(b) != "my own /workers" { //nolint:gosec // test file
+		t.Errorf("the foreign skill changed: %q", b)
 	}
 }
