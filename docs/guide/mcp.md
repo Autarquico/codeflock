@@ -23,7 +23,7 @@ Each command registers the server with the CLI of that tool (`claude mcp add`, `
 | `--profile read\|write` | What the model may do. |
 | `--dry-run` | Print what would run and what would be written, and change nothing. |
 
-Claude Code and Codex load MCP servers and skills when a session starts: open a new session after an install, or after changing `--profile`. The skills are embedded in the `cflk` binary; after updating `cflk`, run `cflk mcp install` again to refresh them.
+Claude Code and Codex load MCP servers and skills when a session starts: open a new session after an install, or after changing `--profile`. The skills are embedded in the `cflk` binary; after updating `cflk`, run `cflk mcp install` again to refresh them. For Codex, the command also sets `tool_timeout_sec` in `$CODEX_HOME/config.toml`, because Codex cuts a tool call at 60 seconds unless told otherwise.
 
 ## Uninstall
 
