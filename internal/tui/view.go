@@ -26,17 +26,17 @@ func (m *Model) render() string {
 	rule := th.Rule.Render(strings.Repeat("─", max(m.width, 1)))
 
 	listRows := m.listRows()
-	head, screen := m.detail()
 
 	// header + rule + list + rule + detail + footer
 	body := max(m.height-4, 2)
 	listH := min(len(listRows), max(body/2, 1))
 	detailH := max(body-listH, 1)
+	head, screen := m.detail(detailH)
 
 	lines := []string{m.header(), rule}
 	lines = append(lines, window(listRows, listH, m.cursorRow())...)
 	lines = append(lines, rule)
-	head = head[:min(len(head), detailH)]
+	head = head[:min(len(head), detailH-min(minScreenRows, len(screen)))]
 	lines = append(lines, head...)
 	lines = append(lines, tail(screen, detailH-len(head))...)
 	lines = append(lines, m.footer())
@@ -233,10 +233,15 @@ func (m *Model) stateStyle(state string) lipgloss.Style {
 	return th.Faint
 }
 
-// detail is the detail of the selected Job in two parts: the head, which always
-// shows (title, problems, tokens, why a quota is `?`), and the screen, of which
-// only the last rows that fit are shown.
-func (m *Model) detail() (head, screen []string) {
+// minScreenRows is what the screen keeps of the detail when the head wants more:
+// enough for a question and its options.
+const minScreenRows = 3
+
+// detail is the detail of the selected Job in two parts: the head (title,
+// problems, tokens, why a quota is `?`), which gives way to leave the screen
+// minScreenRows, and the screen, of which only the last rows that fit are shown.
+// When the head does not fit, tokens collapse to their total.
+func (m *Model) detail(height int) (head, screen []string) {
 	th := m.theme
 	j, ok := m.selected()
 	if !ok {
@@ -249,17 +254,22 @@ func (m *Model) detail() (head, screen []string) {
 	if m.screenErr != nil {
 		head = append(head, th.Danger.Render("no screen: "+clean(m.screenErr.Error())))
 	}
-	head = append(head, m.usageRows()...)
-	head = append(head, m.quotaProblems(j)...)
 	for l := range strings.SplitSeq(strings.TrimRight(cleanScreen(m.screen), "\n"), "\n") {
 		screen = append(screen, th.Text.Render(l))
 	}
-	return head, screen
+	budget := height - min(minScreenRows, len(screen))
+	rest := m.quotaProblems(j)
+	full := append(slices.Clone(head), append(m.usageRows(false), rest...)...)
+	if len(full) <= budget {
+		return full, screen
+	}
+	return append(head, append(m.usageRows(true), rest...)...), screen
 }
 
 // usageRows are the `tokens` rows of the selected Job: what `cflk show` prints,
 // labels with their colon and aligned, or why there is nothing yet.
-func (m *Model) usageRows() []string {
+// With compact it is the total only.
+func (m *Model) usageRows(compact bool) []string {
 	th := m.theme
 	var pairs [][2]string
 	switch {
@@ -269,10 +279,17 @@ func (m *Model) usageRows() []string {
 		return []string{th.Faint.Render("tokens …")}
 	default:
 		pairs = cli.UsageRows(*m.usage)
+		if compact {
+			pairs = pairs[:1]
+		}
 	}
-	w := 0
+	w, wide := 0, 0
 	for _, r := range pairs {
 		w = max(w, ansi.StringWidth(clean(r[0]))+1)
+		wide = max(wide, ansi.StringWidth(clean(r[1])))
+	}
+	if w+2+wide > m.width { // aligned it would cut the numbers: drop the padding
+		w = 0
 	}
 	rows := make([]string, len(pairs))
 	for i, r := range pairs {

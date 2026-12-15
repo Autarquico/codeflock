@@ -746,7 +746,7 @@ func TestDetail_TokensStayWhenTheScreenIsLongerThanThePane(t *testing.T) {
 		f.screens["j-01"] = longScreen(30)
 		m := opened(t, f, size[0], size[1])
 		got := screenOf(m)
-		if !strings.Contains(got, "tokens:") || !strings.Contains(got, "tokens claude-sonnet:") {
+		if size[1] >= 24 && (!strings.Contains(got, "tokens:") || !strings.Contains(got, "tokens claude-sonnet:")) {
 			t.Errorf("%dx%d: tokens rows lost under a long screen:\n%s", size[0], size[1], got)
 		}
 		if !strings.Contains(got, "line 29") {
@@ -835,5 +835,64 @@ func TestUsage_AFailedAskIsAnErrorRowAndTheRestKeepsWorking(t *testing.T) {
 	}
 	if !strings.Contains(got, "j-01") || !strings.Contains(got, "Do you want") {
 		t.Fatalf("a usage failure touched the list or the screen:\n%s", got)
+	}
+}
+
+func threeModels() cli.JobUsage {
+	u := cli.JobUsage{Status: cli.UsageOK}
+	for _, name := range []string{"claude-opus", "claude-sonnet", "claude-haiku"} {
+		u.Models = append(u.Models, cli.ModelUsage{Model: name, Tokens: cli.Tokens{Input: i64(1200), Output: i64(340)}})
+	}
+	return u
+}
+
+func TestDetail_TheQuestionSurvivesTheHeadAt40x12(t *testing.T) {
+	m := opened(t, fleet(), 40, 12)
+	got := screenOf(m)
+	for _, want := range []string{"Do you want to run the tests?", "1. Yes", "2. No"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("want %q kept at 40x12:\n%s", want, got)
+		}
+	}
+	if n := len(strings.Split(got, "\n")); n > 12 {
+		t.Errorf("%d rows", n)
+	}
+}
+
+func TestDetail_ThreeModelsCollapseToTheTotalAndKeepTheScreen(t *testing.T) {
+	for _, h := range []int{12, 13} {
+		f := fleet()
+		f.usage["j-01"] = threeModels()
+		m := opened(t, f, 40, h)
+		got := screenOf(m)
+		if !strings.Contains(got, "2. No") || !strings.Contains(got, "Do you want") {
+			t.Errorf("40x%d: the screen lost rows to the tokens:\n%s", h, got)
+		}
+		if strings.Contains(got, "tokens claude") {
+			t.Errorf("40x%d: per-model rows must collapse:\n%s", h, got)
+		}
+		if h == 13 && !strings.Contains(got, "tokens:") {
+			t.Errorf("40x13: the total row fits and must stay:\n%s", got)
+		}
+	}
+}
+
+func TestDetail_ThreeModelsShowPerModelRowsWhenThereIsRoom(t *testing.T) {
+	f := fleet()
+	f.usage["j-01"] = threeModels()
+	got := screenOf(opened(t, f, 80, 24))
+	for _, want := range []string{"tokens claude-opus:", "tokens claude-sonnet:", "tokens claude-haiku:", "Do you want"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("80x24 want %q:\n%s", want, got)
+		}
+	}
+}
+
+func TestDetail_TokensKeepTheirNumbersAt40Columns(t *testing.T) {
+	f := fleet()
+	f.usage["j-01"] = threeModels()
+	got := screenOf(opened(t, f, 40, 24))
+	if strings.Contains(got, "input 120…") || !strings.Contains(got, "total  input 3600") {
+		t.Errorf("40 cols: the padding cut the numbers:\n%s", got)
 	}
 }

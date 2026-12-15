@@ -6,7 +6,7 @@ CODE FLOCK  3 jobs  1 waiting …  mac 85%
   unreachable  nas  ssh: timeout
 ────────────────────────────────────────
 j-01  waiting on mac · gen 1
-tokens:                total  input 120…
-tokens claude-sonnet:  input 1200  outp…
+Do you want to run the tests?
+❯ 1. Yes
   2. No
 j/k move · s send · a attach · x stop ·…
