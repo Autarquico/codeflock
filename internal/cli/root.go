@@ -156,10 +156,11 @@ func humanError(e *domain.Error, debug bool) string {
 }
 
 // printable drops control characters from text that came from outside, so
-// it cannot move the cursor, recolour the terminal or fake extra lines.
+// it cannot move the cursor, recolour the terminal, fake extra lines or
+// reorder what is printed around it.
 func printable(s string) string {
 	return strings.Map(func(r rune) rune {
-		if unicode.IsControl(r) {
+		if unicode.IsControl(r) || unicode.Is(unicode.Bidi_Control, r) {
 			return -1
 		}
 		return r

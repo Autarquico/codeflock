@@ -234,17 +234,21 @@ func fromIndicator(indicator string) (Level, bool) {
 // link is the shortlink of the incident, or the page of the provider, if https.
 func link(shortlink, page string) string {
 	for _, candidate := range []string{shortlink, page} {
+		if candidate != clean(candidate) {
+			continue // a link with characters a terminal would act on, or too long to keep whole
+		}
 		if u, err := url.Parse(candidate); err == nil && u.Scheme == "https" && u.Host != "" {
-			return clean(candidate)
+			return candidate
 		}
 	}
 	return ""
 }
 
-// clean drops control characters and cuts what a page can make arbitrarily long.
+// clean drops control characters, those that reorder text among them, and cuts
+// what a page can make arbitrarily long.
 func clean(s string) string {
 	s = strings.Map(func(r rune) rune {
-		if unicode.IsControl(r) {
+		if unicode.IsControl(r) || unicode.Is(unicode.Bidi_Control, r) {
 			return -1
 		}
 		return r

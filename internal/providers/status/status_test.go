@@ -137,6 +137,22 @@ func TestHostileAnswers(t *testing.T) {
 			t.Errorf("p = %+v", p)
 		}
 	})
+	t.Run("characters that reorder text are dropped, and a link with one is not kept", func(t *testing.T) {
+		body := page("minor", `"components":[],"incidents":[{"name":"ok\u202egnp.exe","status":"investigating","shortlink":"https://a.b/\u2066x"}]`)
+		url := serve(t, func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write([]byte(body)) })
+		inc := fetch(t, time.Second, status.Source{Name: "p", URL: url}).Providers[0].Incidents[0]
+		if inc.Title != "okgnp.exe" || inc.Link != "https://status.example.com/" {
+			t.Errorf("incident = %+v", inc)
+		}
+	})
+	t.Run("a link too long to keep whole is not cut into another", func(t *testing.T) {
+		long := "https://a.b/" + strings.Repeat("x", 300)
+		body := page("minor", `"components":[],"incidents":[{"name":"x","status":"investigating","shortlink":"`+long+`"}]`)
+		url := serve(t, func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write([]byte(body)) })
+		if l := fetch(t, time.Second, status.Source{Name: "p", URL: url}).Providers[0].Incidents[0].Link; l != "https://status.example.com/" {
+			t.Errorf("link = %q", l)
+		}
+	})
 	t.Run("control characters are dropped", func(t *testing.T) {
 		body := page("minor", `"components":[{"name":"A\u001b[31mPI","status":"degraded_performance"}],"incidents":[{"name":"x\u001b]0;pwned\u0007y\nz","status":"investigating","shortlink":"https://a.b/\u001b"}]`)
 		url := serve(t, func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write([]byte(body)) })
