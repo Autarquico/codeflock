@@ -28,7 +28,27 @@ type (
 		err  error
 	}
 	tickMsg struct{}
+	// slowTickMsg schedules the slow refresh: the quota and the usage.
+	slowTickMsg struct{}
+	quotaMsg    struct {
+		peers []cli.PeerView
+		err   error
+	}
+	// usageMsg answers the request seq, which asked for the Job id of a peer at gen.
+	usageMsg struct {
+		seq   int
+		key   usageKey
+		usage cli.JobUsage
+		err   error
+	}
 )
+
+// usageKey is the Job a usage belongs to: the usage of an older gen, or of the
+// same id on another peer, is not the usage of the Job shown.
+type usageKey struct {
+	id, peer string
+	gen      int
+}
 
 // Model is the TUI: the fleet list, the selection, and the detail of the
 // selected Job.
@@ -36,6 +56,8 @@ type Model struct {
 	ctx      context.Context
 	jobs     Jobs
 	interval time.Duration
+	slow     time.Duration
+	now      func() time.Time
 	theme    Theme
 	width    int
 	height   int
@@ -55,6 +77,21 @@ type Model struct {
 	screening int // screen fetches in flight
 	screenSeq int // the last one asked for: older answers are dropped
 
+	// The slow refresh. The quota is fetched like the list: one in flight and one
+	// more after it if another was asked for. The usage follows the selection like
+	// the screen: only the answer to the last request, for the Job still selected,
+	// is applied.
+	quota       []cli.PeerView
+	quotaErr    error
+	quotaAt     bool // a quota answer has arrived
+	quotaing    bool
+	requota     bool
+	usage       *cli.JobUsage
+	usageErr    error
+	usageKey    usageKey // the Job the usage belongs to
+	usageSeq    int      // the last request: older answers are dropped
+	usageLoaded bool
+
 	typing bool
 	target string // the Job the draft is for: the cursor may move to another while it is typed
 	input  []rune
@@ -66,12 +103,61 @@ func New(ctx context.Context, jobs Jobs, opts Options) *Model {
 	if opts.Interval <= 0 {
 		opts.Interval = DefaultInterval
 	}
-	return &Model{ctx: ctx, jobs: jobs, interval: opts.Interval, theme: NewTheme(true), width: 80, height: 24}
+	if opts.SlowInterval <= 0 {
+		opts.SlowInterval = DefaultSlowInterval
+	}
+	if opts.Now == nil {
+		opts.Now = time.Now
+	}
+	return &Model{ctx: ctx, jobs: jobs, interval: opts.Interval, slow: opts.SlowInterval, now: opts.Now, theme: NewTheme(true), width: 80, height: 24}
 }
 
 // Init asks the terminal for its background and reads the fleet.
 func (m *Model) Init() tea.Cmd {
-	return tea.Batch(tea.RequestBackgroundColor, m.fetchList(), m.tick())
+	return tea.Batch(tea.RequestBackgroundColor, m.fetchList(), m.fetchQuota(), m.tick(), m.slowTick())
+}
+
+func (m *Model) slowTick() tea.Cmd {
+	return tea.Tick(m.slow, func(time.Time) tea.Msg { return slowTickMsg{} })
+}
+
+func (m *Model) fetchQuota() tea.Cmd {
+	if m.quotaing {
+		m.requota = true
+		return nil
+	}
+	m.quotaing = true
+	return func() tea.Msg {
+		peers, err := m.jobs.Peers(m.ctx)
+		return quotaMsg{peers, err}
+	}
+}
+
+// fetchUsage asks for the usage of the selected Job at once, even if an earlier
+// request is in flight: its answer is dropped when it arrives.
+func (m *Model) fetchUsage() tea.Cmd {
+	j, ok := m.selected()
+	if !ok {
+		return nil
+	}
+	m.usageSeq++
+	seq, key := m.usageSeq, usageKey{j.ID, j.Peer, j.Gen}
+	return func() tea.Msg {
+		v, err := m.jobs.ShowUsage(m.ctx, key.id)
+		return usageMsg{seq, key, v.Usage, err}
+	}
+}
+
+// resetUsage forgets the usage when the selected Job is not the one it is of,
+// and asks for the right one.
+func (m *Model) resetUsage() tea.Cmd {
+	m.usage, m.usageErr, m.usageLoaded = nil, nil, false
+	if j, ok := m.selected(); ok {
+		m.usageKey = usageKey{j.ID, j.Peer, j.Gen}
+	} else {
+		m.usageKey = usageKey{}
+	}
+	return m.fetchUsage()
 }
 
 func (m *Model) tick() tea.Cmd {
@@ -136,6 +222,26 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			screen = m.fetchScreen()
 		}
 		return m, tea.Batch(m.fetchList(), screen, m.tick())
+	case slowTickMsg:
+		return m, tea.Batch(m.fetchQuota(), m.fetchUsage(), m.slowTick())
+	case quotaMsg:
+		m.quotaing = false
+		m.quotaErr = msg.err
+		if msg.err == nil {
+			m.quota, m.quotaAt = msg.peers, true
+		}
+		if m.requota {
+			m.requota = false
+			return m, m.fetchQuota()
+		}
+	case usageMsg:
+		if j, ok := m.selected(); ok && msg.seq == m.usageSeq && msg.key == (usageKey{j.ID, j.Peer, j.Gen}) {
+			m.usageLoaded, m.usageErr = true, msg.err
+			m.usage = nil
+			if msg.err == nil {
+				m.usage = &msg.usage
+			}
+		}
 	case listMsg:
 		m.listing = false
 		cmds := []tea.Cmd{m.applyList(msg)}
@@ -182,11 +288,15 @@ func (m *Model) applyList(msg listMsg) tea.Cmd {
 			m.cursor = i
 		}
 	}
+	var cmds []tea.Cmd
 	if j, ok := m.selected(); !ok || j.ID != m.screenID {
 		m.screen, m.screenID, m.screenErr = "", "", nil
-		return m.fetchScreen()
+		cmds = append(cmds, m.fetchScreen())
 	}
-	return nil
+	if j, ok := m.selected(); !ok || m.usageKey != (usageKey{j.ID, j.Peer, j.Gen}) {
+		cmds = append(cmds, m.resetUsage())
+	}
+	return tea.Batch(cmds...)
 }
 
 func (m *Model) key(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
@@ -222,7 +332,7 @@ func (m *Model) move(delta int) tea.Cmd {
 		m.cursor = max(0, min(n-1, m.cursor+delta))
 	}
 	m.screen, m.screenID, m.screenErr = "", "", nil
-	return m.fetchScreen()
+	return tea.Batch(m.fetchScreen(), m.resetUsage())
 }
 
 func (m *Model) typingKey(msg tea.KeyPressMsg) tea.Cmd {

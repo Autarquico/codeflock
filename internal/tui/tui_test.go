@@ -9,6 +9,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
@@ -26,6 +27,10 @@ type fakeJobs struct {
 	screens map[string]string
 	calls   []string
 	failOn  string
+
+	peers    []cli.PeerView
+	peersErr error
+	usage    map[string]cli.JobUsage
 }
 
 func (f *fakeJobs) record(call string) error {
@@ -41,6 +46,14 @@ func (f *fakeJobs) record(call string) error {
 func (f *fakeJobs) List(context.Context, string) (cli.JobList, error) { return f.list, f.listErr }
 func (f *fakeJobs) Screen(_ context.Context, id string) (string, error) {
 	return f.screens[id], f.record("screen " + id)
+}
+
+func (f *fakeJobs) Peers(context.Context) ([]cli.PeerView, error) { return f.peers, f.peersErr }
+func (f *fakeJobs) ShowUsage(_ context.Context, id string) (cli.JobWithUsage, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.calls = append(f.calls, "usage "+id)
+	return cli.JobWithUsage{Usage: f.usage[id]}, nil
 }
 
 func (f *fakeJobs) Send(_ context.Context, id, text string) (cli.JobView, error) {
@@ -76,7 +89,29 @@ func fleet() *fakeJobs {
 			"j-01": "Do you want to run the tests?\n❯ 1. Yes\n  2. No\n",
 			"j-02": "working…\n",
 		},
+		peers: []cli.PeerView{
+			{Name: "mac", Reachable: true, Quota: codexQuota85()},
+			{Name: "pi", Reachable: true, Quota: &cli.Quota{Harnesses: []cli.HarnessQuota{{Harness: "claude", Status: cli.QuotaUnsupported}}}},
+		},
+		usage: map[string]cli.JobUsage{
+			"j-01": {Status: cli.UsageOK, Models: []cli.ModelUsage{{Model: "claude-sonnet", Tokens: cli.Tokens{Input: i64(1200), Output: i64(340)}}}},
+			"j-02": {Status: cli.UsageNotObservable, Reason: "no session yet"},
+		},
 	}
+}
+
+// clock is the instant every test of the quota reads the clock at.
+var clock = time.Date(2026, 12, 15, 12, 0, 0, 0, time.UTC)
+
+func i64(n int64) *int64 { return &n }
+
+// codexQuota85 is a Codex 85 % full in its 5 h window, observed a minute ago.
+func codexQuota85() *cli.Quota {
+	return &cli.Quota{Harnesses: []cli.HarnessQuota{{
+		Harness: "codex", Status: cli.QuotaOK,
+		ObservedAt: clock.Add(-time.Minute).Format(time.RFC3339),
+		Windows:    []cli.QuotaWindow{{UsedPercent: 85.4, WindowMinutes: 300, ResetsAt: clock.Add(time.Hour).Format(time.RFC3339)}},
+	}}}
 }
 
 // drive runs a command and feeds what it produces back to the model, as the
@@ -98,9 +133,10 @@ func drive(m *Model, cmd tea.Cmd) {
 
 func opened(t *testing.T, f *fakeJobs, w, h int) *Model {
 	t.Helper()
-	m := New(context.Background(), f, Options{})
+	m := New(context.Background(), f, Options{Now: func() time.Time { return clock }})
 	m.Update(tea.WindowSizeMsg{Width: w, Height: h})
 	drive(m, m.fetchList())
+	drive(m, m.fetchQuota())
 	return m
 }
 
@@ -369,5 +405,235 @@ func TestFleet_AfterAListErrorNoOrderReachesTheHiddenJobs(t *testing.T) {
 	press(m, "x", "u", "s", "a")
 	if len(f.calls) != n {
 		t.Fatalf("orders reached Jobs: %v", f.calls[n:])
+	}
+}
+
+// peerQuota is a peer with the given Codex quota.
+func peerQuota(name string, h cli.HarnessQuota) cli.PeerView {
+	return cli.PeerView{Name: name, Reachable: true, Quota: &cli.Quota{Harnesses: []cli.HarnessQuota{h}}}
+}
+
+func codexAt(used float64, observed time.Duration, resetsIn time.Duration) cli.HarnessQuota {
+	return cli.HarnessQuota{
+		Harness: "codex", Status: cli.QuotaOK,
+		ObservedAt: clock.Add(-observed).Format(time.RFC3339),
+		Windows:    []cli.QuotaWindow{{UsedPercent: used, WindowMinutes: 300, ResetsAt: clock.Add(resetsIn).Format(time.RFC3339)}},
+	}
+}
+
+func TestQuota_HeaderShowsCodexPeersAndLeavesOutTheOthers(t *testing.T) {
+	f := fleet()
+	f.peers = []cli.PeerView{
+		peerQuota("omarch01", codexAt(42, time.Minute, time.Hour)),
+		peerQuota("mac", codexAt(85, time.Minute, time.Hour)),
+		peerQuota("pi", cli.HarnessQuota{Harness: "claude", Status: cli.QuotaUnsupported}),
+	}
+	m := opened(t, f, 100, 24)
+	header := strings.SplitN(screenOf(m), "\n", 2)[0]
+	for _, want := range []string{"omarch01 codex 42%", "mac codex 85%"} {
+		if !strings.Contains(header, want) {
+			t.Errorf("header %q lacks %q", header, want)
+		}
+	}
+	if strings.Contains(header, "pi") {
+		t.Errorf("a peer without Codex is in the header: %q", header)
+	}
+	m.theme = NewTheme(true)
+	if got := m.quotaStrip(); !strings.Contains(got, m.theme.Warning.Render("mac codex 85%")) || strings.Contains(got, m.theme.Warning.Render("omarch01 codex 42%")) {
+		t.Errorf("only the 85 %% is a warning: %q", got)
+	}
+}
+
+func TestQuota_OldObservationIsFaintWithItsAgeAndAResetWindowShowsTheNext(t *testing.T) {
+	f := fleet()
+	reset := codexAt(95, time.Minute, -time.Minute) // its fullest window has reset
+	reset.Windows = append(reset.Windows, cli.QuotaWindow{UsedPercent: 30, WindowMinutes: 10080, ResetsAt: clock.Add(24 * time.Hour).Format(time.RFC3339)})
+	f.peers = []cli.PeerView{peerQuota("old", codexAt(90, 3*time.Hour, time.Hour)), peerQuota("next", reset)}
+	m := opened(t, f, 120, 24)
+	header := strings.SplitN(screenOf(m), "\n", 2)[0]
+	if !strings.Contains(header, "old codex 90% vieja hace 3 h") {
+		t.Errorf("old observation not marked: %q", header)
+	}
+	if !strings.Contains(header, "next codex 30%") {
+		t.Errorf("a reset window must give way to the next: %q", header)
+	}
+	if strip := m.quotaStrip(); strings.Contains(strip, m.theme.Warning.Render("old codex")) {
+		t.Errorf("an old observation is faint, not a warning: %q", strip)
+	}
+}
+
+func TestQuota_UnsupportedAndUnknownAreNotAFigure(t *testing.T) {
+	f := fleet()
+	f.peers = []cli.PeerView{
+		peerQuota("a", cli.HarnessQuota{Harness: "codex", Status: cli.QuotaUnsupported}),
+		peerQuota("mac", cli.HarnessQuota{Harness: "codex", Status: cli.QuotaUnknown, Reason: "no rollout\x1b[2J"}),
+	}
+	m := opened(t, f, 120, 24)
+	got := screenOf(m)
+	for _, want := range []string{"a codex unsupported", "mac codex ?", "quota ? (unknown): no rollout"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("missing %q:\n%s", want, got)
+		}
+	}
+	if strings.Contains(m.View().Content, "\x1b[2J") {
+		t.Error("a peer's reason drove the terminal")
+	}
+}
+
+func TestQuota_AFailedRefreshShowsQuestionMarkWithItsReason(t *testing.T) {
+	f := fleet()
+	m := opened(t, f, 100, 24)
+	f.peersErr = errors.New("peers gone")
+	drive(m, m.fetchQuota())
+	got := screenOf(m)
+	if !strings.Contains(got, "quota ?") || !strings.Contains(got, "quota ?: peers gone") {
+		t.Fatalf("want ? and its reason:\n%s", got)
+	}
+	if !strings.Contains(got, "j-01") || !strings.Contains(got, "Do you want") {
+		t.Fatalf("a quota failure touched the list or the screen:\n%s", got)
+	}
+}
+
+func TestUsage_FollowsTheSelectionAndNotObservableIsNotZero(t *testing.T) {
+	m := opened(t, fleet(), 100, 24)
+	if got := screenOf(m); !strings.Contains(got, "tokens claude-sonnet input 1200  output 340") {
+		t.Fatalf("tokens of the selected Job missing:\n%s", got)
+	}
+	press(m, "j")
+	got := screenOf(m)
+	if !strings.Contains(got, "tokens no observable (no session yet)") || strings.Contains(got, "claude-sonnet") {
+		t.Fatalf("second Job:\n%s", got)
+	}
+	if strings.Contains(got, "input 0") || strings.Contains(got, "total  0") {
+		t.Fatalf("no observable shown as 0:\n%s", got)
+	}
+}
+
+func TestUsage_TextOfAPeerIsCleaned(t *testing.T) {
+	f := fleet()
+	f.usage["j-01"] = cli.JobUsage{Status: cli.UsageOK, Models: []cli.ModelUsage{{Model: "m\x1b[2Jx", Tokens: cli.Tokens{Input: i64(1)}}}}
+	m := opened(t, f, 100, 24)
+	if strings.Contains(m.View().Content, "\x1b[2J") || !strings.Contains(screenOf(m), "tokens mx") {
+		t.Fatalf("model name not cleaned:\n%q", m.View().Content)
+	}
+}
+
+// collect runs a command and returns the messages it produces without feeding
+// them to the model: answers that arrive later than the model moved on.
+func collect(cmd tea.Cmd) []tea.Msg {
+	if cmd == nil {
+		return nil
+	}
+	msg := cmd()
+	if batch, ok := msg.(tea.BatchMsg); ok {
+		var out []tea.Msg
+		for _, c := range batch {
+			out = append(out, collect(c)...)
+		}
+		return out
+	}
+	return []tea.Msg{msg}
+}
+
+func pressKey(m *Model, k string) []tea.Msg {
+	_, cmd := m.Update(tea.KeyPressMsg{Code: []rune(k)[0], Text: k})
+	return collect(cmd)
+}
+
+func TestUsage_ALateAnswerIsDroppedAndEachJobGetsItsOwn(t *testing.T) {
+	f := fleet()
+	m := opened(t, f, 100, 24)
+	f.usage["j-01"] = cli.JobUsage{Status: cli.UsageOK, Models: []cli.ModelUsage{{Model: "first", Tokens: cli.Tokens{Input: i64(1)}}}}
+	late := collect(m.fetchUsage()) // A, slow
+	toB := pressKey(m, "j")         // B asked for while A's is in flight
+	f.usage["j-01"] = cli.JobUsage{Status: cli.UsageOK, Models: []cli.ModelUsage{{Model: "last", Tokens: cli.Tokens{Input: i64(2)}}}}
+	toA := pressKey(m, "k") // back on A before anything arrived
+
+	for _, msg := range late {
+		m.Update(msg)
+	}
+	if got := screenOf(m); strings.Contains(got, "first") || strings.Contains(got, "last") {
+		t.Fatalf("the late answer of A was applied:\n%s", got)
+	}
+	for _, msg := range toB {
+		m.Update(msg)
+	}
+	if got := screenOf(m); strings.Contains(got, "no observable") {
+		t.Fatalf("the answer of B was applied while A is selected:\n%s", got)
+	}
+	for _, msg := range toA {
+		m.Update(msg)
+	}
+	if got := screenOf(m); !strings.Contains(got, "tokens last") && !strings.Contains(got, "last input 2") {
+		t.Fatalf("A does not show the answer of its last request:\n%s", got)
+	}
+}
+
+func TestUsage_BGetsItsOwnWhileTheRequestOfAIsInFlight(t *testing.T) {
+	m := opened(t, fleet(), 100, 24)
+	late := collect(m.fetchUsage()) // A's, still in flight
+	for _, msg := range pressKey(m, "j") {
+		m.Update(msg)
+	}
+	if got := screenOf(m); !strings.Contains(got, "tokens no observable (no session yet)") {
+		t.Fatalf("B did not get its own:\n%s", got)
+	}
+	for _, msg := range late {
+		m.Update(msg)
+	}
+	if got := screenOf(m); strings.Contains(got, "claude-sonnet") {
+		t.Fatalf("B shows the tokens of A:\n%s", got)
+	}
+}
+
+func TestUsage_AFailureIsAnErrorRowNotAZero(t *testing.T) {
+	f := fleet()
+	f.usage["j-01"] = cli.JobUsage{Status: cli.UsageError, Reason: "peer slow"}
+	m := opened(t, f, 100, 24)
+	if got := screenOf(m); !strings.Contains(got, "tokens error (peer slow)") {
+		t.Fatalf("want an error row:\n%s", got)
+	}
+}
+
+// gatedJobs blocks Peers until released.
+type gatedJobs struct {
+	*fakeJobs
+	gate chan struct{}
+}
+
+func (g *gatedJobs) Peers(ctx context.Context) ([]cli.PeerView, error) {
+	select {
+	case <-g.gate:
+		return g.peers, nil
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+}
+
+func TestSlowRefresh_DoesNotDelayTheFastOne(t *testing.T) {
+	g := &gatedJobs{fakeJobs: fleet(), gate: make(chan struct{})}
+	m := New(context.Background(), g, Options{Now: func() time.Time { return clock }})
+	slow := m.fetchQuota() // the quota is in flight, and stays so
+	if m.fetchQuota() != nil || !m.quotaing {
+		t.Fatal("a second quota fetch started while one was in flight")
+	}
+	drive(m, m.fetchList()) // what the fast tick reads, with the quota pending
+	if j, ok := m.selected(); !ok || j.ID != "j-01" || m.screen == "" {
+		t.Fatal("the fast refresh waited for the quota")
+	}
+	_, cmd := m.Update(slowTickMsg{}) // the slow tick asks again: it queues, it does not block
+	if cmd == nil || !m.requota {
+		t.Fatal("the slow tick must schedule the next one and queue one more quota")
+	}
+	close(g.gate)
+	_, next := m.Update(slow())
+	if next == nil {
+		t.Fatal("the quota asked for meanwhile did not run after the first")
+	}
+}
+
+func TestInterval_SlowDefaultsWhenZero(t *testing.T) {
+	if m := New(context.Background(), &fakeJobs{}, Options{}); m.slow != DefaultSlowInterval {
+		t.Fatalf("slow interval = %v", m.slow)
 	}
 }

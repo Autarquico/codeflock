@@ -89,9 +89,9 @@ func (t Tokens) String() string {
 	return strings.Join(parts, "  ")
 }
 
-// usageRows are the rows `show` prints for a usage: the total and one per model,
+// UsageRows are the rows `show` prints for a usage: the total and one per model,
 // or why there are none.
-func usageRows(u JobUsage) [][2]string {
+func UsageRows(u JobUsage) [][2]string {
 	switch u.Status {
 	case UsageOK:
 		total := SumTokens(u.Models)

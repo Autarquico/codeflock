@@ -57,7 +57,66 @@ func (m *Model) header() string {
 	if n := len(m.list.Unreachable); n > 0 {
 		h += "  " + th.Danger.Render(fmt.Sprintf("%d unreachable", n))
 	}
-	return h
+	return h + m.quotaStrip()
+}
+
+// quotaWarn is the percent from which a quota is shown as a warning.
+const quotaWarn = 80
+
+// quotaStrip is one entry per peer with Codex: `omarch01 codex 42%`. A quota
+// that cannot be had is `?`, its reason in the detail; one observed long ago is
+// faint, with its age; the reading of a failed refresh is never shown as current.
+func (m *Model) quotaStrip() string {
+	th := m.theme
+	if m.quotaErr != nil {
+		return "  " + th.Faint.Render("quota ?")
+	}
+	now := m.now()
+	var out string
+	for _, p := range m.quota {
+		h, ok := codexQuota(p)
+		if !ok {
+			continue
+		}
+		label := clean(p.Name) + " codex "
+		head, usable := h.Headline(now)
+		var text string
+		switch {
+		case !usable && h.Status == cli.QuotaUnsupported:
+			text = th.Faint.Render(label + "unsupported")
+		case !usable:
+			text = th.Faint.Render(label + "?")
+		case head.Stale:
+			text = th.Faint.Render(label + quotaFigure(head) + " " + clean(head.Age))
+		case !head.Reset && head.Used >= quotaWarn:
+			text = th.Warning.Render(label + quotaFigure(head))
+		default:
+			text = th.Text.Render(label + quotaFigure(head))
+		}
+		out += "  " + text
+	}
+	return out
+}
+
+func quotaFigure(h cli.QuotaHeadline) string {
+	if h.Reset {
+		return "reiniciada"
+	}
+	return h.Percent() + "%"
+}
+
+// codexQuota is the quota a peer says for Codex; false when the peer did not
+// answer or has no Codex.
+func codexQuota(p cli.PeerView) (cli.HarnessQuota, bool) {
+	if p.Quota == nil {
+		return cli.HarnessQuota{}, false
+	}
+	for _, h := range p.Quota.Harnesses {
+		if h.Harness == "codex" {
+			return h, true
+		}
+	}
+	return cli.HarnessQuota{}, false
 }
 
 // cursorRow is the index of the selected Job among the list rows.
@@ -143,10 +202,52 @@ func (m *Model) detailRows() []string {
 	if m.screenErr != nil {
 		rows = append(rows, th.Danger.Render("no screen: "+clean(m.screenErr.Error())))
 	}
+	rows = append(rows, m.usageRows()...)
+	rows = append(rows, m.quotaProblems(j)...)
 	for l := range strings.SplitSeq(strings.TrimRight(cleanScreen(m.screen), "\n"), "\n") {
 		rows = append(rows, th.Text.Render(l))
 	}
 	return rows
+}
+
+// usageRows are the `tokens` rows of the selected Job: what `cflk show` prints,
+// or why there is nothing yet.
+func (m *Model) usageRows() []string {
+	th := m.theme
+	row := func(label, value string) string {
+		return th.Faint.Render(clean(label)) + " " + th.Text.Render(clean(value))
+	}
+	switch {
+	case m.usageErr != nil:
+		return []string{row("tokens", "error ("+m.usageErr.Error()+")")}
+	case m.usage == nil:
+		return []string{th.Faint.Render("tokens …")}
+	}
+	var rows []string
+	for _, r := range cli.UsageRows(*m.usage) {
+		rows = append(rows, row(r[0], r[1]))
+	}
+	return rows
+}
+
+// quotaProblems say why a quota is `?` in the header: the refresh failed, or the
+// Codex of the Job's peer did not give one.
+func (m *Model) quotaProblems(j cli.JobView) []string {
+	th := m.theme
+	if m.quotaErr != nil {
+		return []string{th.Warning.Render("quota ?: " + clean(m.quotaErr.Error()))}
+	}
+	for _, p := range m.quota {
+		if p.Name != j.Peer {
+			continue
+		}
+		if h, ok := codexQuota(p); ok {
+			if _, usable := h.Headline(m.now()); !usable && h.Status != cli.QuotaUnsupported {
+				return []string{th.Warning.Render(clean(fmt.Sprintf("quota ? (%s): %s", h.Status, h.Reason)))}
+			}
+		}
+	}
+	return nil
 }
 
 func (m *Model) footer() string {
