@@ -367,6 +367,6 @@ func (f *fakeJobs) Eval(_ context.Context, r cli.EvalRequest) (cli.EvalView, err
 	return cli.EvalView{Job: r.ID, ID: "ev-0000000000001", Status: "running", Argv: r.Argv}, nil
 }
 
-func (f *fakeJobs) EvalShow(_ context.Context, id, eid string) (cli.EvalView, error) {
+func (f *fakeJobs) EvalShow(_ context.Context, id, _ string) (cli.EvalView, error) {
 	return cli.EvalView{Job: id, ID: "ev-0000000000001", Status: "passed", Log: "ok"}, nil
 }

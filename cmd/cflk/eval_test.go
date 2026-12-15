@@ -108,7 +108,7 @@ func TestOneEvalAtATimeAndNothingTakesItsJobMeanwhile(t *testing.T) {
 
 func TestAnEvalWhoseProcessDiedWithoutAResultIsAnError(t *testing.T) {
 	n := newMoveNet(t, []fakeharness.Step{neverEnds}, "laptop", "mini")
-	n.peers["mini"].localJobs.over.evaluator = func(string) []string { return []string{"true"} }
+	n.peers["mini"].over.evaluator = func(string) []string { return []string{"true"} }
 	v := n.delegated(t, "mini")
 	if _, err := n.fleet("laptop").Eval(t.Context(), cli.EvalRequest{ID: v.ID, Argv: []string{"true"}}); err != nil {
 		t.Fatal(err)

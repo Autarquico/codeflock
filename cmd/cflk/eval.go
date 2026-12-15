@@ -144,7 +144,8 @@ func (p *peer) startEval(ctx context.Context, evaluator func(string) []string, j
 		return fail(err)
 	}
 	argv := evaluator(dir)
-	cmd := exec.Command(argv[0], argv[1:]...) //nolint:gosec // this binary, with a directory of this peer
+	// It outlives the request that started it: nothing cancels it but its own timeout.
+	cmd := exec.CommandContext(context.WithoutCancel(ctx), argv[0], argv[1:]...) //nolint:gosec // this binary, with a directory of this peer
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
 	if err := cmd.Start(); err != nil {
 		return fail(err)
@@ -183,13 +184,13 @@ func removeEval(ctx context.Context, dir string) {
 
 func removeEvalWorktree(ctx context.Context, dir string) {
 	wt := filepath.Join(dir, eval.WorktreeIn)
-	if _, err := os.Stat(wt); err != nil {
+	if _, err := os.Stat(wt); err != nil { //nolint:gosec // the directory of an eval of this peer
 		return
 	}
 	if common, err := git(ctx, wt, "rev-parse", "--path-format=absolute", "--git-common-dir"); err == nil {
 		_, _ = git(ctx, "", "--git-dir="+common, "worktree", "remove", "--force", "--", wt)
 	}
-	_ = os.RemoveAll(wt)
+	_ = os.RemoveAll(wt) //nolint:gosec // idem
 }
 
 // runEval is `cflk internal eval DIR`: the eval process. It runs the command
@@ -201,7 +202,7 @@ func runEval(dir string) error {
 	removeEvalWorktree(context.Background(), dir)
 	marker := filepath.Join(filepath.Dir(dir), evalRunning)
 	if raw, rerr := os.ReadFile(marker); rerr == nil && strings.TrimSpace(string(raw)) == filepath.Base(dir) { //nolint:gosec // a record of this peer
-		_ = os.Remove(marker)
+		_ = os.Remove(marker) //nolint:gosec // idem
 	}
 	return err
 }
