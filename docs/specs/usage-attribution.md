@@ -30,29 +30,35 @@ v0.8 lee los tokens de ahí, en el peer dueño, y los enseña en `show` y en `ps
 
 **Entra:**
 - **Lector de sesiones (8.1):** paquete nuevo `internal/peer/sessions/usage`.
-  - Localiza la sesión como hoy (`sessions.Local.Find`, `internal/peer/sessions/sessions.go:67-98`), sin una segunda regla de rutas.
+  - Localiza la sesión como hoy (`sessions.Local.Find`, `internal/peer/sessions/sessions.go:67-98`), sin una segunda regla de rutas. Claude puede tener copias de la sesión en varios directorios de proyecto y `findClaude` se queda con la escrita más tarde (`internal/peer/sessions/harnesses.go:61-78`); el lector usa la misma.
   - **Claude:** las líneas `assistant` con `message.usage` y `message.model`, deduplicadas por `message.id` (la misma respuesta puede ocupar varias líneas). Suma también los transcripts de `subagents/`.
-  - **Codex:** el último `token_count`, con su total acumulado, y el modelo de los `turn_context` (`internal/adapters/harness/codex/session.go:35`). El mismo recorrido extrae los `rate_limits` que usa [la cuota](provider-openrouter-google-harness-quota.md).
+  - **Codex:** reparte por modelo las diferencias entre `token_count` consecutivos. Cada diferencia va al modelo del último `turn_context` anterior (`internal/adapters/harness/codex/session.go:35`); sin `turn_context` previo, a `desconocido`. Si el total acumulado baja, es un reinicio: la diferencia se cuenta desde 0. Codex cuenta la caché leída dentro de `input_tokens` (así la trata hoy el parser de stream-json, `internal/adapters/harness/codex/events.go:70-76`): el lector la resta de la entrada, como `uncached`, para no contarla dos veces. El mismo recorrido extrae los `rate_limits` que usa [la cuota](provider-openrouter-google-harness-quota.md).
   - Una última línea a medio escribir se ignora con la regla de `ScanTranscript` (`internal/adapters/harness/sessionscan.go:19-29`). Cualquier otra línea que no sea JSON deja la sesión no observable; no es un error del comando.
   - Resultado por modelo: entrada, salida, caché leída y caché escrita, cada una opcional. Un campo que el harness no escribió es ausente, no 0.
-  - Los nombres exactos de los campos los fijan fixtures reales anonimizados que añade este PR. Las de hoy no traen uso: no hay `usage` en `internal/adapters/harness/claude/testdata/session/` ni `token_count` en `internal/adapters/harness/codex/testdata/session/`.
-  - **Se borra el `CollectUsage` del Controller:** los dos `usage.go`, el método de la interfaz (`internal/adapters/harness/adapter.go:68-69`), `Unsupported.CollectUsage` (`internal/adapters/harness/unsupported.go:112-113`), la capacidad `UsageEvents` (`internal/adapters/harness/capabilities.go:24-25`, `claude/claude.go:62`, `codex/codex.go:49`), su comprobación en `harnesstest` (`internal/adapters/harness/harnesstest/output.go:99-109`) y en `fakeharness` (`internal/testutil/fakeharness/adapter.go:274`), y lo que solo ellos usen.
+  - Los nombres exactos de los campos y el reparto de Codex los fijan fixtures reales anonimizados que añade este PR, entre ellos uno de Codex con un cambio de modelo y otro con un reinicio. Las de hoy no traen uso: no hay `usage` en `internal/adapters/harness/claude/testdata/session/` ni `token_count` en `internal/adapters/harness/codex/testdata/session/`.
+  - **Se borra el uso del Controller, también el de los eventos:**
+    - `CollectUsage`: los dos `usage.go`, el método de la interfaz (`internal/adapters/harness/adapter.go:68-69`) y `Unsupported.CollectUsage` (`internal/adapters/harness/unsupported.go:112-113`).
+    - Los eventos de uso de `Events`: la llamada a `usageEvents` (`internal/adapters/harness/claude/events.go:150`), el bloque de Codex (`internal/adapters/harness/codex/events.go:69-80`; `uncached` pasa al lector) y `EventUsage` (`internal/adapters/harness/events.go:33`).
+    - La capacidad `UsageEvents` (`internal/adapters/harness/capabilities.go:24-25`, `claude/claude.go:62`, `codex/codex.go:49`) y sus comprobaciones en `harnesstest` (`internal/adapters/harness/harnesstest/output.go:99-109`, `:211`) y `fakeharness` (`internal/testutil/fakeharness/adapter.go:266-282`, `script.go:209-242`).
+    - Ningún código de `internal/peer` ni de `cmd/cflk` llama a `Events`, así que nada del peer depende de ellos.
 - **Op `usage {job, gen}` (8.2)** en el peer dueño:
-  - Bajo el candado del Job comprueba la gen (`ExpectGen`, `internal/peer/job/job.go:116-121`) y lee la sesión de `session_id` con el harness del Job.
-  - Caché en `jobs/<id>/usage.json` (0600), válida mientras el tamaño y el mtime de cada fichero leído no cambien.
-  - Respuesta `usage: {observable, reason, models: [{model, input, output, cache_read, cache_write}]}`, un resultado más de `Response` (`internal/peer/wire/wire.go:423`, con su `Validate` en `:454` y su `Expect` en `:515`). Límites: 16 modelos, nombres de 128 bytes con un patrón cerrado, `reason` de 256 bytes, cifras ≥ 0.
-- **`cflk show <job>`:** una fila `tokens` con el total y una por modelo. **`cflk ps --json --usage`:** cada Job lleva su `usage`, pedido al dueño con como mucho 4 ops a la vez por peer. Sin `--usage`, `ps` no cambia.
-- **«No observable» nunca es 0:** un Job sin `session_id`, una sesión que no está, un formato que no se entiende o un peer que no contesta salen como `no observable (<motivo>)`; en JSON, `observable: false` sin cifras.
-- **Sesiones que viajan:** un Job movido lleva su conversación (`move` importa la sesión, `internal/peer/sessions/sessions.go:137-153`), así que el uso cubre todas sus generaciones. Un fork con conversación ([fork-compare](fork-compare.md)) cuenta también lo heredado, y `show` lo dice si el Job tiene `forked_from`.
+  - `gen` es obligatoria (`genRequired`): con 0, `ExpectGen` no comprueba nada (`internal/peer/job/job.go:116-121`). Bajo el candado del Job la comprueba y lee la sesión de `session_id` con el harness del Job.
+  - Caché en `jobs/<id>/usage.json` (0600). Su clave es la ruta resuelta del transcript más el inventario completo de ficheros de la sesión (transcript y cada subagente, con tamaño y mtime): un subagente nuevo o una copia más nueva la invalidan.
+  - Respuesta `usage: {status, reason, models: [{model, input, output, cache_read, cache_write}]}`, con `status` `ok` o `not_observable`. Es un resultado más de `Response` (`internal/peer/wire/wire.go:423`): cuenta en el «un solo resultado» de `Validate` (`:454-480`) y `Expect` solo lo acepta para `usage`, del Job pedido (`:515`). Va en la cabecera, sin cuerpo. Límites: 16 modelos, nombres de 128 bytes con un patrón cerrado, `reason` de 256 bytes, cifras ≥ 0, y sin `models` si no es `ok`.
+- **`cflk show <job>`:** una fila `tokens` con el total y una por modelo. Si el Job no se localiza, `show` falla como hoy (`cmd/cflk/fleet.go:493-496`); si se localiza pero la op falla, la fila dice `error (<motivo>)`.
+- **`cflk ps --json --usage`:** cada Job listado lleva su `usage`, pedido al dueño con como mucho 4 ops a la vez por peer. Tres salidas distintas: `ok`, `not_observable` (lo dice el dueño) y `error` (la op falló). Los Jobs de un peer que no contesta no están en la lista (`cmd/cflk/fleet.go:196-205`): el peer sale en `unreachable`, como hoy. Sin `--usage`, `ps` no cambia.
+- **«No observable» nunca es 0:** un Job sin `session_id`, una sesión que no está o un formato que no se entiende salen como `no observable (<motivo>)`; en JSON, sin cifras.
+- **Sesiones que viajan:** un Job movido lleva su conversación (`move` importa la sesión, `internal/peer/sessions/sessions.go:137-153`), así que el uso cubre todas sus generaciones.
+- **Forks:** esta spec añade `forked_from.conversation` (`true` si el fork importó la conversación, [fork-compare](fork-compare.md)). Solo entonces `show` avisa de que el uso incluye lo heredado.
 - MCP: `jobs_get` acepta `usage: true` y devuelve el mismo objeto (perfil read).
 
 **No entra:**
 - Dinero: ni precios ni coste estimado de suscripciones.
 - Separar en un fork lo heredado de lo propio.
-- Agregados por harness, peer o repo: son de [analytics-history](analytics-history.md).
+- Tokens agregados por harness, peer o repo: «Después», también en [analytics-history](analytics-history.md).
 
 **PRs:** dos.
-- 8.1: lector de sesiones, fixtures y borrado de `CollectUsage`.
+- 8.1: lector de sesiones, fixtures y borrado del uso del Controller.
 - 8.2: op `usage`, caché, `show` y `ps --json --usage`.
 
 ## Criterios de aceptación
@@ -62,20 +68,20 @@ v0.8 lee los tokens de ahí, en el peer dueño, y los enseña en `show` y en `ps
 - **When** se lee su uso
 - **Then** cada respuesta cuenta una vez, el subagente suma y el total por modelo coincide con el calculado a mano
 
-### Scenario: Tokens de un Job de Codex
-- **Given** un rollout real con varios `token_count`
+### Scenario: Codex con cambio de modelo
+- **Given** un rollout real que cambia de modelo a mitad y tiene un `token_count` antes del primer `turn_context`
 - **When** se lee su uso
-- **Then** el total es el del último `token_count`, con el modelo del `turn_context`
+- **Then** cada modelo tiene las diferencias de sus turnos, la primera va a `desconocido`, y la suma es el último total
 
 ### Scenario: Sesión a medio escribir
 - **Given** una sesión cuya última línea está cortada
 - **When** se lee
 - **Then** se ignora esa línea y el resto cuenta; una línea rota en medio deja el Job `no observable`
 
-### Scenario: No observable
-- **Given** un Job sin `session_id`, o cuya sesión no está en el peer
-- **When** ejecuto `cflk show <job>` y `cflk ps --json --usage`
-- **Then** veo `no observable` con el motivo, y en JSON `observable: false` sin ninguna cifra
+### Scenario: No observable y error
+- **Given** un Job sin `session_id`, otro cuyo dueño falla al responder y un peer apagado
+- **When** ejecuto `cflk ps --json --usage`
+- **Then** el primero sale `not_observable` con el motivo, el segundo `error`, ninguno con cifras, y el peer apagado en `unreachable`
 
 ### Scenario: Resume sin duplicados
 - **Given** un Job de Claude movido dos veces y reanudado con `--resume` en cada destino
@@ -84,24 +90,30 @@ v0.8 lee los tokens de ahí, en el peer dueño, y los enseña en `show` y en `ps
 
 ### Scenario: Caché
 - **Given** un uso ya calculado
-- **When** se pide otra vez sin que la sesión cambie, y después tras una respuesta nueva
-- **Then** la primera vez no se relee la sesión; la segunda sí, y el total crece
+- **When** se pide otra vez sin cambios, después tras una respuesta nueva y después tras crearse un subagente
+- **Then** la primera vez no se relee la sesión; las otras dos sí, y el total crece
+
+### Scenario: Gen obligatoria
+- **Given** una petición `usage` sin `gen`, con `gen: 0` o con una gen pasada
+- **When** llega al dueño
+- **Then** las dos primeras se rechazan como error de protocolo y la tercera como gen obsoleta
 
 ### Scenario: Respuesta fuera de límites
-- **Given** un peer que responde 17 modelos o una cifra negativa
+- **Given** un peer que responde 17 modelos, una cifra negativa o `models` con `not_observable`
 - **When** se decodifica la respuesta
-- **Then** se rechaza como error de protocolo y el Job sale `no observable`
+- **Then** se rechaza como error de protocolo y el Job sale `error`
 
 ### Scenario: Otra versión
 - **Given** un Job en un peer de otra minor
 - **When** pido su uso
-- **Then** se rechaza como en [peer-versions](peer-versions.md) y el Job sale `no observable`
+- **Then** se rechaza como en [peer-versions](peer-versions.md) y el Job sale `error`
 
 ## Notas técnicas / riesgos
 
 - **Protocolo:** `usage` es de la 0.8, y la regla de «misma minor» separa la 0.7. La op tiene su forma en `shapes` (`internal/peer/wire/wire.go:143`) y pasa por el decodificador estricto (`DisallowUnknownFields`, `:597`).
 - Lo que el dueño responde son cifras y nombres de modelo: se validan y se imprimen con `printable` (`internal/cli/root.go:156-163`), nunca se interpretan.
 - **Formatos que cambian:** los de Claude y Codex no son públicos. Un formato que el lector no reconoce da `no observable (formato desconocido)`, con la versión del harness en el motivo.
+- **Por verificar en el PR con fixtures capturadas:** el reparto de Codex por diferencias, cómo cuenta Codex la caché leída dentro de la entrada y si el total se reinicia al reanudar. Se espera lo descrito arriba; si las fixtures dicen otra cosa, se corrige la spec antes del código.
 - Por comprobar en 8.2, en la flota con `realcli`: que el `--resume` de una sesión importada no reescribe líneas antiguas con ids nuevos, lo que rompería la deduplicación.
 
 ## Referencias

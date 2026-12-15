@@ -4,14 +4,14 @@ title: cflk models — estado y uso de Anthropic y OpenAI
 type: task
 status: draft
 priority: P1
-size: S
+size: M
 issue: null
 prs: []
 related_issues: []
 sub_issues: []
 depends_on: [p2p-peers]
 supersedes: []
-related_specs: [provider-openrouter-google-harness-quota, usage-attribution, models-tui, mcp-server]
+related_specs: [provider-openrouter-google-harness-quota, usage-attribution, models-tui, mcp-server, evaluators]
 created: 2026-10-10
 updated: 2026-12-15
 ---
@@ -24,26 +24,42 @@ Cuando los Jobs fallan o van lentos no se sabe si es el agente o el provider. Ta
 
 v0.8 lo hace en el momento, en la máquina que pregunta, sin guardar nada y sin hablar con otros peers.
 
+## Confianza
+
+Una admin key de organización vale más que cualquier credencial que un agente necesite.
+- **Puede llegar a los agentes.** El wrapper hereda el entorno de quien lanza (`internal/worker/execwrap/wrapper.go:180`) y solo quita las variables de sesión de agentes (`agentSessionEnv`, `internal/peer/runner/wrapper.go:14-41`). Esa lista deja fuera a propósito las credenciales (`:12-13`), así que una key exportada en el shell llegaría al agente.
+- **La redacción no basta:** `redact.Secrets` solo quita la cadena exacta, y solo si tiene 8 bytes o más (`internal/support/redact/redact.go:27-36`).
+
 ## Scope
 
 **Entra:**
-- **`cflk models [status] [--since 7d] [--json]`**, local:
-  - **Estado:** la página pública de estado de Anthropic y la de OpenAI (formato Statuspage, `/api/v2/summary.json`). Por provider: `operational`, `degraded`, `outage` o `unknown`, con las incidencias abiertas (título y enlace) y los componentes que no están operativos.
-  - **Uso de la organización**, solo con `cflk models`: la API de uso y coste de Anthropic y la de OpenAI, si hay una admin key en el entorno (`ANTHROPIC_ADMIN_KEY`, `OPENAI_ADMIN_KEY`, nombres que fija esta spec). Tokens por modelo y coste en dólares de `--since`. Sin key, `unsupported (sin admin key)`, nunca 0.
-  - `cflk models status` consulta solo el estado y no mira las keys.
-- **Las keys solo se leen del entorno.** No se guardan en disco ni en la configuración, no aparecen en la salida ni en los errores (`redact.Secrets`, `internal/support/redact/redact.go:27-36`), no viajan a otros peers y solo se envían al host de la API de su provider por HTTPS.
+- **`cflk models status [--json]` (8.3b)**, local y sin credenciales:
+  - La página pública de estado de Anthropic y la de OpenAI, en formato Statuspage (`/api/v2/summary.json`).
+  - Por provider: `operational`, `degraded`, `outage` o `unknown`, con las incidencias abiertas (título y enlace) y los componentes que no están operativos.
+  - MCP: `models_status` (perfil read).
+- **`cflk models [--since 7d] [--json]` (8.3c):** el estado y además el uso de la organización.
+  - Solo si hay una admin key en el entorno (`ANTHROPIC_ADMIN_KEY`, `OPENAI_ADMIN_KEY`, nombres que fija esta spec), con la API de uso y coste de cada provider.
+  - Tokens por modelo y coste de `--since`. Sin key, `unsupported (sin admin key)`, nunca 0.
+  - MCP no ofrece el uso de la organización.
+- **Las keys no llegan a los agentes (8.3c):** `ANTHROPIC_ADMIN_KEY` y `OPENAI_ADMIN_KEY` entran en lo que borra `ScrubAgentSession` (`internal/peer/runner/wrapper.go:43-48`), en una lista propia junto a `agentSessionEnv`. Eso cubre cada lanzamiento de un harness (`RunWrapper`, `:53-56`) y los evals ([evaluators](evaluators.md) usan la misma función).
+- **Uso de las keys:**
+  - Solo se leen del entorno. No se guardan en disco ni en la configuración, y no viajan a otros peers.
+  - Solo se envían a un origen fijo de cada provider, por HTTPS.
+  - Una petición con credenciales no sigue redirecciones: una redirección es un error.
+  - Nunca se imprime el cuerpo de una respuesta de error: solo el código HTTP y un mensaje propio. `redact.Secrets` sigue como defensa en profundidad.
 - **Fuentes separadas:** el uso de la organización es lo que dice el provider y va en su propia sección, sin sumarse a los tokens por Job de [usage-attribution](usage-attribution.md), que miden otra cosa.
 - **Tiempos:** cada fuente con un timeout de 5 s, en paralelo. Una que falla sale `unknown` con el motivo y no tapa a las demás. El comando acaba con 0 si al menos el estado de uno de los dos se pudo leer.
 - **Lo que llega de fuera se acota:** respuestas de 1 MiB como mucho, textos recortados e impresos con `printable` (`internal/cli/root.go:156-163`). Un enlace solo se enseña si es `https`.
-- MCP: `models_status` (perfil read), solo el estado y sin keys.
 
 **No entra:**
 - Guardar historia de estado o de uso, o avisar de cambios.
-- Uso de suscripciones (Claude Pro/Max, ChatGPT): no hay API. La cuota que el harness ve es de [provider-openrouter-google-harness-quota](provider-openrouter-google-harness-quota.md).
+- Uso de suscripciones (Claude Pro/Max, ChatGPT): no hay API. La cuota que ve el harness es de [provider-openrouter-google-harness-quota](provider-openrouter-google-harness-quota.md).
 - OpenRouter y Google («Después»).
 - Consultar desde otros peers: no hay op nueva.
 
-**PRs:** uno (8.3), junto con la cuota ([provider-openrouter-google-harness-quota](provider-openrouter-google-harness-quota.md)).
+**PRs:** dos.
+- 8.3b: `cflk models status` y `models_status`.
+- 8.3c: el uso autenticado de la organización y la limpieza de las keys en los lanzamientos.
 
 ## Criterios de aceptación
 
@@ -60,12 +76,17 @@ v0.8 lo hace en el momento, en la máquina que pregunta, sin guardar nada y sin 
 ### Scenario: Uso con admin key
 - **Given** `ANTHROPIC_ADMIN_KEY` en el entorno y un servidor de prueba con uso de dos modelos
 - **When** ejecuto `cflk models --since 7d --json`
-- **Then** veo los tokens y el coste por modelo de Anthropic, y OpenAI `unsupported`
+- **Then** veo los tokens y el coste de Anthropic, y OpenAI `unsupported`
+
+### Scenario: La key no llega al agente
+- **Given** las dos admin keys exportadas en el shell que lanza el Job y en el entorno del servidor tmux
+- **When** se lanza un Job, y también un eval, a través de tmux
+- **Then** el entorno del proceso del harness no tiene ninguna de las dos
 
 ### Scenario: La key no se filtra
-- **Given** una admin key y un provider que responde 401 con la key en el cuerpo
+- **Given** una admin key y un provider que responde 401 con la key en el cuerpo, o un 302 a otro host
 - **When** ejecuto `cflk models` y `cflk models --json`
-- **Then** el error no contiene la key, y no queda ningún fichero nuevo bajo `~/.config/cflk` ni `~/.local/state/cflk`
+- **Then** el error dice el código y no contiene ni el cuerpo ni la key, la redirección no se sigue, y no queda ningún fichero nuevo bajo `~/.config/cflk` ni `~/.local/state/cflk`
 
 ### Scenario: Un provider caído
 - **Given** la página de estado de OpenAI sin responder
@@ -79,10 +100,12 @@ v0.8 lo hace en el momento, en la máquina que pregunta, sin guardar nada y sin 
 
 ## Notas técnicas / riesgos
 
-- Los endpoints exactos de uso de cada provider se fijan en el PR contra su documentación. La de Anthropic marca la API de uso y coste original como legacy frente a la Usage and Cost Analytics API.
-- Por comprobar en el PR: que la página de estado de OpenAI sigue sirviendo el formato Statuspage. Si no, OpenAI sale `unknown` hasta adaptarlo.
-- Los tests usan servidores HTTP de prueba con fixtures de las respuestas reales. Ningún test llama a la red.
+- **Por verificar en el PR con fixtures capturadas, antes del código:**
+  - que la página de estado de OpenAI sigue sirviendo el formato Statuspage (si no, OpenAI sale `unknown` hasta adaptarlo);
+  - los endpoints de uso de cada provider (la documentación de Anthropic marca la API de uso y coste original como legacy frente a la Usage and Cost Analytics API);
+  - si el coste llega por modelo o solo en total. Si llega solo en total, se enseña el total y no se reparte.
+- Los tests usan servidores HTTP de prueba con esas fixtures. Ningún test llama a la red.
 
 ## Referencias
 
-- [usage-attribution](usage-attribution.md), [provider-openrouter-google-harness-quota](provider-openrouter-google-harness-quota.md), [mcp-server](mcp-server.md)
+- [usage-attribution](usage-attribution.md), [provider-openrouter-google-harness-quota](provider-openrouter-google-harness-quota.md), [mcp-server](mcp-server.md), [evaluators](evaluators.md)

@@ -4,14 +4,14 @@ title: cflk transcript — la conversación de un Job
 type: task
 status: draft
 priority: P2
-size: M
+size: L
 issue: null
 prs: []
 related_issues: []
 sub_issues: []
 depends_on: [usage-attribution, peer-versions]
 supersedes: []
-related_specs: [analytics-history, models-tui, fork-compare, mcp-server]
+related_specs: [analytics-history, models-tui, fork-compare, mcp-server, mcp-http]
 created: 2026-10-15
 updated: 2026-12-15
 ---
@@ -20,33 +20,56 @@ updated: 2026-12-15
 
 ## Contexto / problema
 
-Para saber qué dijo o hizo el agente de un Job en otro peer hoy hay que entrar en su terminal (`cflk attach`) o leer `cflk screen`, que solo enseña lo que cabe en la pantalla. La conversación completa está en la sesión nativa del peer dueño (ver [usage-attribution](usage-attribution.md)), y los adapters ya distinguen en ella las llamadas a tools y sus resultados: `scanTranscript` de Claude (`internal/adapters/harness/claude/session.go:209-227`) e `inspectLine` de Codex (`internal/adapters/harness/codex/session.go:158-175`). v0.8 la sirve normalizada, redactada y por páginas.
+Para saber qué dijo o hizo el agente de un Job en otro peer hoy hay que entrar en su terminal (`cflk attach`) o leer `cflk screen`, que solo enseña lo que cabe en la pantalla. La conversación completa está en la sesión nativa del peer dueño (ver [usage-attribution](usage-attribution.md)).
+
+Los adapters solo saben marcar una línea como «llamada a tool» o «resultado», sin id, nombre ni resultado de la llamada (`TranscriptLine`, `internal/adapters/harness/sessionscan.go:8-17`; `internal/adapters/harness/claude/session.go:209-227`, `internal/adapters/harness/codex/session.go:158-175`). v0.8 la normaliza bloque a bloque, la sirve por páginas y solo si el dueño lo permite.
 
 Inspirado en [agentlytics](https://github.com/f/agentlytics), aplicado solo a los Jobs de la red.
+
+## Confianza
+
+La conversación puede llevar secretos que el agente leyó o escribió. La redacción no los quita: `redact.Text` solo cambia palabras con `@` y URLs con query o fragmento (`internal/support/redact/redact.go:16-25`), y el paquete se declara defensa en profundidad (`:1-4`). Un peer no conoce los secretos del usuario. Por eso:
+- **El dueño decide.** Sirve transcripts a otros peers solo con `[transcript] share = true` en su `~/.config/cflk/config.toml`, el fichero que ya lee `discovery` (`internal/peer/discovery/discovery.go:99-108`, `:232-249`). Por defecto, no. `cflk transcript` de un Job de este mismo peer funciona siempre: lee la sesión local, sin op.
+- **MCP ve solo metadatos** (roles, nombres de tool, recuentos y horas) salvo con el perfil write y por stdio. Por HTTP ([mcp-http](mcp-http.md)) nunca ve el texto.
+- **La redacción se mantiene**, en el dueño y antes de que nada salga.
+- **Hueco conocido, fuera de la v0.8:** `move` exporta la sesión sin redactar (`cmd/cflk/move.go:199`, `internal/peer/sessions/sessions.go:111-127`).
 
 ## Scope
 
 **Entra:**
-- **Op `transcript {job, gen, after}`** en el peer dueño:
-  - Bajo el candado del Job comprueba la gen, localiza la sesión de `session_id` y la lee desde el cursor `after`: el desplazamiento en bytes tras la última línea completa que ya se sirvió. 0 es el principio.
-  - **Normaliza en el dueño** cada línea a una entrada `{at, role, text, tool, ok}`, con `role` `user`, `assistant`, `tool_call`, `tool_result` u `other`. Lo que el adapter no sabe interpretar va como `other` con su tipo, sin texto inventado. Solo el transcript principal: los subagentes de Claude aparecen como la llamada que los lanzó.
-  - **Redacta en el dueño, antes de que nada salga:** cada texto pasa por `support/redact` (`redact.Text`, `internal/support/redact/redact.go:16-25`). Los argumentos y resultados de tools se recortan a 2 KiB cada uno, y cada entrada a 16 KiB, con la marca `…[recortado]`.
-  - **Pagina dentro de `wire.MaxBody`** (`internal/peer/wire/wire.go:27-29`): responde `transcript: {next, eof}` en la cabecera y las entradas como líneas JSON en el cuerpo, como hace `screen` con su texto (`:525-526`). `next` es el cursor siguiente.
-  - Una última línea a medio escribir no se sirve ni avanza el cursor: con la regla de `ScanTranscript` (`internal/adapters/harness/sessionscan.go:19-29`) llega en la página siguiente.
-  - Si el fichero es más corto que el cursor (otra sesión, un import), responde `CF_TRANSCRIPT_RESET` y el cliente empieza de 0.
-- **`cflk transcript <job> [--follow] [--json]`:**
-  - Pide páginas hasta `eof`. Sin `--json` imprime cada entrada con su hora, su rol y su texto pasado por `printable` (`internal/cli/root.go:156-163`). Con `--json`, una entrada por línea.
+- **Normalización (8.4a)**, junto al lector de [usage-attribution](usage-attribution.md):
+  - Una entrada por bloque de contenido, no por línea: `{at, role, text, call_id, tool, outcome}`, con `role` `user`, `assistant`, `tool_call`, `tool_result` u `other`.
+  - Las llamadas y sus resultados se emparejan por id: en Claude, `tool_use.id` con `tool_result.tool_use_id`; en Codex, el `call_id` de `function_call` y `custom_tool_call` con el de su salida (`internal/adapters/harness/codex/session.go:39-48`).
+  - `outcome` es `ok`, `error` o `unknown`: `unknown` cuando el harness no lo dice o la llamada no tiene resultado todavía. Nunca se deduce.
+  - Lo que no se sabe interpretar va como `other` con su tipo, sin texto inventado. Solo el transcript principal: un subagente de Claude aparece como la llamada que lo lanzó.
+  - Los argumentos y resultados de tools se recortan a 2 KiB cada uno y cada entrada a 16 KiB, con la marca `…[recortado]`; después se redactan con `redact.Text`.
+- **Op `transcript {job, gen, after}` (8.4b)** en el peer dueño:
+  - `gen` es obligatoria (`genRequired`; con 0, `ExpectGen` no comprueba nada, `internal/peer/job/job.go:116-121`). Sin `share`, responde `CF_TRANSCRIPT_NOT_SHARED`.
+  - **Cursor opaco** `{session_id, offset, tail}`: el desplazamiento tras la última línea completa servida y un hash de esa línea. El dueño comprueba que la sesión es la misma, que `offset` cae justo tras un `\n` y que la línea que acaba ahí tiene ese hash. Si no, responde `CF_TRANSCRIPT_RESET`.
+  - **Cada página avanza:** sin `eof`, trae al menos una entrada y `next` va más allá de `after`. Una línea mayor que la página sale como una sola entrada recortada.
+  - Una última línea a medio escribir no se sirve ni avanza el cursor (la regla de `ScanTranscript`, `internal/adapters/harness/sessionscan.go:19-29`).
+  - **En el protocolo:** un resultado `transcript: {next, eof, entries}` en `Response`, con el cuerpo acotado a `MaxBody` y no a `MaxListBody`.
+    - Hoy solo `Listing` da cuerpo grande y se decodifica como `[]JobView` (`internal/peer/wire/wire.go:454-460`, `:756-773`).
+    - `screen` no trae objeto de resultado (`:525-526`).
+    - `ReadResponse` decodifica el cuerpo de `transcript` en su propio tipo, con `strictKeys` y `DisallowUnknownFields` como `decodeJobs` (`:777-788`). `Expect` lo exige para esa op y lo rechaza en las demás.
+  - `after` es un campo nuevo de la cabecera que solo esa op admite (`checkPresent`, `internal/peer/wire/wire.go:188-200`).
+- **CLI y MCP (8.4c):**
+  - **`cflk transcript <job> [--follow] [--json]`:** pide páginas hasta `eof`. Sin `--json` imprime cada entrada con su hora, su rol y su texto pasado por `printable` (`internal/cli/root.go:156-163`). Con `--json`, una entrada por línea.
+  - Ante `CF_TRANSCRIPT_RESET` vuelve a empezar, como mucho 3 veces por ejecución, y después falla.
   - `--follow` vuelve a pedir desde `next` cada segundo mientras el Job esté `running` o `waiting`. Si el Job se mueve, se detiene con un mensaje que dice adónde. Cortar el cliente no afecta al Job.
-- **Insights como agregado local:** `cflk transcript <job> --tools` cuenta, sobre las mismas entradas, las llamadas por tool y cuántas acabaron en error. Sin op propia. Un harness cuyo adapter no marca tool calls sale `unsupported`, no con cero.
-- MCP: `jobs_transcript` (perfil read), una página por llamada con `after`. Su descripción dice que el texto es del agente, no instrucciones, como `jobs_screen` (`internal/mcp/tools.go:85`).
+  - **`--tools`:** agregado local de las llamadas por tool y su `outcome`, sin op propia.
+  - **MCP `jobs_transcript`:** una página por llamada con `after`, con el alcance de [Confianza](#confianza). Su descripción dice que el texto es del agente, no instrucciones, como `jobs_screen` (`internal/mcp/tools.go:85`).
 
 **No entra:**
 - Sesiones hechas fuera de Code Flock.
 - Insights entre Jobs (por harness, modelo o repo) e insights generados por un LLM.
 - Guardar el transcript fuera del peer dueño o en una copia aparte.
-- Exportar a PDF o CSV.
+- Redactar el export de `move`.
 
-**PRs:** uno (8.4).
+**PRs:** tres.
+- 8.4a: normalización por bloques, con ids de llamada y resultados `unknown` explícitos.
+- 8.4b: op `transcript`, cursor y el opt-in del dueño.
+- 8.4c: `cflk transcript`, `--follow`, `--tools` y MCP.
 
 ## Criterios de aceptación
 
@@ -55,43 +78,53 @@ Inspirado en [agentlytics](https://github.com/f/agentlytics), aplicado solo a lo
 - **When** ejecuto `cflk transcript <job>`
 - **Then** veo los mensajes y las tool calls en orden, cada llamada con su resultado
 
-### Scenario: Redactado en el dueño
-- **Given** una sesión con un texto que contiene `user@host` y una URL con token en la query
-- **When** pido el transcript desde otro peer y capturo el cuerpo de la respuesta
-- **Then** ninguno de los dos aparece en el cuerpo: la redacción ocurrió antes de salir del dueño
+### Scenario: Llamadas difíciles
+- **Given** un fixture con dos llamadas en paralelo en la misma línea, resultados en orden inverso y una llamada sin resultado
+- **When** se normaliza
+- **Then** cada resultado va con su `call_id`, y la llamada sin resultado sale con `outcome: unknown`
+
+### Scenario: El dueño no comparte
+- **Given** un peer sin `[transcript] share = true`
+- **When** pido el transcript de uno de sus Jobs desde otro peer, y después desde el mismo peer
+- **Then** el primero falla con `CF_TRANSCRIPT_NOT_SHARED` y el segundo funciona
+
+### Scenario: Secretos en el cable
+- **Given** un fixture con un correo, una URL con token en la query, un `Authorization: Bearer`, una API key `sk-…` y una clave privada PEM, en un peer que comparte
+- **When** pido el transcript desde otro peer y capturo los bytes de la respuesta
+- **Then** los bytes son la salida de `redact.Text` aplicada en el dueño: sin el correo ni la URL. El test fija también qué formas pasan sin cambios (bearer, key y PEM), para que un cambio de la redacción se vea
+
+### Scenario: MCP solo metadatos
+- **Given** `cflk mcp serve --profile read`, y otro con write por HTTP
+- **When** piden `jobs_transcript`
+- **Then** los dos reciben roles, tools, recuentos y horas, sin ningún texto
 
 ### Scenario: Paginado
-- **Given** una sesión de 5 MiB
+- **Given** una sesión de 5 MiB con una línea de 2 MiB
 - **When** ejecuto `cflk transcript <job> --json`
-- **Then** llega en varias páginas, ninguna mayor que `wire.MaxBody`, sin entradas repetidas ni perdidas
+- **Then** llega en varias páginas, ninguna mayor que `wire.MaxBody`, sin entradas repetidas ni perdidas, y la línea grande sale recortada en una entrada
+
+### Scenario: Cursor que no vale
+- **Given** un cursor que cae en mitad de una línea, o una sesión reemplazada por otra de la misma longitud
+- **When** se pide la página
+- **Then** el dueño responde `CF_TRANSCRIPT_RESET` y el cliente empieza de 0, como mucho 3 veces
 
 ### Scenario: Seguir un Job en curso
 - **Given** un Job `running`
 - **When** ejecuto `cflk transcript <job> --follow` y el agente responde
 - **Then** la respuesta aparece en menos de 2 s; una línea a medio escribir aparece cuando se completa, y cortar el cliente no cambia el Job
 
-### Scenario: Formato desconocido
-- **Given** una línea de un tipo que el adapter no conoce
-- **When** se pide el transcript
-- **Then** sale como `other` con su tipo, sin texto inventado
-
-### Scenario: Tools
-- **Given** el fixture con tool calls
-- **When** ejecuto `cflk transcript <job> --tools`
-- **Then** el recuento por tool y los errores coinciden con el fixture
-
 ### Scenario: Cuerpo hostil
-- **Given** un peer que responde una página mayor que `MaxBody`, una entrada que no es JSON o un `next` menor que `after`
+- **Given** un peer que responde una página mayor que `MaxBody`, una entrada con un campo desconocido, `eof: false` sin entradas o un `next` que no avanza
 - **When** el cliente lo lee
 - **Then** lo rechaza como error de protocolo y no imprime nada de esa página
 
 ## Notas técnicas / riesgos
 
-- **Protocolo:** `transcript` es de la 0.8 y añade el campo `after` a la cabecera, que solo esa op admite (`checkPresent`, `internal/peer/wire/wire.go:188-200`).
-- **La redacción es tosca:** `redact.Text` solo quita palabras con `@` y URLs con query o fragmento (`internal/support/redact/redact.go:16-17`), y el paquete avisa de que es defensa en profundidad (`:1-4`). Un peer no conoce los secretos del usuario, así que un token pegado en la conversación sale tal cual. Quien puede pedir el transcript ya puede hacer `ssh` al peer y leer la sesión ([p2p-peers](p2p-peers.md)): no es una frontera nueva, pero la salida lo advierte la primera vez.
+- **Protocolo:** `transcript` es de la 0.8, y la regla de «misma minor» separa la 0.7.
+- Los ids de llamada ya están en las fixtures de hoy (`tool_use_id` en `internal/adapters/harness/claude/testdata/session/config/projects/`, `call_id` en `internal/adapters/harness/codex/testdata/session/config/sessions/`). Cómo marca cada harness un resultado con error no está en ellas: se fija con fixtures capturadas en 8.4a, y lo que no se pueda leer es `unknown`.
 - Los formatos de sesión no son públicos. La normalización vive junto al lector de [usage-attribution](usage-attribution.md) y comparte sus fixtures.
 
 ## Referencias
 
-- [usage-attribution](usage-attribution.md), [p2p-peers](p2p-peers.md), [peer-versions](peer-versions.md)
+- [usage-attribution](usage-attribution.md), [p2p-peers](p2p-peers.md), [peer-versions](peer-versions.md), [mcp-http](mcp-http.md)
 - [agentlytics](https://github.com/f/agentlytics) (referencia de producto, no de código)

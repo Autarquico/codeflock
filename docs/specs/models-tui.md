@@ -26,10 +26,11 @@ updated: 2026-12-15
 
 **Entra:**
 - **Segundo refresco, lento:** cada 60 s, aparte del de 3 s, pide la cuota de los peers (op `quota`, [provider-openrouter-google-harness-quota](provider-openrouter-google-harness-quota.md)) y el uso del Job seleccionado (op `usage`, [usage-attribution](usage-attribution.md)). El uso se pide también al cambiar de selección.
-  - Como la lista (`listing`/`relist`, `internal/tui/model.go:51-55`), solo una petición de cada tipo en vuelo; una respuesta de un Job que ya no está seleccionado se descarta.
+  - **El uso sigue a la selección,** como la pantalla (`screenSeq`, `internal/tui/model.go:93-106`, `:147-148`). Cada petición lleva un número de secuencia y el peer, el Job y la gen que pidió; solo se aplica la respuesta de la última, y solo si coincide con el Job seleccionado. Una selección nueva pide enseguida aunque haya otra en vuelo, y la respuesta vieja se descarta.
+  - La cuota, como la lista (`listing`/`relist`, `internal/tui/model.go:51-55`): una petición en vuelo y, si se pide otra, una más al acabar.
   - Un fallo no toca la lista ni la pantalla: el dato sale `?` con el motivo en el detalle.
-- **Cabecera:** una tira de cuota por peer con Codex, por ejemplo `omarch01 codex 42%`, la ventana más llena y en color de aviso desde el 80 %. Una observación de más de una hora sale atenuada con su edad. Si no cabe en el ancho, se recorta como el resto (`internal/tui/view.go:40`).
-- **Detalle:** una fila `tokens` bajo la cabecera del Job: total y modelos, o `no observable (<motivo>)`. Nunca 0 en lugar de «no observable».
+- **Cabecera:** una tira de cuota por peer con Codex, por ejemplo `omarch01 codex 42%`. Usa las reglas de presentación de [la cuota](provider-openrouter-google-harness-quota.md): la ventana más llena de las no reiniciadas y `vieja` a partir de 1 h, que aquí sale atenuada con su edad. Desde el 80 %, en color de aviso. Si no cabe en el ancho, se recorta como el resto (`internal/tui/view.go:40`).
+- **Detalle:** una fila `tokens` bajo la cabecera del Job: total y modelos, `no observable (<motivo>)` o `error (<motivo>)`. Nunca 0 en lugar de «no observable».
 - La interfaz `Jobs` del tui (`internal/tui/tui.go:17-24`) gana `Quota` y `Usage`. `cmd/cflk/tui.go` las compone con las mismas llamadas que `cflk peers` y `cflk show`.
 
 **No entra:**
@@ -53,8 +54,8 @@ updated: 2026-12-15
 
 ### Scenario: Respuesta tardía
 - **Given** una petición de uso lenta del Job A
-- **When** selecciono B antes de que llegue
-- **Then** el detalle de B nunca enseña los tokens de A
+- **When** selecciono B y vuelvo a A antes de que llegue
+- **Then** B nunca enseña los tokens de A, B recibe los suyos aunque la de A siguiera en vuelo, y A enseña los de la última petición
 
 ### Scenario: El refresco lento no frena el rápido
 - **Given** un peer que tarda 30 s en contestar `quota`
@@ -62,9 +63,9 @@ updated: 2026-12-15
 - **Then** la lista y la pantalla siguen refrescándose cada 3 s
 
 ### Scenario: Observación vieja
-- **Given** una cuota observada hace 3 h
+- **Given** una cuota observada hace 3 h, y otra con su ventana más llena ya reiniciada
 - **When** se dibuja la cabecera
-- **Then** sale atenuada con su edad, no como actual
+- **Then** la primera sale atenuada con su edad, y la segunda enseña la ventana siguiente, como `cflk peers`
 
 ## Notas técnicas / riesgos
 
