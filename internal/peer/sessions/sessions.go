@@ -109,6 +109,17 @@ type Export struct {
 // Export finds the session and writes its archive, whole. The caller has stopped the
 // Job first: nothing here asks whether the session is open.
 func (l *Local) Export(ctx context.Context, id, adapter string) (Export, error) {
+	return l.export(ctx, id, adapter, harness.ExportOptions{})
+}
+
+// ExportLive exports a session that may still be written: up to its last whole
+// line, and cut before a tool call that has no result yet, which the session
+// resumed elsewhere could not answer.
+func (l *Local) ExportLive(ctx context.Context, id, adapter string) (Export, error) {
+	return l.export(ctx, id, adapter, harness.ExportOptions{CutAtToolUse: true})
+}
+
+func (l *Local) export(ctx context.Context, id, adapter string, opts harness.ExportOptions) (Export, error) {
 	ref, err := l.Find(ctx, id, adapter)
 	if err != nil {
 		return Export{}, err
@@ -118,7 +129,7 @@ func (l *Local) Export(ctx context.Context, id, adapter string) (Export, error) 
 		return Export{}, err
 	}
 	var archive bytes.Buffer
-	manifest, err := a.porter.Export(ctx, harness.SessionRef{ConfigDir: dir, Cwd: ref.Cwd, SessionID: ref.ID}, harness.ExportOptions{}, &archive)
+	manifest, err := a.porter.Export(ctx, harness.SessionRef{ConfigDir: dir, Cwd: ref.Cwd, SessionID: ref.ID}, opts, &archive)
 	if err != nil {
 		return Export{}, err
 	}

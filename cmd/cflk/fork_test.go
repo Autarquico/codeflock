@@ -13,6 +13,7 @@ import (
 	"github.com/Autarquico/codeflock/internal/cli"
 	"github.com/Autarquico/codeflock/internal/domain"
 	"github.com/Autarquico/codeflock/internal/peer/job"
+	"github.com/Autarquico/codeflock/internal/peer/server"
 	"github.com/Autarquico/codeflock/internal/peer/wire"
 	"github.com/Autarquico/codeflock/internal/testutil/fakeharness"
 )
@@ -133,7 +134,7 @@ func TestAForkWithTheConversationWhoseAnswerWasLostIsNotMadeTwice(t *testing.T) 
 	if err == nil || !strings.Contains(err.Error(), "cflk fork --retry") {
 		t.Fatalf("the lost answer: %v", err)
 	}
-	id := onlyFork(t, n, "laptop")
+	id := onlyForkRecord(t, n, "laptop")
 	got, err := n.fleet("laptop").Fork(t.Context(), cli.ForkRequest{Retry: id})
 	if err != nil || got.ID != id || got.ForkedFrom != v.ID {
 		t.Fatalf("retry %+v: %v", got, err)
@@ -152,7 +153,7 @@ func TestAHalfMadeForkWithTheConversationLeavesNothingOnceAborted(t *testing.T) 
 	if _, err := n.fleet("laptop").Fork(t.Context(), cli.ForkRequest{Job: v.ID, On: "omarch"}); err == nil {
 		t.Fatal("a fork cut before it was activated worked")
 	}
-	id := onlyFork(t, n, "laptop")
+	id := onlyForkRecord(t, n, "laptop")
 	if _, err := os.Stat(minePeer(t, n, "mini").forkSessionFile(id)); err != nil {
 		t.Fatalf("the owner does not keep the fork to send it again: %v", err)
 	}
@@ -168,16 +169,6 @@ func TestAHalfMadeForkWithTheConversationLeavesNothingOnceAborted(t *testing.T) 
 	if r := n.record(t, "mini", v.ID); r.State != job.Running && r.State != job.Waiting {
 		t.Errorf("the Job forked is %s", r.State)
 	}
-}
-
-func onlyFork(t *testing.T, n *moveNet, peer string) string {
-	t.Helper()
-	p, _ := n.peers[peer].open()
-	entries, _ := os.ReadDir(filepath.Dir(p.forkFile("job-aaaaaaaaaa")))
-	if len(entries) != 1 {
-		t.Fatalf("%d forks recorded on %s", len(entries), peer)
-	}
-	return strings.TrimSuffix(entries[0].Name(), ".json")
 }
 
 func TestAForkTravelsWithItsOrigin(t *testing.T) {
@@ -295,4 +286,163 @@ func minePeer(t *testing.T, n *moveNet, name string) *peer {
 		t.Fatal(err)
 	}
 	return p
+}
+
+// A fork with the conversation that breaks at any step on its peer is undone
+// there with --abort: no Job, branch, worktree or conversation of it stays.
+func TestAForkWithTheConversationThatBreaksAnywhereLeavesNothingOnceAborted(t *testing.T) {
+	for _, point := range []string{pointWorktree, pointStaged, pointPrepared2, pointImported, pointWritten} {
+		t.Run(point, func(t *testing.T) {
+			n := newMoveNet(t, []fakeharness.Step{neverEnds}, "laptop", "mini", "omarch")
+			v := n.delegated(t, "mini")
+			n.peers["omarch"].faults.arm(point)
+			if _, err := n.fleet("laptop").Fork(t.Context(), cli.ForkRequest{Job: v.ID, On: "omarch"}); err == nil {
+				t.Fatal("the break must be seen")
+			}
+			id := onlyForkRecord(t, n, "laptop")
+			if _, err := n.fleet("laptop").Fork(t.Context(), cli.ForkRequest{Abort: id}); err != nil {
+				t.Fatal(err)
+			}
+			for _, peer := range []string{"omarch", "laptop", "mini"} {
+				forkLeftNothing(t, n, peer, id, v.Repo)
+			}
+			if left := sessionOf(t, n, "omarch"); left != "" {
+				t.Errorf("the conversation stays on omarch: %s", left)
+			}
+			// What the owner still had of it is refused there now.
+			_, err := minePeer(t, n, "omarch").store.Get(id)
+			if err == nil {
+				t.Error("the fork came to be after its abort")
+			}
+		})
+	}
+}
+
+// The owner forks its own Job to another peer; the answer is lost there.
+func TestTheOwnerOfAJobForksItAndRetriesToTheSamePeer(t *testing.T) {
+	n := newMoveNet(t, []fakeharness.Step{neverEnds}, "laptop", "omarch")
+	v := n.started(t, "laptop")
+	n.cutNext("omarch", wire.OpActivate, false)
+	if _, err := n.fleet("laptop").Fork(t.Context(), cli.ForkRequest{Job: v.ID, On: "omarch"}); err == nil {
+		t.Fatal("a fork cut before it was activated worked")
+	}
+	id := onlyForkRecord(t, n, "laptop")
+	got, err := n.fleet("laptop").Fork(t.Context(), cli.ForkRequest{Retry: id})
+	if err != nil || got.Peer != "omarch" {
+		t.Fatalf("retry %+v: %v", got, err)
+	}
+	if _, err := minePeer(t, n, "laptop").store.Get(id); err == nil {
+		t.Error("the retry made the fork here")
+	}
+	if _, err := n.fleet("laptop").Fork(t.Context(), cli.ForkRequest{Abort: id}); err != nil {
+		t.Fatal(err)
+	}
+	forkLeftNothing(t, n, "omarch", id, v.Repo)
+	forkLeftNothing(t, n, "laptop", id, v.Repo)
+}
+
+// An abort that came before the fork: what the owner sends of it is refused.
+func TestAForkUndoneIsNotMadeByALateDelivery(t *testing.T) {
+	n := newMoveNet(t, []fakeharness.Step{neverEnds}, "laptop", "mini", "omarch")
+	v := n.delegated(t, "mini")
+	id := job.NewID()
+	if err := n.peers["omarch"].forkAbortHere(t.Context(), id, v.Repo); err != nil {
+		t.Fatal(err)
+	}
+	_, err := n.peers["mini"].forkSession(t.Context(), server.ForkInput{Job: v.ID, Gen: v.Gen, Fork: id, Transfer: job.NewTransferID(), To: "omarch"})
+	requireCode(t, err, wire.CodeTransferAborted)
+	forkLeftNothing(t, n, "omarch", id, v.Repo)
+	if _, err := os.Stat(minePeer(t, n, "mini").forkSessionFile(id)); !os.IsNotExist(err) {
+		t.Errorf("the owner keeps the conversation of a fork refused: %v", err)
+	}
+}
+
+// The fork was made and its answer lost; meanwhile the Job forked was cleaned.
+func TestARetryFindsTheForkMadeWhateverBecameOfItsOrigin(t *testing.T) {
+	n := newMoveNet(t, []fakeharness.Step{neverEnds}, "laptop", "mini", "omarch")
+	v := n.delegated(t, "mini")
+	n.cutNext("mini", wire.OpForkSession, true)
+	if _, err := n.fleet("laptop").Fork(t.Context(), cli.ForkRequest{Job: v.ID, On: "omarch"}); err == nil {
+		t.Fatal("the lost answer")
+	}
+	id := onlyForkRecord(t, n, "laptop")
+	if _, err := n.fleet("mini").Stop(t.Context(), v.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := n.peers["mini"].Clean(t.Context(), v.ID, true); err != nil {
+		t.Fatal(err)
+	}
+	got, err := n.fleet("laptop").Fork(t.Context(), cli.ForkRequest{Retry: id})
+	if err != nil || got.ID != id || got.Peer != "omarch" {
+		t.Fatalf("retry %+v: %v", got, err)
+	}
+}
+
+// The source moves after the fork was asked for: the retry and the abort go
+// to the peer that captured it.
+func TestAForkIsFinishedByThePeerThatCapturedIt(t *testing.T) {
+	n := newMoveNet(t, []fakeharness.Step{neverEnds}, "laptop", "mini", "omarch")
+	v := n.delegated(t, "mini")
+	n.cutNext("omarch", wire.OpActivate, false)
+	if _, err := n.fleet("laptop").Fork(t.Context(), cli.ForkRequest{Job: v.ID, On: "omarch"}); err == nil {
+		t.Fatal("a fork cut before it was activated worked")
+	}
+	id := onlyForkRecord(t, n, "laptop")
+	mustPull(t, n.fleet("laptop"), cli.PullRequest{ID: v.ID}) // the source comes to laptop
+	got, err := n.fleet("laptop").Fork(t.Context(), cli.ForkRequest{Retry: id})
+	if err != nil || got.Peer != "omarch" {
+		t.Fatalf("retry %+v: %v", got, err)
+	}
+	if _, err := os.Stat(minePeer(t, n, "mini").forkSessionFile(id)); !os.IsNotExist(err) {
+		t.Errorf("the old owner keeps the fork after it was made: %v", err)
+	}
+}
+
+// onlyForkRecord is the id of the one fork the peer asked for and keeps.
+func onlyForkRecord(t *testing.T, n *moveNet, peer string) string {
+	t.Helper()
+	matches, _ := filepath.Glob(filepath.Join(filepath.Dir(minePeer(t, n, peer).forkFile("job-aaaaaaaaaa")), "job-*.json"))
+	var ids []string
+	for _, m := range matches {
+		if !strings.HasSuffix(m, ".sent.json") {
+			ids = append(ids, strings.TrimSuffix(filepath.Base(m), ".json"))
+		}
+	}
+	if len(ids) != 1 {
+		t.Fatalf("%d forks recorded on %s", len(ids), peer)
+	}
+	return ids[0]
+}
+
+// The Job forked runs: what it wrote after a tool call it has no result of yet
+// stays out of the fork, cut as /handto cuts (the call stays, as the last line).
+func TestAForkCutsTheConversationAtAToolCallWithoutItsResult(t *testing.T) {
+	n := newMoveNet(t, []fakeharness.Step{neverEnds}, "laptop", "mini")
+	v := n.delegated(t, "mini")
+	src := n.record(t, "mini", v.ID)
+	paths, _ := filepath.Glob(filepath.Join(n.peers["mini"].home, "projects", "*", src.SessionID+".jsonl"))
+	if len(paths) != 1 {
+		t.Fatalf("transcripts of %s: %v", src.SessionID, paths)
+	}
+	f, err := os.OpenFile(paths[0], os.O_APPEND|os.O_WRONLY, 0o600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const after = "written while the call runs"
+	_, _ = f.WriteString(`{"type":"assistant","sessionId":"` + src.SessionID + `","version":"2.1.319","message":{"role":"assistant","content":[{"type":"tool_use","id":"toolu_1","name":"Bash","input":{"command":"make"}}]}}` + "\n" +
+		`{"type":"progress","sessionId":"` + src.SessionID + `","data":"` + after + `"}` + "\n")
+	_ = f.Close()
+
+	fork, err := n.fleet("laptop").Fork(t.Context(), cli.ForkRequest{Job: v.ID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := n.record(t, "laptop", fork.ID)
+	if !strings.Contains(sessionOf(t, n, "laptop"), got.SessionID) {
+		t.Fatal("the conversation did not come")
+	}
+	out, _ := exec.CommandContext(t.Context(), "grep", "-rl", after, filepath.Join(n.peers["laptop"].home, "projects")).Output() //nolint:gosec // a test
+	if len(out) != 0 {
+		t.Errorf("what follows the unanswered call came with the fork: %s", out)
+	}
 }

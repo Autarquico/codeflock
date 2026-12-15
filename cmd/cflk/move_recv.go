@@ -37,6 +37,10 @@ const (
 	preparedFile = "prepared.json"
 	abortedFile  = "aborted"
 	sessionFile  = "session.tgz"
+	// forkMark says a transfer is of a fork, from its start; importedFile is
+	// the transcript a fork imported, both for a fork-abort to undo.
+	forkMark     = "fork"
+	importedFile = "imported"
 )
 
 // prepared is what the destination records, last, when it has received a movement.
@@ -110,6 +114,12 @@ func (l *localJobs) prepare(ctx context.Context, in server.PrepareInput, archive
 	}
 	defer release()
 	dir := p.store.TransferDir(in.Job, in.Transfer)
+	if in.ForkedFrom != "" && p.forkAborted(in.Job) {
+		if ref, err := wire.MirrorRef(in.Job, in.Gen); err == nil { // what the late sender pushed
+			_, _ = git(context.WithoutCancel(ctx), p.mirrorDir(in.Repo), "update-ref", "-d", ref)
+		}
+		return out, transferAborted(in.Job, "the fork was undone")
+	}
 	if isAborted(dir) {
 		return out, transferAborted(in.Job, "it was given up before it was prepared")
 	}
@@ -155,6 +165,11 @@ func (l *localJobs) prepare(ctx context.Context, in server.PrepareInput, archive
 	}
 	if err := os.MkdirAll(dir, 0o700); err != nil { // from here on the transfer is on disk, even before its record
 		return out, err
+	}
+	if in.ForkedFrom != "" && in.Gen == 1 { // what a fork-abort may undo, even before the record
+		if err := atomicfile.Write(filepath.Join(dir, forkMark), []byte(in.ForkedFrom), 0o600); err != nil {
+			return out, err
+		}
 	}
 	p.dropWorktree(ctx, mirror, wt)
 	if err := p.detachOwn(ctx, mirror, in.Job, "cflk/"+in.Job); err != nil { // a Job coming back finds its old worktree here
@@ -315,6 +330,11 @@ func (l *localJobs) activate(ctx context.Context, in server.TransferInput) (wire
 	imported, err := p.sessions.Import(ctx, archive, cwd)
 	if err != nil {
 		return wire.JobView{}, p.refuse(ctx, in, mirror, fmt.Errorf("importing the conversation: %w", err))
+	}
+	if rec.ForkedFrom != "" { // a fork undone takes its conversation away too
+		if err := atomicfile.Write(filepath.Join(dir, importedFile), []byte(imported.Transcript), 0o600); err != nil {
+			return wire.JobView{}, err
+		}
 	}
 	if err := p.fault(pointImported); err != nil {
 		return wire.JobView{}, err

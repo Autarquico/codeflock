@@ -2,6 +2,8 @@ package main
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -17,8 +19,35 @@ import (
 	"github.com/Autarquico/codeflock/internal/support/atomicfile"
 )
 
+// What a peer keeps of a fork with the conversation it sends, apart from the
+// record of the peer that asked for it (which may be the same one).
 func (p *peer) forkSessionFile(id string) string {
 	return filepath.Join(p.root, "forks", id+".session")
+}
+
+func (p *peer) forkSentFile(id string) string { return filepath.Join(p.root, "forks", id+".sent.json") }
+
+// forkAbortedFile is the tombstone of a fork undone on this peer: what it
+// would still receive of it is refused.
+func (p *peer) forkAbortedFile(id string) string {
+	return filepath.Join(p.root, "forks", id+".aborted")
+}
+
+func (p *peer) forkAborted(id string) bool {
+	_, err := os.Stat(p.forkAbortedFile(id))
+	return err == nil
+}
+
+func (p *peer) readSent(id string) (forkRecord, bool, error) {
+	raw, err := os.ReadFile(p.forkSentFile(id)) //nolint:gosec // a record of this peer, by a valid Job id
+	if errors.Is(err, os.ErrNotExist) {
+		return forkRecord{}, false, nil
+	}
+	if err != nil {
+		return forkRecord{}, false, err
+	}
+	var rec forkRecord
+	return rec, true, json.Unmarshal(raw, &rec)
 }
 
 // forkSession is the owner's side of a fork with the conversation: it captures
@@ -62,9 +91,12 @@ func (l *localJobs) forkSession(ctx context.Context, in server.ForkInput) (cli.J
 // forkSent is what this peer keeps of a fork it sends: the record of an order
 // it was given before with the same ids, or a new capture of the Job.
 func (p *peer) forkSent(ctx context.Context, l *localJobs, in server.ForkInput) (forkRecord, []byte, error) {
-	if rec, kept, err := p.readFork(in.Fork); err != nil {
+	if p.forkAborted(in.Fork) {
+		return forkRecord{}, nil, transferAborted(in.Fork, "the fork was undone")
+	}
+	if rec, kept, err := p.readSent(in.Fork); err != nil {
 		return forkRecord{}, nil, err
-	} else if kept && rec.Commit != "" {
+	} else if kept {
 		if rec.From != in.Job || rec.Transfer != in.Transfer {
 			return forkRecord{}, nil, domain.NewError(domain.CodeIdempotencyMismatch, fmt.Sprintf("this peer sends another fork with the id %s", in.Fork), nil)
 		}
@@ -91,9 +123,11 @@ func (p *peer) forkSent(ctx context.Context, l *localJobs, in server.ForkInput) 
 		if err != nil {
 			return err
 		}
-		if archive, err = p.exportSession(ctx, *j); err != nil {
-			return fmt.Errorf("%w: a fork with another harness (--harness) does not need it", err)
+		exp, err := p.sessions.ExportLive(ctx, j.SessionID, j.Harness)
+		if err != nil {
+			return fmt.Errorf("exporting the conversation of job %s: %w: a fork with another harness (--harness) does not need it", j.ID, err)
 		}
+		archive = exp.Archive
 		commit, err := p.capture(ctx, *j)
 		if err != nil {
 			return err
@@ -119,7 +153,11 @@ func (p *peer) forkSent(ctx context.Context, l *localJobs, in server.ForkInput) 
 	if err := atomicfile.Write(p.forkSessionFile(rec.ID), archive, 0o600); err != nil {
 		return forkRecord{}, nil, err
 	}
-	return rec, archive, p.writeFork(ctx, rec)
+	raw, err := json.Marshal(rec)
+	if err != nil {
+		return forkRecord{}, nil, err
+	}
+	return rec, archive, atomicfile.Write(p.forkSentFile(rec.ID), raw, 0o600)
 }
 
 // handFork prepares and activates the fork on the peer it goes to, this one
@@ -174,6 +212,7 @@ func (l *localJobs) handFork(ctx context.Context, p *peer, rec forkRecord, archi
 
 // forgetFork drops what this peer kept of a fork it sent.
 func (p *peer) forgetFork(ctx context.Context, rec forkRecord) {
-	p.dropFork(ctx, rec)
+	_, _ = git(context.WithoutCancel(ctx), p.mirrorDir(rec.Repo), "update-ref", "-d", forkRef(rec.ID))
 	_ = os.Remove(p.forkSessionFile(rec.ID))
+	_ = os.Remove(p.forkSentFile(rec.ID))
 }

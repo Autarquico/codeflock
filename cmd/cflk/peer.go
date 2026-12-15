@@ -179,6 +179,10 @@ func (s peerService) RunFromMirror(ctx context.Context, in server.RunInput) (wir
 	}
 	defer release()
 	mirror := p.mirrorDir(in.Repo)
+	if in.ForkedFrom != "" && p.forkAborted(in.Job) {
+		_, _ = git(context.WithoutCancel(ctx), mirror, "update-ref", "-d", ref) // what the late sender pushed
+		return wire.JobView{}, domain.NewError(domain.CodeInvalidTransition, fmt.Sprintf("the fork %s was undone here: fork again", in.Job), nil)
+	}
 	pushed, err := git(ctx, mirror, "rev-parse", "--verify", "--end-of-options", ref+"^{commit}")
 	if err != nil || pushed != in.Commit {
 		return wire.JobView{}, invalid("%s is not at %s in the mirror of %s: push the code first", ref, in.Commit, in.Repo)

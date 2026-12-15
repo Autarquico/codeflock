@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 
 	"github.com/Autarquico/codeflock/internal/cli"
 	"github.com/Autarquico/codeflock/internal/domain"
@@ -36,6 +37,8 @@ type forkRecord struct {
 	// it, by the transfer Transfer, created at CreatedAt. ToNames are the other
 	// names of this peer when it is where the fork goes.
 	Session   bool     `json:"session,omitempty"`
+	Owner     string   `json:"owner,omitempty"` // the peer that captures it; empty is this one
+	Gen       int      `json:"gen,omitempty"`   // the generation of From it was asked of
 	Transfer  string   `json:"transfer,omitempty"`
 	CreatedAt string   `json:"created_at,omitempty"`
 	ToNames   []string `json:"to_names,omitempty"`
@@ -125,14 +128,17 @@ func (f *fleet) Fork(ctx context.Context, req cli.ForkRequest) (cli.JobView, err
 		return cli.JobView{}, err
 	}
 	if rec.Session {
-		rec.Transfer = job.NewTransferID()
+		rec.Transfer, rec.Gen = job.NewTransferID(), o.view.Gen
+		if o.peer != nil {
+			rec.Owner = o.peer.Name
+		}
 		if rec.Target == "" {
 			rec.ToNames = names
 		}
 		if err := p.writeFork(ctx, rec); err != nil {
 			return cli.JobView{}, err
 		}
-		return f.sendSessionFork(ctx, p, rec, o, self)
+		return f.sendSessionFork(ctx, p, rec, self)
 	}
 	snap, err := f.snapshotOf(ctx, o, self, names)
 	if err != nil {
@@ -147,26 +153,31 @@ func (f *fleet) Fork(ctx context.Context, req cli.ForkRequest) (cli.JobView, err
 	return f.sendFork(ctx, p, rec)
 }
 
-// sendSessionFork asks the owner of the Job forked to make the fork with its
-// conversation. The record goes once the fork is made.
-func (f *fleet) sendSessionFork(ctx context.Context, p *peer, rec forkRecord, o owner, self string) (cli.JobView, error) {
+// sendSessionFork asks the peer that owned the Job forked when the fork was
+// asked for to make it with its conversation; asked again, it sends what it
+// captured then. The record goes once the fork is made.
+func (f *fleet) sendSessionFork(ctx context.Context, p *peer, rec forkRecord, self string) (cli.JobView, error) {
 	retry := fmt.Sprintf("the fork is kept: `cflk fork --retry %s` asks again, `cflk fork --abort %s` undoes it", rec.ID, rec.ID)
-	in := server.ForkInput{Job: o.view.ID, Gen: o.view.Gen, Fork: rec.ID, Transfer: rec.Transfer, To: rec.Target}
-	if rec.Target == "" {
-		in.To, in.ToNames = self, rec.ToNames
-	}
+	in := server.ForkInput{Job: rec.From, Gen: rec.Gen, Fork: rec.ID, Transfer: rec.Transfer, To: rec.Target}
 	var v cli.JobView
 	var err error
-	if o.peer == nil {
-		if rec.Target == "" {
-			in.To = ""
-		}
+	if rec.Owner == "" {
 		v, err = f.local.forkSession(ctx, in)
 	} else {
-		var resp wire.Response
-		resp, _, err = f.callWith(ctx, o, wire.Request{Op: wire.OpForkSession, ForkID: in.Fork, Transfer: in.Transfer, To: in.To, ToNames: in.ToNames}, nil)
-		if err == nil {
-			v = cli.JobView(*resp.Job)
+		if rec.Target == "" {
+			in.To, in.ToNames = self, rec.ToNames
+		}
+		var owner discovery.Peer
+		if owner, err = f.local.reachable(ctx, rec.Owner, nil); err == nil {
+			ctx, cancel := context.WithTimeout(ctx, f.timeoutOf(wire.OpForkSession))
+			defer cancel()
+			var resp wire.Response
+			resp, _, err = remote.Call(ctx, f.transport, owner, wire.Request{
+				Op: wire.OpForkSession, Job: in.Job, Gen: in.Gen, ForkID: in.Fork, Transfer: in.Transfer, To: in.To, ToNames: in.ToNames,
+			}, nil)
+			if err == nil {
+				v = cli.JobView(*resp.Job)
+			}
 		}
 	}
 	switch {
@@ -180,17 +191,17 @@ func (f *fleet) sendSessionFork(ctx context.Context, p *peer, rec forkRecord, o 
 	return v, err
 }
 
-// forgetSessionFork tells the owner of the Job forked to forget the fork it
-// was sending, so that it does not send it after the abort.
+// forgetSessionFork tells the peer that captures a fork with the conversation
+// to forget it, so that it does not send it after the abort.
 func (f *fleet) forgetSessionFork(ctx context.Context, rec forkRecord) error {
-	o, err := f.locate(ctx, rec.From)
+	if rec.Owner == "" {
+		return f.local.forkAbortHere(ctx, rec.ID, rec.Repo)
+	}
+	owner, err := f.local.reachable(ctx, rec.Owner, nil)
 	if err != nil {
 		return err
 	}
-	if o.peer == nil {
-		return f.local.forkAbortHere(ctx, rec.ID, rec.Repo)
-	}
-	_, _, err = remote.Call(ctx, f.transport, *o.peer, wire.Request{Op: wire.OpForkAbort, Job: rec.ID, Repo: rec.Repo}, nil)
+	_, _, err = remote.Call(ctx, f.transport, owner, wire.Request{Op: wire.OpForkAbort, Job: rec.ID, Repo: rec.Repo}, nil)
 	return err
 }
 
@@ -269,15 +280,19 @@ func (f *fleet) forkRetry(ctx context.Context, id string) (cli.JobView, error) {
 	}
 	switch {
 	case kept && rec.Session:
-		o, err := f.locate(ctx, rec.From)
-		if err != nil {
+		// The fork may be made already, its answer lost: then it is the answer.
+		switch o, err := f.locate(ctx, id); {
+		case err == nil && o.view.ForkedFrom == rec.From:
+			p.dropFork(ctx, rec)
+			return o.view, nil
+		case err != nil && codeOf(err) != domain.CodeNotFound:
 			return cli.JobView{}, err
 		}
 		self, _, err := f.identity(ctx)
 		if err != nil {
 			return cli.JobView{}, err
 		}
-		return f.sendSessionFork(ctx, p, rec, o, self)
+		return f.sendSessionFork(ctx, p, rec, self)
 	case kept:
 		return f.sendFork(ctx, p, rec)
 	}
@@ -351,10 +366,11 @@ func cmpOr(a, b string) string {
 	return b
 }
 
-// forkAbortHere is the side of the peer a fork went to, or of the one that was
-// sending it: a Job that is a fork is stopped and cleaned; with no Job, a
-// transfer of it that was prepared is given up, and what the fork pushed to the
-// mirror and kept here goes.
+// forkAbortHere is the side of a peer a fork went to, or of the one that was
+// sending it: the fork is marked undone here, so that what still comes of it is
+// refused; a Job that is a fork is stopped and cleaned, with its conversation;
+// with no Job, what a transfer of it left goes (worktree, branch, conversation),
+// and what the fork pushed to the mirror and kept here.
 func (l *localJobs) forkAbortHere(ctx context.Context, id, repo string) error {
 	p, err := l.open()
 	if err != nil {
@@ -363,37 +379,47 @@ func (l *localJobs) forkAbortHere(ctx context.Context, id, repo string) error {
 	if !job.ValidID(id) {
 		return invalid("%q is not a Job id", id)
 	}
-	// A run of the fork that is starting finishes first; stop and clean take
-	// the lock themselves, so it is held only where there is no Job.
+	// A run or a transfer of the fork that is starting finishes first; stop and
+	// clean take the lock themselves, so it is held only where there is no Job.
 	release, err := p.store.LockStart(id)
 	if err != nil {
 		return err
 	}
 	j, err := p.store.Get(id)
-	if err == nil {
-		release()
-	} else {
-		defer release()
-	}
 	switch {
 	case err == nil && j.ForkedFrom == "":
+		release()
 		return invalid("%s is not a fork: it is not undone that way", id)
-	case err == nil:
-		if j.Repo != repo {
-			return domain.NewError(domain.CodeIdempotencyMismatch, fmt.Sprintf("job %s is of another repository", id), nil)
-		}
+	case err == nil && j.Repo != repo:
+		release()
+		return domain.NewError(domain.CodeIdempotencyMismatch, fmt.Sprintf("job %s is of another repository", id), nil)
+	case err != nil && codeOf(mapErr(err)) != domain.CodeNotFound:
+		release()
+		return mapErr(err)
+	}
+	if err := os.MkdirAll(filepath.Dir(p.forkAbortedFile(id)), 0o700); err != nil {
+		release()
+		return err
+	}
+	if err := atomicfile.Write(p.forkAbortedFile(id), nil, 0o600); err != nil {
+		release()
+		return err
+	}
+	if j.ID != "" {
+		release()
 		if _, err := l.Stop(ctx, id); err != nil {
 			return err
 		}
+		p.dropConversation(ctx, j)
 		if _, err := l.Clean(ctx, id, true); err != nil {
 			return err
 		}
-	case codeOf(mapErr(err)) != domain.CodeNotFound:
-		return mapErr(err)
-	default:
-		p.abandonTransfers(ctx, id)
+	} else {
+		defer release()
+		p.abandonFork(ctx, id, repo)
 	}
-	_ = os.Remove(p.forkSessionFile(id)) // what this peer kept of a fork it was sending
+	_ = os.Remove(p.forkSessionFile(id)) // what this peer kept of a fork it was sending, or asked for
+	_ = os.Remove(p.forkSentFile(id))
 	_ = os.Remove(p.forkFile(id))
 	mirror := p.mirrorDir(repo)
 	if _, err := os.Stat(mirror); err != nil {
@@ -403,7 +429,7 @@ func (l *localJobs) forkAbortHere(ctx context.Context, id, repo string) error {
 	if err != nil {
 		return err
 	}
-	for _, ref := range []string{g1, forkRef(id)} { // what a fork pushes, and what it keeps on the peer that asked
+	for _, ref := range []string{g1, forkRef(id)} { // what a fork pushes, and what it keeps on the peer that sends it
 		if _, err := git(ctx, mirror, "update-ref", "-d", ref); err != nil {
 			return err
 		}
@@ -411,19 +437,49 @@ func (l *localJobs) forkAbortHere(ctx context.Context, id, repo string) error {
 	return nil
 }
 
-// abandonTransfers gives up the transfers of a Job that never came to be here:
-// those of a fork prepared and not activated.
-func (p *peer) abandonTransfers(ctx context.Context, id string) {
+// abandonFork undoes what transfers of a fork that never came to be a Job here
+// left: their conversation, its worktree and branch, and its directory. A
+// transfer that is not of a fork (a move under way) is left alone, and then so
+// is the directory.
+func (p *peer) abandonFork(ctx context.Context, id, repo string) {
+	bg := context.WithoutCancel(ctx)
 	entries, _ := os.ReadDir(filepath.Join(p.store.Dir(id), "transfers"))
 	for _, e := range entries {
 		dir := p.store.TransferDir(id, e.Name())
-		if rec, found, err := readPrepared(dir); err == nil && found && markAborted(dir) == nil {
-			mirror := p.mirrorDir(rec.Repo)
-			p.dropTransfer(ctx, server.TransferInput{Job: id, Gen: rec.Gen, Transfer: e.Name()}, mirror)
-			_, _ = git(context.WithoutCancel(ctx), mirror, "branch", "-D", "--", "cflk/"+id)
+		rec, found, err := readPrepared(dir)
+		_, marked := os.Stat(filepath.Join(dir, forkMark))
+		if err != nil || (marked != nil && (!found || rec.ForkedFrom == "")) {
+			return // not a fork's
+		}
+		_ = markAborted(dir)
+		if raw, err := os.ReadFile(filepath.Join(dir, importedFile)); err == nil { //nolint:gosec // a record of this peer
+			dropTranscript(string(raw))
 		}
 	}
-	if len(entries) > 0 {
-		_ = os.RemoveAll(p.store.Dir(id)) // the Job never came to be: nothing of it stays
+	mirror := p.mirrorDir(repo)
+	if _, err := os.Stat(mirror); err == nil {
+		p.dropWorktree(bg, mirror, p.store.WorktreeDir(id, 1))
+		_, _ = git(bg, mirror, "branch", "-D", "--", "cflk/"+id)
 	}
+	_ = os.RemoveAll(p.store.Dir(id)) // the tombstone of the fork outlives it
+}
+
+// dropConversation removes the session of a Job from the home of its harness.
+func (p *peer) dropConversation(ctx context.Context, j job.Job) {
+	if j.SessionID == "" {
+		return
+	}
+	if ref, err := p.sessions.Find(ctx, j.SessionID, j.Harness); err == nil {
+		dropTranscript(ref.Transcript)
+	}
+}
+
+// dropTranscript removes a transcript and the directory of the files that
+// belong to it (Claude Code keeps its subagents in <id>/ next to <id>.jsonl).
+func dropTranscript(path string) {
+	if path == "" || filepath.Ext(path) != ".jsonl" {
+		return
+	}
+	_ = os.RemoveAll(strings.TrimSuffix(path, ".jsonl")) //nolint:gosec // a transcript the harness located, or this peer imported
+	_ = os.Remove(path)                                  //nolint:gosec // idem
 }
