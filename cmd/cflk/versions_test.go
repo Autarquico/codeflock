@@ -14,6 +14,7 @@ import (
 	"github.com/Autarquico/codeflock/internal/peer/remote/remotetest"
 	"github.com/Autarquico/codeflock/internal/peer/wire"
 	"github.com/Autarquico/codeflock/internal/testutil/fakeharness"
+	"github.com/Autarquico/codeflock/internal/worker/doctor"
 )
 
 // peerOf answers as a peer that runs version: a hello with it, and to
@@ -199,5 +200,23 @@ func TestAJobOnlyAnOutdatedPeerCouldHoldSaysHowToUpdateIt(t *testing.T) {
 	_, err := n.fleet("laptop").Show(t.Context(), "job-aaaaaaaaaa")
 	if codeOf(err) != domain.CodeVersionIncompatible || !strings.Contains(err.Error(), "install.sh | CFLK_VERSION=v0.6.0 sh") {
 		t.Errorf("show: %v", err)
+	}
+}
+
+func TestTheDoctorNamesThePeersOfAnotherMinorAndWhatToDo(t *testing.T) {
+	remoteVersion(t, "0.6.0")
+	n := newMoveNet(t, []fakeharness.Step{neverEnds}, "laptop", "mini", "old")
+	n.dialer.Peers["old"] = peerOf("old", "0.5.0")
+	peers, err := n.fleet("laptop").Peers(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := peerVersions(peers)
+	if c.Status != doctor.ComponentWarn || !strings.Contains(c.Message, "old runs 0.5.0") || strings.Contains(c.Message, "mini") ||
+		!strings.Contains(c.Action, "install.sh | CFLK_VERSION=v0.6.0 sh") {
+		t.Errorf("doctor = %+v", c)
+	}
+	if c := peerVersions(peers[:0]); c.Status != doctor.ComponentOK {
+		t.Errorf("no peers = %+v", c)
 	}
 }

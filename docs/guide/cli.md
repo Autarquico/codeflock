@@ -59,7 +59,7 @@ A Job with a dirty submodule is not moved. After a move the origin keeps its wor
 
 ## `cflk doctor`
 
-Checks the runtime, `git`, the free disk and, for each harness installed here, its configuration and login, and lists what the Controller and the Worker of 0.4 left on this machine. Each failing check says what to do about it; the command only fails when it cannot run. With `--fix` it stops and removes the Controller and Worker services and the `cf` and `cf.prev` binaries. It never deletes data or credentials: it prints the command. `cflk peers` and `cflk doctor` also ask each peer for a hello.
+Checks the runtime, `git`, the free disk and, for each harness installed here, its configuration and login, and lists what the Controller and the Worker of 0.4 left on this machine. Each failing check says what to do about it; the command only fails when it cannot run. With `--fix` it stops and removes the Controller and Worker services and the `cf` and `cf.prev` binaries. It never deletes data or credentials: it prints the command. `cflk peers` and `cflk doctor` also ask each peer for a hello; the doctor warns of each peer of another minor version (it waits for them up to 20 s) and says how to update it.
 
 Upgrading from 0.4: see the [retire runbook](https://github.com/Autarquico/codeflock/blob/main/docs/runbooks/retire-controller.md).
 

@@ -37,7 +37,7 @@ func run() int {
 		return code
 	}
 	return cli.ExecuteWith(cli.Options{
-		Doctor:     checkThisMachine,
+		Doctor:     checkWithPeers(jobs),
 		Jobs:       jobs,
 		Commands:   []*cobra.Command{newMCPCommand(jobs), newTUICommand()},
 		Wrapper:    runWrapper,
