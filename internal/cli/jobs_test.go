@@ -296,3 +296,11 @@ func TestPeersUpgradeSaysWhatBecameOfEachPeer(t *testing.T) {
 		t.Errorf("out = %q", out)
 	}
 }
+
+func TestAnUpgradeSaysWhatToDoNextOnlyWhenItUpgraded(t *testing.T) {
+	_, done, _ := runWith(Options{Jobs: &fakeJobs{}}, "peers", "upgrade", "mini", "--version", "v0.6.1")
+	_, dry, _ := runWith(Options{Jobs: &fakeJobs{}}, "peers", "upgrade", "mini", "--version", "v0.6.1", "--dry-run")
+	if !strings.Contains(done, "cflk doctor") || !strings.Contains(done, "cflk mcp install") || strings.Contains(dry, "cflk doctor") {
+		t.Errorf("upgrade said %q, dry run said %q", done, dry)
+	}
+}

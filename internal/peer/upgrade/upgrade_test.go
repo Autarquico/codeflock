@@ -255,6 +255,9 @@ func between(s, from, to string) string {
 }
 
 func TestADirectoryThatCannotBeWrittenFailsBeforeAnyDownload(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root writes in any directory")
+	}
 	r := newRelease(t, "v0.6.1")
 	exe := installed(t)
 	if err := os.Chmod(filepath.Dir(exe), 0o500); err != nil { //nolint:gosec // the test's own directory
@@ -274,6 +277,33 @@ func TestWithoutATrustOfItsOwnTheBuiltInRootDecides(t *testing.T) {
 	exe := installed(t)
 	if _, err := (Installer{Exe: exe, BaseURL: r.serve()}).Install(t.Context(), "v0.6.1", "0.6.0"); err == nil || !strings.Contains(err.Error(), "signature verification failed") {
 		t.Errorf("err = %v", err)
+	}
+	unchanged(t, exe)
+}
+
+type redirectToHTTP struct{ asked []string }
+
+func (r *redirectToHTTP) RoundTrip(req *http.Request) (*http.Response, error) {
+	r.asked = append(r.asked, req.URL.Scheme+"://"+req.URL.Host)
+	h := http.Header{}
+	h.Set("Location", "http://downloads.example/"+req.URL.Path)
+	return &http.Response{StatusCode: http.StatusFound, Header: h, Body: http.NoBody, Request: req}, nil
+}
+
+func TestTheDefaultOriginNeverFollowsARedirectToHTTP(t *testing.T) {
+	if _, err := exec.LookPath("ssh-keygen"); err != nil {
+		t.Skip("ssh-keygen is not installed")
+	}
+	exe := installed(t)
+	rt := &redirectToHTTP{}
+	_, err := (Installer{Exe: exe, Client: &http.Client{Transport: rt}}).Install(t.Context(), "v0.6.1", "0.6.0")
+	if err == nil || !strings.Contains(err.Error(), "refusing a redirect") {
+		t.Errorf("err = %v", err)
+	}
+	for _, a := range rt.asked {
+		if !strings.HasPrefix(a, "https://") {
+			t.Errorf("asked %s", a)
+		}
 	}
 	unchanged(t, exe)
 }
