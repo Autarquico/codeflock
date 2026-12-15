@@ -11,6 +11,7 @@ import (
 	"io"
 	"maps"
 	"slices"
+	"time"
 	"unicode"
 
 	"github.com/google/jsonschema-go/jsonschema"
@@ -64,10 +65,19 @@ var _ Jobs = cli.Jobs(nil)
 // allows are registered, so asking for another is an unknown tool. diag
 // receives the text of the errors the model is not shown.
 func NewServer(profile Profile, jobs Jobs, diag io.Writer) *sdk.Server {
+	return newServer(tools{jobs: jobs, profile: profile, diag: diag})
+}
+
+// NewRemoteServer is NewServer for a client on another machine (ServeHTTP):
+// without jobs_attach, and with a line in diag for every call.
+func NewRemoteServer(profile Profile, jobs Jobs, diag io.Writer) *sdk.Server {
+	return newServer(tools{jobs: jobs, profile: profile, diag: diag, remote: true})
+}
+
+func newServer(t tools) *sdk.Server {
 	s := sdk.NewServer(&sdk.Implementation{Name: "codeflock", Version: buildinfo.Get().Version}, nil)
-	t := tools{jobs: jobs, profile: profile, diag: diag}
 	t.read(s)
-	if profile == Write {
+	if t.profile == Write {
 		t.write(s)
 	}
 	return s
@@ -88,7 +98,10 @@ func add[In any](t tools, s *sdk.Server, name, description string, out *jsonsche
 	}
 	withoutNull(in)
 	sdk.AddTool(s, &sdk.Tool{Name: name, Description: description, InputSchema: in, OutputSchema: out},
-		func(ctx context.Context, _ *sdk.CallToolRequest, in In) (*sdk.CallToolResult, any, error) {
+		func(ctx context.Context, _ *sdk.CallToolRequest, in In) (result *sdk.CallToolResult, _ any, _ error) {
+			if t.remote {
+				defer logCall(t.diag, name, time.Now(), &result)
+			}
 			res, err := h(ctx, in)
 			var coded *domain.Error
 			if errors.As(err, &coded) {

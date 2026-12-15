@@ -15,6 +15,9 @@ type tools struct {
 	jobs    Jobs
 	profile Profile
 	diag    io.Writer
+	// remote is a server for a client on another machine: it has no jobs_attach,
+	// which would open a window on this one, and logs every call to diag.
+	remote bool
 }
 
 type (
@@ -88,6 +91,9 @@ func (t tools) read(s *sdk.Server) {
 			screen, err := t.jobs.Screen(ctx, in.Job)
 			return map[string]any{"screen": screen}, err
 		})
+	if t.remote {
+		return
+	}
 	add(t, s, "jobs_attach", "Open a new window of the person's terminal (tmux, iTerm2 or Terminal.app) attached to the Job, local or on another peer, so they can watch it or take over. "+
 		"With the read profile it is always read-only. Result: {job, read_only}.",
 		objectOf(map[string]string{"job": "string", "read_only": "boolean"}),

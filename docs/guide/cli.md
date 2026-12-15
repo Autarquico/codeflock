@@ -24,7 +24,7 @@ A `<job>` is an id like `job-abcde23456`. Commands on a remote Job carry the gen
 | `cflk pull <job> [--finish [--push]]` | Bring it to this peer |
 | `cflk pull <job> --finish --abort` | Give up a `finishing` pull, the Job returns to `stopped` |
 | `cflk doctor [--fix]` | Check this machine |
-| `cflk mcp serve\|install\|uninstall` | The MCP server, see [Use cflk from Claude Code](../mcp/) |
+| `cflk mcp serve\|token\|install\|uninstall` | The MCP server, see [Use cflk from Claude Code](../mcp/) |
 | `cflk tui`, or `cflk` alone in a terminal | The terminal UI over the Jobs of every peer |
 | `cflk version` | The version |
 
@@ -69,4 +69,4 @@ Upgrading from 0.4: see the [retire runbook](https://github.com/Autarquico/codef
 
 ## `cflk mcp`
 
-`cflk mcp serve [--profile read|write]` serves the Jobs over MCP on stdin and stdout; the profile limits what the model is offered, it is not a security boundary. `cflk mcp install --claude|--codex [--scope user|project] [--profile read|write] [--dry-run]` registers it and writes the skills of cflk (`codeflock`, plus `/handto` and `/workers` for Claude Code); `cflk mcp uninstall` removes them. Codex registers servers for the user only: with `--scope project` only the skill goes to the repository. The tools are listed in [Use cflk from Claude Code](../mcp/).
+`cflk mcp serve [--profile read|write]` serves the Jobs over MCP on stdin and stdout, or with `--http <addr>` over HTTP to the clients that bear the token of `cflk mcp token` (see [Over HTTP](../mcp/#over-http-from-another-machine)); the profile limits what the model is offered, it is not a security boundary. `cflk mcp install --claude|--codex [--scope user|project] [--profile read|write] [--dry-run]` registers it and writes the skills of cflk (`codeflock`, plus `/handto` and `/workers` for Claude Code); `cflk mcp uninstall` removes them. Codex registers servers for the user only: with `--scope project` only the skill goes to the repository. The tools are listed in [Use cflk from Claude Code](../mcp/).

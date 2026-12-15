@@ -74,3 +74,26 @@ cflk mcp serve --profile read
 ```
 
 Standard output carries only the MCP protocol and diagnostics go to standard error, so do not pipe it through anything else. `--json` is rejected.
+
+## Over HTTP, from another machine
+
+A client that cannot start `cflk` itself, or that runs on another machine of the tailnet, can reach a peer's server over HTTP:
+
+```sh
+# on the peer that serves
+cflk mcp serve --http 100.101.102.103:7391          # its address in the tailnet; profile read unless --profile write
+cflk mcp token                                       # where the token is (~/.config/cflk/mcp-token)
+
+# where the client runs
+export CFLK_MCP_TOKEN="$(ssh peer cat .config/cflk/mcp-token)"
+cflk mcp install --claude --http http://peer:7391/   # or --codex
+```
+
+- Every request needs `Authorization: Bearer <token>`; a request from a browser (with an `Origin` header) is refused. The token is created on the first `serve --http`, only its owner can read it, and `cflk mcp token --rotate` replaces it: clients with the old one are refused from the next request.
+- The server listens only on loopback or on the tailnet (100.64.0.0/10, fd7a:115c:a1e0::/48). Any other address needs `--any-address`, and then only the token protects it. There is no TLS: the tailnet encrypts, and outside it put a proxy in front.
+- Over HTTP the profile is `read` unless told, and `jobs_attach` does not exist: it would open a window on the server's machine.
+- `install --http` never writes the token. Claude Code gets the header `Authorization: Bearer ${CFLK_MCP_TOKEN}`, which it expands when it connects, and Codex `--bearer-token-env-var CFLK_MCP_TOKEN`. Both need `CFLK_MCP_TOKEN` in their environment. `uninstall --http <url>` removes only a registration of that URL.
+- The server writes one line per call to standard error: the tool, its result code and how long it took, never its arguments.
+- It runs in the foreground until Ctrl-C. To keep it running, use a user service of your own, such as a systemd unit with `ExecStart=/usr/local/bin/cflk mcp serve --http 100.101.102.103:7391`.
+
+Checked with Claude Code 2.1.341 and Codex 0.175.0 (`go test -tags realcli -run RealHTTP ./cmd/cflk`).
