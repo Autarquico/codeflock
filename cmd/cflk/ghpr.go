@@ -44,6 +44,8 @@ type pullRequest struct {
 	URL    string `json:"url"`
 	Head   string `json:"headRefOid"`
 	State  string `json:"state"` // OPEN, MERGED or CLOSED
+	// Fork says the head is a fork's branch of the same name: never this finish's.
+	Fork bool `json:"isCrossRepository"`
 }
 
 // finished is what a finish left: the branch with the sealed commit, in the
@@ -133,7 +135,7 @@ func openPR(ctx context.Context, fin finished, o cli.PROptions) (pullRequest, er
 // sealed commit (a finish repeated after its merge answered nothing). A closed
 // one, or one merged with other work, is not this finish's.
 func findPR(ctx context.Context, fin finished) (pullRequest, bool, error) {
-	out, err := ghRun(ctx, fin.dir, "pr", "list", "--repo", fin.repo, "--head", fin.branch, "--state", "all", "--json", "number,url,headRefOid,state", "--limit", "20")
+	out, err := ghRun(ctx, fin.dir, "pr", "list", "--repo", fin.repo, "--head", fin.branch, "--state", "all", "--json", "number,url,headRefOid,state,isCrossRepository", "--limit", "20")
 	if err != nil {
 		return pullRequest{}, false, err
 	}
@@ -142,7 +144,7 @@ func findPR(ctx context.Context, fin finished) (pullRequest, bool, error) {
 		return pullRequest{}, false, fmt.Errorf("reading gh pr list: %w", err)
 	}
 	for _, pr := range prs {
-		if pr.State == "OPEN" || (pr.State == "MERGED" && pr.Head == fin.commit) {
+		if !pr.Fork && (pr.State == "OPEN" || (pr.State == "MERGED" && pr.Head == fin.commit)) {
 			return pr, true, nil
 		}
 	}

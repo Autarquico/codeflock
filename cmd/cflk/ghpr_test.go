@@ -190,3 +190,13 @@ func TestGhGetsTheTitleAsOneArgumentAndIsMissedWhenNotInstalled(t *testing.T) {
 		}
 	}
 }
+
+func TestAPullRequestFromAForkWithTheSameBranchIsNotThisFinishs(t *testing.T) {
+	n, v, bare := finishingNet(t)
+	g := &fakeGH{origin: bare, open: []pullRequest{{Number: 9, URL: "https://example.com/fork/r/pull/9", Head: strings.Repeat("e", 40), State: "OPEN", Fork: true}}}
+	g.install(t)
+	got := mustPull(t, n.fleet("laptop"), cli.PullRequest{ID: v.ID, Finish: true, PR: &cli.PROptions{Strategy: "squash"}})
+	if got.PR != "https://example.com/o/r/pull/7" || !strings.Contains(g.verbs(), "pr create") {
+		t.Errorf("view %+v, calls %s", got, g.verbs())
+	}
+}
