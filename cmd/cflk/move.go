@@ -5,14 +5,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"log/slog"
-	"os"
-	"path/filepath"
 	"strings"
 	"time"
 
 	"github.com/Autarquico/codeflock/internal/cli"
-	"github.com/Autarquico/codeflock/internal/config"
 	"github.com/Autarquico/codeflock/internal/domain"
 	"github.com/Autarquico/codeflock/internal/peer/discovery"
 	"github.com/Autarquico/codeflock/internal/peer/job"
@@ -20,7 +16,6 @@ import (
 	"github.com/Autarquico/codeflock/internal/peer/runner"
 	"github.com/Autarquico/codeflock/internal/peer/server"
 	"github.com/Autarquico/codeflock/internal/peer/wire"
-	"github.com/Autarquico/codeflock/internal/worker/gitops"
 )
 
 // This file is the source of a movement: the peer that owns the Job stops it,
@@ -209,19 +204,7 @@ func (p *peer) exportSession(ctx context.Context, j job.Job) ([]byte, error) {
 // in the repository of the worktree. The branch and the files of the worktree
 // are not touched: a movement that is given up leaves the Job as it was.
 func (p *peer) seal(ctx context.Context, j job.Job) (string, error) {
-	wt := p.store.WorktreeDir(j.ID, j.Gen)
-	if err := os.MkdirAll(filepath.Join(p.root, "worker"), 0o700); err != nil {
-		return "", err
-	}
-	g, err := gitops.New(ctx, gitops.Options{Paths: config.Paths{DataDir: p.root}, Log: slog.New(slog.DiscardHandler)})
-	if err != nil {
-		return "", err
-	}
-	head, err := g.Head(ctx, wt)
-	if err != nil {
-		return "", err
-	}
-	sealed, err := g.Snapshot(ctx, wt, gitops.SnapshotIntent{Project: j.ID, ParentOID: head, At: time.Now(), Exclude: config.DefaultCheckpointExclude()}, gitops.Forbidden{})
+	commit, err := p.capture(ctx, j)
 	if err != nil {
 		return "", err
 	}
@@ -229,10 +212,10 @@ func (p *peer) seal(ctx context.Context, j job.Job) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	if _, err := git(ctx, wt, "update-ref", ref, sealed.Commit); err != nil {
+	if _, err := git(ctx, p.store.WorktreeDir(j.ID, j.Gen), "update-ref", ref, commit); err != nil {
 		return "", err
 	}
-	return sealed.Commit, nil
+	return commit, nil
 }
 
 // cleanSubmodules refuses a worktree with a submodule that has changes of its

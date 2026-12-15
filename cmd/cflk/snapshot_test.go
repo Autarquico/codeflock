@@ -3,6 +3,7 @@
 package main
 
 import (
+	"os"
 	"strings"
 	"testing"
 	"time"
@@ -64,6 +65,57 @@ func TestASnapshotOfAJobThatIsMovingIsRefused(t *testing.T) {
 	}
 	_, err := n.fleet("laptop").Diff(t.Context(), cli.DiffRequest{A: v.ID})
 	requireCode(t, err, domain.CodeInvalidTransition)
+	if got := n.record(t, "mini", v.ID); got.State != job.Moving {
+		t.Errorf("state %s", got.State)
+	}
+	for _, peer := range []string{"mini", "laptop"} {
+		p, _ := n.peers[peer].open()
+		if _, err := os.Stat(p.mirrorDir(v.Repo)); err != nil {
+			continue // no mirror: nothing was put in it
+		}
+		if refs := runGit(t, p.mirrorDir(v.Repo), "for-each-ref", "refs/cflk/"+v.ID+"/snap/"); refs != "" {
+			t.Errorf("%s keeps %s", peer, refs)
+		}
+	}
+}
+
+// A diff whose second Job cannot be captured leaves no ref of the first.
+func TestADiffThatFailsHalfWayLeavesNoSnapshot(t *testing.T) {
+	n := newMoveNet(t, []fakeharness.Step{neverEnds}, "laptop", "mini")
+	a, b := n.delegated(t, "mini"), n.delegated(t, "mini")
+	if err := n.peers["mini"].store().WithLockSave(b.ID, func(j *job.Job, save func() error) error {
+		j.State = job.Finishing
+		return save()
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := n.fleet("laptop").Diff(t.Context(), cli.DiffRequest{A: a.ID, B: b.ID}); err == nil {
+		t.Fatal("a Job that is finishing was captured")
+	}
+	p, _ := n.peers["laptop"].open()
+	if refs := runGit(t, p.mirrorDir(a.Repo), "for-each-ref", "refs/cflk/"); strings.Contains(refs, "/snap/") {
+		t.Errorf("left: %s", refs)
+	}
+}
+
+// The base is base_commit, not the oldest of a history cut to its last entries.
+func TestADiffIsAgainstTheBaseEvenWhenTheHistoryNoLongerHasIt(t *testing.T) {
+	n := newMoveNet(t, []fakeharness.Step{neverEnds}, "laptop", "mini")
+	v := n.delegated(t, "mini")
+	base := n.record(t, "mini", v.ID).BaseCommit
+	wt := n.peers["mini"].store().WorktreeDir(v.ID, v.Gen)
+	runGit(t, wt, "commit", "-q", "--allow-empty", "-m", "later")
+	later := runGit(t, wt, "rev-parse", "HEAD")
+	if err := n.peers["mini"].store().WithLockSave(v.ID, func(j *job.Job, save func() error) error {
+		j.History = []job.Entry{{Gen: 1, Peer: "mini", Commit: later}}
+		return save()
+	}); err != nil {
+		t.Fatal(err)
+	}
+	res, err := n.fleet("laptop").Diff(t.Context(), cli.DiffRequest{A: v.ID})
+	if err != nil || res.From != base || res.ApproxBase {
+		t.Errorf("from %s (base %s, approx %v): %v", res.From, base, res.ApproxBase, err)
+	}
 }
 
 func TestTheBaseAndTheCreationOfAJobTravelWithIt(t *testing.T) {

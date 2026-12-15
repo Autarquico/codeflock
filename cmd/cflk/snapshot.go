@@ -21,9 +21,11 @@ import (
 
 // snapshot is the owner's side: capture the worktree of a Job, without stopping
 // it or moving its branch, and put the commit in the mirror of the peer that
-// asked (this one's when it asked itself). The state and the generation are
-// checked, and the capture made, under the Job's lock, so that no movement or
-// finish takes the worktree away meanwhile.
+// asked (this one's when To is empty or this peer). The state and the
+// generation are checked, and the capture made, under the Job's lock, so that
+// no movement or finish takes the worktree away meanwhile; the commit is then
+// kept under its ref in the Job's repository and pushed after the lock is
+// released, so that a slow peer holds no stop, move or finish of the Job.
 func (l *localJobs) snapshot(ctx context.Context, in server.SnapshotInput) (wire.Snapshot, error) {
 	p, err := l.open()
 	if err != nil {
@@ -38,6 +40,7 @@ func (l *localJobs) snapshot(ctx context.Context, in server.SnapshotInput) (wire
 		to = &t
 	}
 	var out wire.Snapshot
+	var repoDir, repo string
 	err = p.store.WithLock(in.Job, func(j *job.Job) error {
 		if err := j.ExpectGen(in.Gen); err != nil {
 			return err
@@ -54,13 +57,25 @@ func (l *localJobs) snapshot(ctx context.Context, in server.SnapshotInput) (wire
 		if err != nil {
 			return err
 		}
-		if err := p.putSnapshot(ctx, l, *j, commit, ref, to); err != nil {
+		wt := p.store.WorktreeDir(j.ID, j.Gen)
+		if repoDir, err = git(ctx, wt, "rev-parse", "--path-format=absolute", "--git-common-dir"); err != nil {
 			return err
 		}
-		out = wire.Snapshot{Commit: commit, Ref: ref, Base: baseOf(*j)}
+		if _, err := git(ctx, wt, "update-ref", ref, commit); err != nil {
+			return err
+		}
+		repo = j.Repo
+		out = wire.Snapshot{Commit: commit, Ref: ref, Base: baseOf(*j), ApproxBase: j.BaseCommit == ""}
 		return nil
 	})
-	return out, mapErr(err)
+	if err != nil {
+		return wire.Snapshot{}, mapErr(err)
+	}
+	defer func() { _, _ = git(context.WithoutCancel(ctx), repoDir, "update-ref", "-d", out.Ref) }()
+	if err := p.putSnapshot(ctx, l, repoDir, repo, out.Commit, out.Ref, to); err != nil {
+		return wire.Snapshot{}, err
+	}
+	return out, nil
 }
 
 // capture commits what the worktree has, as move seals it, and nothing points
@@ -68,6 +83,9 @@ func (l *localJobs) snapshot(ctx context.Context, in server.SnapshotInput) (wire
 // while it was read (the agent committed) is read again once.
 func (p *peer) capture(ctx context.Context, j job.Job) (string, error) {
 	wt := p.store.WorktreeDir(j.ID, j.Gen)
+	if err := cleanSubmodules(ctx, wt); err != nil {
+		return "", err
+	}
 	if err := os.MkdirAll(filepath.Join(p.root, "worker"), 0o700); err != nil {
 		return "", err
 	}
@@ -92,23 +110,22 @@ func (p *peer) capture(ctx context.Context, j job.Job) (string, error) {
 }
 
 // putSnapshot puts the commit under ref in the mirror of the peer that asked.
-func (p *peer) putSnapshot(ctx context.Context, l *localJobs, j job.Job, commit, ref string, to *discovery.Peer) error {
-	wt := p.store.WorktreeDir(j.ID, j.Gen)
+func (p *peer) putSnapshot(ctx context.Context, l *localJobs, repoDir, repo, commit, ref string, to *discovery.Peer) error {
 	if to != nil {
-		return remote.PushCode(ctx, l.net.transport, *to, remote.PushSpec{RepoDir: wt, Repo: j.Repo, Commit: commit, Ref: ref})
+		return remote.PushCode(ctx, l.net.transport, *to, remote.PushSpec{RepoDir: repoDir, Repo: repo, Commit: commit, Ref: ref})
 	}
-	mirror, err := p.ensureMirror(ctx, j.Repo)
+	mirror, err := p.ensureMirror(ctx, repo)
 	if err != nil {
 		return err
 	}
-	_, err = git(ctx, wt, "push", "--quiet", "--no-verify", "--", mirror, commit+":"+ref)
+	_, err = git(ctx, repoDir, "-c", "core.hooksPath=/dev/null", "push", "--quiet", "--no-verify", "--", mirror, commit+":"+ref)
 	return err
 }
 
 // snapshotOf asks the owner of a Job for a snapshot into the mirror of this peer.
 func (f *fleet) snapshotOf(ctx context.Context, o owner, self string, names []string) (wire.Snapshot, error) {
 	if o.peer == nil {
-		return f.local.snapshot(ctx, server.SnapshotInput{Job: o.view.ID, Gen: o.view.Gen, To: self})
+		return f.local.snapshot(ctx, server.SnapshotInput{Job: o.view.ID, Gen: o.view.Gen})
 	}
 	resp, _, err := f.callWith(ctx, o, wire.Request{Op: wire.OpSnapshot, To: self, ToNames: names}, nil)
 	if err != nil {
@@ -168,5 +185,6 @@ func (f *fleet) Diff(ctx context.Context, req cli.DiffRequest) (cli.DiffResult, 
 		return cli.DiffResult{}, err
 	}
 	out.From, out.To = from, to
+	out.ApproxBase = len(snaps) == 1 && snaps[0].ApproxBase
 	return out, nil
 }

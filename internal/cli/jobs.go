@@ -98,6 +98,9 @@ type DiffResult struct {
 	From string    `json:"from"`
 	To   string    `json:"to"`
 	Diff string    `json:"diff"`
+	// ApproxBase says the Job did not keep its base (it is of 0.6): From is
+	// the oldest commit of its history.
+	ApproxBase bool `json:"approx_base,omitempty"`
 }
 
 // PeerView is a peer as `cflk peers` shows it.
@@ -391,6 +394,9 @@ func printDiff(w io.Writer, res DiffResult, now time.Time) error {
 		return err
 	}
 	from := "its base"
+	if res.ApproxBase {
+		from = "the oldest commit it remembers (approximate base: a Job of 0.6)"
+	}
 	if len(res.Jobs) == 2 {
 		from = res.Jobs[0].ID
 	}

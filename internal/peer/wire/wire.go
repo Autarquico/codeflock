@@ -335,6 +335,9 @@ type Snapshot struct {
 	Commit string `json:"commit"`
 	Ref    string `json:"ref"`
 	Base   string `json:"base"`
+	// ApproxBase says the Job, of 0.6, did not keep its base: Base is the
+	// oldest commit of its history.
+	ApproxBase bool `json:"approx_base,omitempty"`
 }
 
 // Validate checks the shape of what a peer says about a snapshot.
@@ -588,7 +591,7 @@ func (r Response) Expect(req Request) error {
 	case OpFinish:
 		ok = r.Finish != nil && r.Hello == nil && r.Job == nil && !r.Listing && r.Mirror == "" && r.Size == 0 && r.Transfer == nil && r.Snapshot == nil
 	case OpSnapshot:
-		ok = r.Snapshot != nil && r.Finish == nil && r.Hello == nil && r.Job == nil && !r.Listing && r.Mirror == "" && r.Size == 0 && r.Transfer == nil
+		ok = r.Snapshot != nil && strings.HasPrefix(r.Snapshot.Ref, "refs/cflk/"+req.Job+"/snap/") && r.Finish == nil && r.Hello == nil && r.Job == nil && !r.Listing && r.Mirror == "" && r.Size == 0 && r.Transfer == nil
 	case OpPrepare, OpAbortTransfer:
 		ok = r.Transfer != nil && r.Transfer.ID == req.Transfer && r.Transfer.Gen == req.Gen &&
 			r.Hello == nil && r.Job == nil && !r.Listing && r.Mirror == "" && r.Size == 0 && r.Finish == nil && r.Snapshot == nil
