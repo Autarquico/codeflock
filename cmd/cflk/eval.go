@@ -124,6 +124,9 @@ func (l *localJobs) evalStart(ctx context.Context, in server.EvalInput) (wire.Ev
 			return err
 		}
 		sealed := in.Order.Finish != ""
+		if sealed && !job.ValidTransferID(in.Order.Finish) {
+			return invalid("%q is not a finish id", in.Order.Finish)
+		}
 		switch {
 		case sealed && (j.State != job.Finishing || j.Finish == nil || j.Finish.ID != in.Order.Finish):
 			return domain.NewError(domain.CodeConfirmationStale, fmt.Sprintf("job %s has no finish %s under way to evaluate", j.ID, in.Order.Finish), nil)
@@ -248,8 +251,8 @@ func runEval(dir string) error {
 	runner.ScrubAgentSession()
 	res := eval.Run(dir, os.Environ())
 	removeEvalWorktree(context.Background(), dir) // before the result: once it is there, the Job is free
+	noteEval(dir, res) // before the result: whoever sees the result sees it in the Job
 	err := eval.Finish(dir, res)
-	noteEval(dir, res)
 	marker := filepath.Join(filepath.Dir(dir), evalRunning)
 	if raw, rerr := os.ReadFile(marker); rerr == nil && strings.TrimSpace(string(raw)) == filepath.Base(dir) { //nolint:gosec // a record of this peer
 		_ = os.Remove(marker) //nolint:gosec // idem

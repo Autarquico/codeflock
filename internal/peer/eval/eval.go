@@ -174,6 +174,10 @@ func Read(dir string, alive func() bool) (Result, error) {
 		}
 		res := Result{ID: spec.ID, Argv: spec.Argv, Commit: spec.Commit, Status: Running}
 		if alive != nil && !alive() {
+			// The process may have written its result and ended since the first look.
+			if _, err := os.Stat(filepath.Join(dir, ResultFile)); err == nil {
+				return Read(dir, nil)
+			}
 			res.Status, res.Problem = Error, "its process ended without a result"
 		}
 		return res, nil

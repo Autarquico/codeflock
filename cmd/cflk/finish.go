@@ -113,7 +113,7 @@ func (p *peer) sealFinish(ctx context.Context, in server.FinishInput) (job.Job, 
 		if err := j.ExpectGen(in.Gen); err != nil {
 			return err
 		}
-		if j.State != job.Finishing && j.State != job.Done {
+		if j.State != job.Done { // finishing too: the eval may be the one of this finish
 			if err := p.refuseDuringEval(j.ID, "finish"); err != nil {
 				return err
 			}
@@ -214,6 +214,11 @@ func (l *localJobs) endFinish(_ context.Context, in server.FinishNotice, to job.
 		if j.State != job.Finishing || j.Finish == nil || j.Finish.ID != in.Finish {
 			return domain.NewError(domain.CodeInvalidTransition, fmt.Sprintf("job %s is %s: that is not the finish in progress", j.ID, j.State), nil)
 		}
+		if to == job.Done {
+			if err := p.refuseDuringEval(j.ID, "finish"); err != nil {
+				return err
+			}
+		}
 		if err := j.Transition(to); err != nil {
 			return err
 		}
@@ -243,6 +248,14 @@ func (f *fleet) Pull(ctx context.Context, req cli.PullRequest) (cli.JobView, err
 	if req.Abort {
 		return f.abortFinish(ctx, o)
 	}
+	if len(req.Eval) > 0 { // before anything stops: an order the owner refuses would cost the finish
+		if !req.Finish || req.Eval[0] == "" {
+			return cli.JobView{}, invalid("--eval goes with --finish, and a command after --")
+		}
+		if _, err := eval.CheckTimeout(req.EvalTimeout); err != nil {
+			return cli.JobView{}, invalid("%v", err)
+		}
+	}
 	if o.peer == nil && !req.Finish {
 		return cli.JobView{}, invalid("job %s is on this peer already", req.ID)
 	}
@@ -251,9 +264,6 @@ func (f *fleet) Pull(ctx context.Context, req cli.PullRequest) (cli.JobView, err
 		if me, names, err = f.identity(ctx); err != nil {
 			return cli.JobView{}, err
 		}
-	}
-	if len(req.Eval) > 0 && (!req.Finish || req.Abort) {
-		return cli.JobView{}, invalid("--eval goes with --finish")
 	}
 	if req.Finish {
 		return f.finish(ctx, o, me, names, req.Push, wire.EvalOrder{Argv: req.Eval, Timeout: int(req.EvalTimeout / time.Second)})
@@ -343,15 +353,20 @@ func (f *fleet) evalFinish(ctx context.Context, o owner, info wire.Finish, check
 	if err != nil {
 		return giveUp(err)
 	}
+	// Whoever cannot see the eval to its end leaves the Job finishing and says so.
+	pending := func(why error) error {
+		return fmt.Errorf("%w: the eval %s goes on and the Job stays finishing: `cflk eval %s --show %s` says how it ended; "+
+			"if it passed, `cflk pull --finish %s` brings the work, otherwise `cflk pull --finish --abort %s`", why, started.ID, o.view.ID, started.ID, o.view.ID, o.view.ID)
+	}
 	v := started
 	for v.Status == eval.Running {
 		select {
 		case <-ctx.Done():
-			return fmt.Errorf("%w: the eval %s goes on; the Job stays finishing (`cflk eval %s --show %s`, then `cflk pull --finish` or `--abort`)", ctx.Err(), started.ID, o.view.ID, started.ID)
+			return pending(ctx.Err())
 		case <-time.After(evalFinishPoll):
 		}
 		if v, err = f.EvalShow(ctx, o.view.ID, started.ID); err != nil {
-			return giveUp(err)
+			return pending(err)
 		}
 	}
 	if v.Status != eval.Passed {
