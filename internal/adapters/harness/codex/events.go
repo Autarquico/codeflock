@@ -17,13 +17,6 @@ import (
 type line struct {
 	Type     string `json:"type"`
 	ThreadID string `json:"thread_id"`
-	Usage    *struct {
-		InputTokens      *int64 `json:"input_tokens"`
-		CachedInput      *int64 `json:"cached_input_tokens"`
-		CacheWriteInput  *int64 `json:"cache_write_input_tokens"`
-		OutputTokens     *int64 `json:"output_tokens"`
-		ReasoningOutputs *int64 `json:"reasoning_output_tokens"`
-	} `json:"usage"`
 	// Error is the payload of turn.failed; Message the one of a top-level error.
 	Error *struct {
 		Message string `json:"message"`
@@ -65,20 +58,7 @@ func (p *parser) parse(raw []byte) []harness.Event {
 		}
 		return nil
 	case "turn.completed":
-		var evs []harness.Event
-		if l.Usage != nil {
-			// Codex counts the cached tokens inside input_tokens and the
-			// reasoning tokens inside output_tokens (non_cached_input and
-			// blended_total of codex-rs/protocol); UsageEvent counts input
-			// without the cache (§14.4).
-			evs = append(evs, harness.Event{Kind: harness.EventUsage, Usage: &harness.UsageEvent{
-				InputTokens:      uncached(l.Usage.InputTokens, l.Usage.CachedInput),
-				CacheReadTokens:  l.Usage.CachedInput,
-				CacheWriteTokens: l.Usage.CacheWriteInput,
-				OutputTokens:     l.Usage.OutputTokens,
-			}})
-		}
-		evs = append(evs, harness.Event{Kind: harness.EventResult, Result: &harness.Result{Summary: p.summary}})
+		evs := []harness.Event{{Kind: harness.EventResult, Result: &harness.Result{Summary: p.summary}}}
 		p.summary = ""
 		return evs
 	case "turn.failed":
@@ -158,13 +138,4 @@ func (Adapter) Events(ctx context.Context, _ harness.Handle, src io.ReadCloser) 
 		}
 	}()
 	return out, nil
-}
-
-// uncached is input without cached, never below zero; unknown when input is.
-func uncached(input, cached *int64) *int64 {
-	if input == nil || cached == nil {
-		return input
-	}
-	n := max(*input-*cached, 0)
-	return &n
 }

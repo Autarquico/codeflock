@@ -32,10 +32,13 @@ v0.8 lee los tokens de ahí, en el peer dueño, y los enseña en `show` y en `ps
 - **Lector de sesiones (8.1):** paquete nuevo `internal/peer/sessions/usage`.
   - Localiza la sesión como hoy (`sessions.Local.Find`, `internal/peer/sessions/sessions.go:67-98`), sin una segunda regla de rutas. Claude puede tener copias de la sesión en varios directorios de proyecto y `findClaude` se queda con la escrita más tarde (`internal/peer/sessions/harnesses.go:61-78`); el lector usa la misma.
   - **Claude:** las líneas `assistant` con `message.usage` y `message.model`, deduplicadas por `message.id` (la misma respuesta puede ocupar varias líneas). Suma también los transcripts de `subagents/`.
-  - **Codex:** reparte por modelo las diferencias entre `token_count` consecutivos. Cada diferencia va al modelo del último `turn_context` anterior (`internal/adapters/harness/codex/session.go:35`); sin `turn_context` previo, a `desconocido`. Si el total acumulado baja, es un reinicio: la diferencia se cuenta desde 0. Codex cuenta la caché leída dentro de `input_tokens` (así la trata hoy el parser de stream-json, `internal/adapters/harness/codex/events.go:70-76`): el lector la resta de la entrada, como `uncached`, para no contarla dos veces. El mismo recorrido extrae los `rate_limits` que usa [la cuota](provider-openrouter-google-harness-quota.md).
+  - **Codex:** los rollouts actuales apuntan cada respuesta en una línea `token_usage_record` con su `model`, su `response_id` y su `usage`: el lector suma por modelo, una vez por `response_id`. En 45 rollouts de una máquina real, esa suma coincide con el último `thread_token_usage` en todos. Un rollout más antiguo, sin esas líneas, se reparte por las diferencias entre `token_count` consecutivos: cada diferencia va al modelo del último `turn_context` anterior (`internal/adapters/harness/codex/session.go:35`) o, sin ninguno, a `desconocido`; si el total baja, es un reinicio y se cuenta desde 0. Codex cuenta la caché leída dentro de `input_tokens` (`total_tokens` = `input_tokens` + `output_tokens` en los rollouts reales): el lector la resta de la entrada para no contarla dos veces. El mismo recorrido extrae los `rate_limits` que usa [la cuota](provider-openrouter-google-harness-quota.md).
   - Una última línea a medio escribir se ignora con la regla de `ScanTranscript` (`internal/adapters/harness/sessionscan.go:19-29`). Cualquier otra línea que no sea JSON deja la sesión no observable; no es un error del comando.
   - Resultado por modelo: entrada, salida, caché leída y caché escrita, cada una opcional. Un campo que el harness no escribió es ausente, no 0.
-  - Los nombres exactos de los campos y el reparto de Codex los fijan fixtures reales anonimizados que añade este PR, entre ellos uno de Codex con un cambio de modelo y otro con un reinicio. Las de hoy no traen uso: no hay `usage` en `internal/adapters/harness/claude/testdata/session/` ni `token_count` en `internal/adapters/harness/codex/testdata/session/`.
+  - Fixtures reales anonimizadas (sin texto, ids sustituidos, sin rutas ni horas reales), en `internal/peer/sessions/usage/testdata/`:
+    - una sesión de Claude con respuestas repetidas en varias líneas y un subagente;
+    - un rollout de Codex con `token_usage_record`.
+    - Ninguno de los rollouts reales cambia de modelo ni reinicia el total. El reparto por diferencias del formato antiguo se prueba con un rollout escrito a mano.
   - **Se borra el uso del Controller, también el de los eventos:**
     - `CollectUsage`: los dos `usage.go`, el método de la interfaz (`internal/adapters/harness/adapter.go:68-69`) y `Unsupported.CollectUsage` (`internal/adapters/harness/unsupported.go:112-113`).
     - Los eventos de uso de `Events`: la llamada a `usageEvents` (`internal/adapters/harness/claude/events.go:150`), el bloque de Codex (`internal/adapters/harness/codex/events.go:69-80`; `uncached` pasa al lector) y `EventUsage` (`internal/adapters/harness/events.go:33`).
@@ -113,7 +116,11 @@ v0.8 lee los tokens de ahí, en el peer dueño, y los enseña en `show` y en `ps
 - **Protocolo:** `usage` es de la 0.8, y la regla de «misma minor» separa la 0.7. La op tiene su forma en `shapes` (`internal/peer/wire/wire.go:143`) y pasa por el decodificador estricto (`DisallowUnknownFields`, `:597`).
 - Lo que el dueño responde son cifras y nombres de modelo: se validan y se imprimen con `printable` (`internal/cli/root.go:156-163`), nunca se interpretan.
 - **Formatos que cambian:** los de Claude y Codex no son públicos. Un formato que el lector no reconoce da `no observable (formato desconocido)`, con la versión del harness en el motivo.
-- **Por verificar en el PR con fixtures capturadas:** el reparto de Codex por diferencias, cómo cuenta Codex la caché leída dentro de la entrada y si el total se reinicia al reanudar. Se espera lo descrito arriba; si las fixtures dicen otra cosa, se corrige la spec antes del código.
+- **Verificado en 8.1 con sesiones reales:**
+  - Claude repite el mismo `message.id` con el mismo `usage` en varias líneas: 3078 de 3078 repeticiones en 40 sesiones.
+  - Codex apunta cada respuesta (`token_usage_record`) y su suma es el total del hilo.
+  - Codex cuenta la caché dentro de la entrada.
+- **Queda sin verificar:** si el total del formato antiguo se reinicia al reanudar. El lector lo trata como un reinicio.
 - Por comprobar en 8.2, en la flota con `realcli`: que el `--resume` de una sesión importada no reescribe líneas antiguas con ids nuevos, lo que rompería la deduplicación.
 
 ## Referencias

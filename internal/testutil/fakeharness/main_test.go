@@ -126,15 +126,14 @@ func TestMain_EmitWritesEachLineAsOneJSONObject(t *testing.T) {
 	at := time.Date(2026, 10, 15, 12, 0, 0, 0, time.UTC)
 	r := run(t, nil, nil,
 		fakeharness.Step{Emit: &fakeharness.Line{Type: harness.EventSessionStarted, SessionID: "s1", Model: "m1", At: &at}},
-		fakeharness.Step{Emit: &fakeharness.Line{Type: harness.EventUsage, Usage: &fakeharness.Usage{InputTokens: ptr[int64](0)}}},
 		fakeharness.Step{Emit: &fakeharness.Line{Type: harness.EventResult, Result: &fakeharness.Result{Summary: "done"}}},
 	)
 	if r.code != 0 {
 		t.Fatalf("exit code = %d, stderr %q", r.code, r.stderr)
 	}
 	lines := strings.Split(strings.TrimSuffix(r.stdout, "\n"), "\n")
-	if len(lines) != 3 {
-		t.Fatalf("stdout = %q, want 3 lines", r.stdout)
+	if len(lines) != 2 {
+		t.Fatalf("stdout = %q, want 2 lines", r.stdout)
 	}
 	var types []string
 	for _, l := range lines {
@@ -146,11 +145,8 @@ func TestMain_EmitWritesEachLineAsOneJSONObject(t *testing.T) {
 		_ = json.Unmarshal(obj["type"], &typ)
 		types = append(types, typ)
 	}
-	if got := strings.Join(types, ","); got != "session_started,usage,result" {
+	if got := strings.Join(types, ","); got != "session_started,result" {
 		t.Errorf("types = %s", got)
-	}
-	if !strings.Contains(lines[1], `"input_tokens":0`) || strings.Contains(lines[1], "output_tokens") {
-		t.Errorf("usage line %q: a known zero must be written and an unknown left out", lines[1])
 	}
 }
 
@@ -365,7 +361,6 @@ func TestParseScript_RejectsWhatItCannotRunSafely(t *testing.T) {
 		"wait_file over max":    `{"steps":[{"wait_file":{"path":"x","timeout_ms":300001}}]}`,
 		"read_line unbounded":   `{"steps":[{"read_line":{}}]}`,
 		"unknown event":         `{"steps":[{"emit":{"type":"thinking"}}]}`,
-		"usage without usage":   `{"steps":[{"emit":{"type":"usage"}}]}`,
 		"result without result": `{"steps":[{"emit":{"type":"result"}}]}`,
 		"exit out of range":     `{"steps":[{"exit":256}]}`,
 		"record without path":   `{"steps":[{"record":{}}]}`,

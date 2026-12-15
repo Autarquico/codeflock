@@ -21,9 +21,7 @@ type Capabilities struct {
 	NeedsInputSignal bool
 	// StructuredInput is SendInput without an attach.
 	StructuredInput bool
-	// UsageEvents is CollectUsage and usage in Events.
-	UsageEvents    bool
-	ModelSelection bool
+	ModelSelection  bool
 	// ConfigIsolation reads the configuration from a directory per Run
 	// (§8.12): ApplyConfig to a TargetRun and RunSpec.ConfigDir.
 	ConfigIsolation bool

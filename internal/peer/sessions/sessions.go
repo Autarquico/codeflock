@@ -97,6 +97,21 @@ func (l *Local) Find(ctx context.Context, id, adapter string) (Ref, error) {
 	return Ref{}, fmt.Errorf("sessions: %s exists for more than one harness: say which", id)
 }
 
+// Files are the files of a session on this machine: its transcript and those
+// that belong to it (the subagents of Claude Code).
+func (l *Local) Files(ctx context.Context, id, adapter string) (Ref, harness.SessionFiles, error) {
+	ref, err := l.Find(ctx, id, adapter)
+	if err != nil {
+		return Ref{}, harness.SessionFiles{}, err
+	}
+	a, dir, err := l.access(ref.Adapter)
+	if err != nil {
+		return Ref{}, harness.SessionFiles{}, err
+	}
+	files, err := a.porter.Locate(ctx, harness.SessionRef{ConfigDir: dir, Cwd: ref.Cwd, SessionID: ref.ID})
+	return ref, files, err
+}
+
 // Export is a session ready to travel.
 type Export struct {
 	Ref Ref

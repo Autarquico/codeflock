@@ -149,14 +149,8 @@ func contractFixture(t *testing.T) harnesstest.Fixture {
 			{Kind: harness.EventTurnActivity},
 			{Kind: harness.EventTurnActivity},
 			{Kind: harness.EventTurnActivity},
-			{Kind: harness.EventUsage, Usage: &harness.UsageEvent{Model: "claude-haiku-5", InputTokens: i64(0), OutputTokens: i64(2), CacheReadTokens: i64(300)}},
-			{Kind: harness.EventUsage, Usage: &harness.UsageEvent{Model: "claude-opus-5-5", InputTokens: i64(5), OutputTokens: i64(40), CacheReadTokens: i64(7168), CacheWriteTokens: i64(0)}},
 			{Kind: harness.EventResult, Result: &harness.Result{Summary: "Created hello.txt"}},
 			{Kind: harness.EventInputRequired, Message: "Which one?", ID: "toolu_q1", Options: []string{"A", "B"}},
-		},
-		ExpectUsage: []harness.UsageEvent{
-			{Model: "claude-haiku-5", InputTokens: i64(0), OutputTokens: i64(2), CacheReadTokens: i64(300)},
-			{Model: "claude-opus-5-5", InputTokens: i64(5), OutputTokens: i64(40), CacheReadTokens: i64(7168), CacheWriteTokens: i64(0)},
 		},
 	}
 }

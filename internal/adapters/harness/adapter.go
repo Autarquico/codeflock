@@ -65,8 +65,6 @@ type Adapter interface {
 	// ErrInputNotSent wrote nothing, and the input can be sent again; any other
 	// may have written part of it.
 	SendInput(ctx context.Context, host Host, h Handle, in Input) error
-	// CollectUsage reads the usage of a Run from what it left in h.
-	CollectUsage(ctx context.Context, host Host, h Handle) ([]UsageEvent, error)
 }
 
 // RunSpec is what Start and Resume are given to build the process of a Run.

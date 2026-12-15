@@ -59,7 +59,6 @@ func (Adapter) Capabilities() harness.Capabilities {
 		NativeCheckpoint:       true,
 		NeedsInputSignal:       true,
 		StructuredInput:        true,
-		UsageEvents:            true,
 		ModelSelection:         true,
 		ConfigIsolation:        true,
 		PreapprovedPermissions: true,

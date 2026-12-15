@@ -27,7 +27,7 @@ const CheckpointFormat = "fakeharness/session-v1"
 // waits for it with wait_file.
 const InputFile = "fakeharness.input"
 
-// maxLine is the longest line Events and CollectUsage read; a longer one
+// maxLine is the longest line Events reads; a longer one
 // ends the stream.
 const maxLine = 1 << 20
 
@@ -37,7 +37,6 @@ const maxLine = 1 << 20
 //   - Modes: Start and Resume with any other mode.
 //   - Resume: Resume. NativeCheckpoint: Checkpoint.
 //   - StructuredInput: SendInput. NeedsInputSignal: input_required events.
-//   - UsageEvents: CollectUsage and usage events.
 //   - ConfigIsolation: ApplyConfig to a TargetRun, and RunSpec.ConfigDir.
 //   - ModelSelection: --model.
 //
@@ -263,30 +262,10 @@ func (a Adapter) Events(ctx context.Context, _ harness.Handle, src io.ReadCloser
 // reports tells whether the capabilities let an event of kind through.
 func (a Adapter) reports(kind harness.EventKind) bool {
 	switch kind {
-	case harness.EventUsage:
-		return a.Caps.UsageEvents
 	case harness.EventInputRequired:
 		return a.Caps.NeedsInputSignal
 	}
 	return true
-}
-
-// CollectUsage is the usage lines of the events of h, in order: an empty,
-// non-nil slice when there are none.
-func (a Adapter) CollectUsage(_ context.Context, _ harness.Host, h harness.Handle) ([]harness.UsageEvent, error) {
-	if !a.Caps.UsageEvents {
-		return nil, a.unsupported("collect usage")
-	}
-	usage := []harness.UsageEvent{}
-	err := eachEvent(eventsPath(h), func(ev harness.Event) {
-		if ev.Kind == harness.EventUsage {
-			usage = append(usage, *ev.Usage)
-		}
-	})
-	if err != nil {
-		return nil, err
-	}
-	return usage, nil
 }
 
 // eventsPath is where the events of h are: its EventsPath, or its output.

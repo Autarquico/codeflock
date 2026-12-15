@@ -108,8 +108,3 @@ func (Unsupported) Events(context.Context, Handle, io.ReadCloser) (<-chan Event,
 func (Unsupported) SendInput(context.Context, Host, Handle, Input) error {
 	return NewUnsupportedError("send input")
 }
-
-// CollectUsage is unsupported.
-func (Unsupported) CollectUsage(context.Context, Host, Handle) ([]UsageEvent, error) {
-	return nil, NewUnsupportedError("collect usage")
-}

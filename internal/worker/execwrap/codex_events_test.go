@@ -99,16 +99,8 @@ func TestARunOfCodexKeepsItsEventsApartFromItsStderr(t *testing.T) {
 	for ev := range ch {
 		kinds = append(kinds, ev.Kind)
 	}
-	if wantKinds := []harness.EventKind{harness.EventSessionStarted, harness.EventAgentMessage, harness.EventUsage, harness.EventResult}; !slices.Equal(kinds, wantKinds) {
+	if wantKinds := []harness.EventKind{harness.EventSessionStarted, harness.EventAgentMessage, harness.EventResult}; !slices.Equal(kinds, wantKinds) {
 		t.Errorf("events = %v, want %v", kinds, wantKinds)
-	}
-	usage, err := codex.Adapter{}.CollectUsage(t.Context(), nil, h)
-	if err != nil || len(usage) != 1 {
-		t.Fatalf("CollectUsage = %+v, %v; want the one usage of the turn", usage, err)
-	}
-	u := usage[0]
-	if *u.InputTokens != 10326 || *u.CacheReadTokens != 7168 || *u.CacheWriteTokens != 0 || *u.OutputTokens != 5 || u.RequestCount != nil {
-		t.Errorf("usage = %+v", u)
 	}
 }
 

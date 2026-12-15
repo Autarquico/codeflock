@@ -27,8 +27,6 @@ func collect(t *testing.T, in string) []harness.Event {
 	return evs
 }
 
-func i64(v int64) *int64 { return &v }
-
 func fixture(t *testing.T, name string) string {
 	t.Helper()
 	b, err := os.ReadFile(filepath.Join("testdata", name)) //nolint:gosec // testdata
@@ -44,7 +42,7 @@ const (
 )
 
 // The recording of a Run (hand-built from the stream-json schema: a real one
-// needs a login): the model of the session, the usage per model and the exit.
+// needs a login): the model of the session and the exit.
 func TestScenario_ClaudeCodeAdapter_Stream(t *testing.T) {
 	evs := collect(t, fixture(t, "success-handbuilt.jsonl"))
 	want := []harness.Event{
@@ -52,39 +50,30 @@ func TestScenario_ClaudeCodeAdapter_Stream(t *testing.T) {
 		{Kind: harness.EventTurnActivity},
 		{Kind: harness.EventTurnActivity},
 		{Kind: harness.EventTurnActivity},
-		{Kind: harness.EventUsage, Usage: &harness.UsageEvent{Model: "claude-haiku-5", InputTokens: i64(0), OutputTokens: i64(2), CacheReadTokens: i64(300)}},
-		{Kind: harness.EventUsage, Usage: &harness.UsageEvent{Model: "claude-opus-5-5", InputTokens: i64(5), OutputTokens: i64(40), CacheReadTokens: i64(7168), CacheWriteTokens: i64(0)}},
 		{Kind: harness.EventResult, Result: &harness.Result{Summary: "Created hello.txt"}},
 	}
 	if !equalEvents(evs, want) {
 		t.Errorf("events = %+v", evs)
 	}
-	got, err := claude.Adapter{}.CollectUsage(t.Context(), nil, harness.Handle{EventsPath: "testdata/success-handbuilt.jsonl"})
-	if err != nil || len(got) != 2 || got[0].Model != "claude-haiku-5" || got[0].CacheWriteTokens != nil || *got[1].CacheWriteTokens != 0 {
-		t.Errorf("CollectUsage = %+v, %v", got, err)
-	}
 }
 
 // A real recording of 2.1.314 without a login: is_error with subtype "success"
-// is a failed Run, and the zeros it reports are known zeros.
+// is a failed Run, and the Run ends in an error and a failed result.
 func TestScenario_ClaudeCodeAdapter_StreamFailed(t *testing.T) {
 	evs := collect(t, fixture(t, "notlogged-2.1.314.jsonl"))
-	if len(evs) != 5 {
+	if len(evs) != 4 {
 		t.Fatalf("events = %+v", evs)
 	}
 	evs = slices.Delete(evs, 1, 2) // the assistant message the Run printed: turn activity
 	if evs[0].Kind != harness.EventSessionStarted || evs[0].Model != "claude-opus-5-5" || evs[0].SessionID == "" {
 		t.Errorf("session = %+v", evs[0])
 	}
-	if u := evs[1].Usage; evs[1].Kind != harness.EventUsage || u == nil || *u.InputTokens != 0 || *u.OutputTokens != 0 || u.Model != "" {
-		t.Errorf("usage = %+v", evs[1])
-	}
 	msg := "Not logged in · Please run /login"
-	if evs[2].Kind != harness.EventError || evs[2].Message != msg {
-		t.Errorf("error = %+v", evs[2])
+	if evs[1].Kind != harness.EventError || evs[1].Message != msg {
+		t.Errorf("error = %+v", evs[1])
 	}
-	if r := evs[3].Result; evs[3].Kind != harness.EventResult || r == nil || !r.Failed || r.Summary != msg {
-		t.Errorf("result = %+v", evs[3])
+	if r := evs[2].Result; evs[2].Kind != harness.EventResult || r == nil || !r.Failed || r.Summary != msg {
+		t.Errorf("result = %+v", evs[2])
 	}
 }
 
@@ -92,7 +81,7 @@ func TestInputRequiredByToolUse(t *testing.T) {
 	in := initLine +
 		`{"type":"assistant","message":{"content":[{"type":"text","text":"hm"},{"type":"tool_use","id":"t","name":"AskUserQuestion","input":{"questions":[{"question":"Which db?"}]}}]}}` + "\n" + endLine
 	evs := collect(t, in)
-	if len(evs) != 4 || evs[1].Kind != harness.EventInputRequired || evs[1].Message != "Which db?" {
+	if len(evs) != 3 || evs[1].Kind != harness.EventInputRequired || evs[1].Message != "Which db?" {
 		t.Errorf("events = %+v", evs)
 	}
 }
@@ -100,7 +89,7 @@ func TestInputRequiredByToolUse(t *testing.T) {
 func TestInputRequiredByPermissionDenied(t *testing.T) {
 	in := initLine + `{"type":"system","subtype":"permission_denied","tool_name":"AskUserQuestion","tool_use_id":"t"}` + "\n" + endLine
 	evs := collect(t, in)
-	if len(evs) != 4 || evs[1].Kind != harness.EventInputRequired || evs[1].Message == "" {
+	if len(evs) != 3 || evs[1].Kind != harness.EventInputRequired || evs[1].Message == "" {
 		t.Errorf("events = %+v", evs)
 	}
 }
@@ -135,7 +124,7 @@ func TestEventsSkipsWhatItDoesNotUnderstand(t *testing.T) {
 	in := "warming up\n" + initLine + `{"type":"future","x":1}` + "\n" + `{"type":"system","subtype":"other"}` + "\n" +
 		`{"type":"system","subtype":"init"}` + "\n" + endLine + `{"type":"result","sub`
 	evs := collect(t, in)
-	if len(evs) != 3 || evs[0].Kind != harness.EventSessionStarted || evs[1].Kind != harness.EventUsage || evs[2].Kind != harness.EventResult {
+	if len(evs) != 2 || evs[0].Kind != harness.EventSessionStarted || evs[1].Kind != harness.EventResult {
 		t.Errorf("events = %+v", evs)
 	}
 }
@@ -196,17 +185,8 @@ func equalEvents(a, b []harness.Event) bool {
 		if (x.Result == nil) != (y.Result == nil) || x.Result != nil && *x.Result != *y.Result {
 			return false
 		}
-		if (x.Usage == nil) != (y.Usage == nil) || x.Usage != nil && !equalUsage(*x.Usage, *y.Usage) {
-			return false
-		}
 	}
 	return true
-}
-
-func equalUsage(a, b harness.UsageEvent) bool {
-	same := func(p, q *int64) bool { return p == nil && q == nil || p != nil && q != nil && *p == *q }
-	return a.Model == b.Model && same(a.InputTokens, b.InputTokens) && same(a.OutputTokens, b.OutputTokens) &&
-		same(a.CacheReadTokens, b.CacheReadTokens) && same(a.CacheWriteTokens, b.CacheWriteTokens)
 }
 
 func TestTheLinesOfATurnInProgressAreTurnActivityAndTheSystemLinesAroundItsEndAreNot(t *testing.T) {
