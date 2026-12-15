@@ -1,6 +1,6 @@
 // Package redact is the shared, blunt redaction of text that comes from git or
 // from a child process before it is logged, reported or shown (Appendix B5).
-// It is defence in depth, never a guarantee: the credentials of CodeFabric do
+// It is defence in depth, never a guarantee: the credentials of Code Flock do
 // not travel in the text it sees in the first place.
 package redact
 

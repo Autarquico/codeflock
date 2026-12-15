@@ -188,7 +188,7 @@ func checkReservedServer(run harness.RunSpec) error {
 			return fmt.Errorf("claude-code: reading the MCP servers of %s: %w", path, err)
 		}
 		if _, taken := cfg.MCPServers[PermissionServerName]; taken {
-			return fmt.Errorf("claude-code: %s declares an MCP server named %q, the name CodeFabric keeps for the permissions of the Run", path, PermissionServerName)
+			return fmt.Errorf("claude-code: %s declares an MCP server named %q, the name Code Flock keeps for the permissions of the Run", path, PermissionServerName)
 		}
 	}
 	return nil

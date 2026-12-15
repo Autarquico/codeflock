@@ -1,5 +1,5 @@
 ---
-codename: codefabric
+codename: codeflock
 title: Suscripciones del Client SDK
 type: task
 status: shipped

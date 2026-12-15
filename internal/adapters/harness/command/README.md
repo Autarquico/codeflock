@@ -3,7 +3,7 @@
 The generic harness of the first phase. It runs the prompt of the Run as a
 POSIX shell script, with no model behind it. A Run gets it only when it asks
 for `requirements.harness: command`. This file documents it as §7.3 of
-`docs/codefabric-spec.md` asks every adapter to.
+`docs/codefabric-spec.md` (the Controller-era specification) asks every adapter to.
 
 1. **Installation.** There is nothing to install. `Detect` says it is
    installed when the shell its Runs are started with, `/bin/sh`, is an

@@ -7,7 +7,7 @@ import (
 	"github.com/Autarquico/codeflock/internal/domain"
 )
 
-// Adapter is one harness (§7.2): what CodeFabric knows of a program that does
+// Adapter is one harness (§7.2): what Code Flock knows of a program that does
 // the work of a Run. Every method but ID and Capabilities is optional: an
 // adapter that does not support one returns an error that is
 // [ErrUnsupported], usually by embedding [Unsupported].
