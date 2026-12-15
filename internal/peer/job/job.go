@@ -5,6 +5,7 @@ package job
 import (
 	"errors"
 	"fmt"
+	"time"
 )
 
 // State is where a Job is in its life on this peer.
@@ -32,15 +33,18 @@ func (s State) Valid() bool {
 
 // Job is the record kept in jobs/<id>/job.json.
 type Job struct {
-	ID        string  `json:"id"`
-	Repo      string  `json:"repo"` // normalized host/owner/repo
-	Branch    string  `json:"branch"`
-	Harness   string  `json:"harness"`
-	SessionID string  `json:"session_id,omitempty"`
-	Gen       int     `json:"gen"`
-	Peer      string  `json:"peer"`
-	State     State   `json:"state"`
-	CreatedBy string  `json:"created_by"`
+	ID        string `json:"id"`
+	Repo      string `json:"repo"` // normalized host/owner/repo
+	Branch    string `json:"branch"`
+	Harness   string `json:"harness"`
+	SessionID string `json:"session_id,omitempty"`
+	Gen       int    `json:"gen"`
+	Peer      string `json:"peer"`
+	State     State  `json:"state"`
+	CreatedBy string `json:"created_by"`
+	// CreatedAt is when the Job was created, on the peer where it was (RFC 3339
+	// in UTC); empty in a Job recorded before 0.6.
+	CreatedAt string  `json:"created_at,omitempty"`
 	History   []Entry `json:"history,omitempty"`
 
 	// StoppingFrom is the state the Job was in when the Stop that is under way
@@ -62,7 +66,11 @@ type Entry struct {
 	Gen    int    `json:"gen"`
 	Peer   string `json:"peer"`
 	Commit string `json:"commit,omitempty"`
+	At     string `json:"at,omitempty"` // when Peer got it, RFC 3339 in UTC
 }
+
+// Now is the time as a Job records it: RFC 3339 in UTC, to the second.
+func Now() string { return time.Now().UTC().Format(time.RFC3339) }
 
 // Move is the reservation a source peer writes before transferring the Job.
 type Move struct {

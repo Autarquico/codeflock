@@ -56,6 +56,7 @@ type PrepareInput struct {
 	Repo      string
 	Commit    string
 	CreatedBy string
+	CreatedAt string
 	History   []wire.HistoryEntry
 }
 
@@ -119,17 +120,23 @@ type Local interface {
 }
 
 // Server answers the requests of other peers.
-type Server struct{ Local Local }
+type Server struct {
+	Local Local
+	// Version is the cflk version of this peer: it answers only requests of the
+	// same minor version. Empty checks nothing.
+	Version string
+}
 
 // maxMessage bounds the text of an error that goes to another peer.
 const maxMessage = 1024
 
 // Serve answers the one request on in with one response on out. A request that
-// is not valid is answered, when it can be, with CF_INVALID_REQUEST and returned.
+// is not valid is answered, when it can be, with CF_INVALID_REQUEST (or
+// CF_VERSION_INCOMPATIBLE, from a peer of another minor version) and returned.
 func (s Server) Serve(ctx context.Context, in io.Reader, out io.Writer) error {
-	req, body, err := wire.ReadRequest(in)
+	req, body, err := wire.ReadRequestAs(in, s.Version)
 	if err != nil {
-		_ = wire.WriteResponse(out, failure(domain.NewError(domain.CodeInvalidRequest, err.Error(), nil)), nil)
+		_ = wire.WriteResponse(out, failure(s.readError(err)), nil)
 		return err
 	}
 	resp, respBody, err := s.dispatch(ctx, req, body)
@@ -141,11 +148,29 @@ func (s Server) Serve(ctx context.Context, in io.Reader, out io.Writer) error {
 
 // Attach is `cflk peer attach [--read-only] <job>`: the one op whose stdin is a
 // terminal, so its operands are the argv and are validated like a header's.
-func (s Server) Attach(ctx context.Context, id string, readOnly bool) error {
+func (s Server) Attach(ctx context.Context, id string, readOnly bool, callerVersion string) error {
 	if !job.ValidID(id) {
 		return domain.NewError(domain.CodeInvalidRequest, fmt.Sprintf("%q is not a Job id", id), nil)
 	}
+	if s.Version != "" && (callerVersion == "" || !wire.Compatible(callerVersion, s.Version)) {
+		return s.incompatible(&wire.IncompatibleError{Theirs: callerVersion})
+	}
 	return s.Local.AttachHere(ctx, id, readOnly)
+}
+
+// readError is the answer to a request that could not be read.
+func (s Server) readError(err error) error {
+	var incompatible *wire.IncompatibleError
+	if errors.As(err, &incompatible) {
+		return s.incompatible(incompatible)
+	}
+	return domain.NewError(domain.CodeInvalidRequest, err.Error(), nil)
+}
+
+// incompatible is the refusal of a peer of another minor version.
+func (s Server) incompatible(e *wire.IncompatibleError) error {
+	return domain.NewError(domain.CodeVersionIncompatible,
+		fmt.Sprintf("%s and this peer runs cflk %s: peers talk only within the same minor version", e.Error(), s.Version), nil)
 }
 
 func (s Server) dispatch(ctx context.Context, req wire.Request, body []byte) (wire.Response, []byte, error) {
@@ -198,7 +223,7 @@ func (s Server) dispatch(ctx context.Context, req wire.Request, body []byte) (wi
 	case wire.OpPrepare:
 		t, err := s.Local.Prepare(ctx, PrepareInput{
 			Job: req.Job, Gen: req.Gen, Transfer: req.Transfer, Harness: req.Harness, Repo: req.Repo,
-			Commit: req.Commit, CreatedBy: req.CreatedBy, History: req.History,
+			Commit: req.Commit, CreatedBy: req.CreatedBy, CreatedAt: req.CreatedAt, History: req.History,
 		}, body)
 		return wire.Response{Transfer: &t}, nil, err
 	case wire.OpActivate:

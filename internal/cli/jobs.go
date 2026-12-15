@@ -33,12 +33,20 @@ type JobView struct {
 	// FinishID is the finish in progress of a Job that is finishing: the one a
 	// `pull --finish --abort` gives up.
 	FinishID string `json:"finish_id,omitempty"`
+	// CreatedAt is when the Job was created (RFC 3339, UTC) and History the
+	// peers that held it, each since when; both are empty in a Job of 0.5.
+	CreatedAt string               `json:"created_at,omitempty"`
+	History   []domain.HistoryStep `json:"history,omitempty"`
 }
 
 // UnreachablePeer is a peer that did not answer a listing, and why.
 type UnreachablePeer struct {
 	Peer    string `json:"peer"`
 	Problem string `json:"problem"`
+	// Outdated says the peer answered but runs another minor version (Version,
+	// when it said it), so its Jobs are not listed.
+	Outdated bool   `json:"outdated,omitempty"`
+	Version  string `json:"version,omitempty"`
 }
 
 // JobList is what `cflk ps` lists: the Jobs of the peers that answered, and
@@ -85,8 +93,12 @@ type PullRequest struct {
 type PeerView struct {
 	Name string `json:"name"`
 	// This is true for the machine the command runs on.
-	This      bool     `json:"this,omitempty"`
-	Reachable bool     `json:"reachable"`
+	This      bool `json:"this,omitempty"`
+	Reachable bool `json:"reachable"`
+	// Version is the cflk it runs; Outdated, that it is of another minor version
+	// than this peer, which talks to it only to say so.
+	Version   string   `json:"version,omitempty"`
+	Outdated  bool     `json:"outdated,omitempty"`
 	Harnesses []string `json:"harnesses,omitempty"`
 	Jobs      int      `json:"jobs"`
 	// Problem is why the peer did not answer.
@@ -362,7 +374,11 @@ func printJobs(w io.Writer, list JobList) error {
 		}
 	}
 	for _, u := range list.Unreachable {
-		if _, err := fmt.Fprintf(w, "unreachable: %s (%s)\n", printable(u.Peer), printable(u.Problem)); err != nil {
+		label := "unreachable"
+		if u.Outdated {
+			label = "outdated"
+		}
+		if _, err := fmt.Fprintf(w, "%s: %s (%s)\n", label, printable(u.Peer), printable(u.Problem)); err != nil {
 			return err
 		}
 	}
@@ -371,17 +387,20 @@ func printJobs(w io.Writer, list JobList) error {
 
 func printPeers(w io.Writer, peers []PeerView) error {
 	t := tabwriter.NewWriter(w, 0, 4, 2, ' ', 0)
-	fmt.Fprintln(t, "PEER\tSTATE\tHARNESSES\tJOBS\tPROBLEM")
+	fmt.Fprintln(t, "PEER\tSTATE\tVERSION\tHARNESSES\tJOBS\tPROBLEM")
 	for _, p := range peers {
 		name, state, harnesses, jobs := printable(p.Name), "reachable", printable(strings.Join(p.Harnesses, ",")), fmt.Sprint(p.Jobs)
 		problem := dash(printable(p.Problem))
 		if p.This {
 			name += " (this)"
 		}
-		if !p.Reachable {
+		switch {
+		case !p.Reachable:
 			state, harnesses, jobs = "unreachable", "-", "-"
+		case p.Outdated:
+			state = "outdated"
 		}
-		fmt.Fprintf(t, "%s\t%s\t%s\t%s\t%s\n", name, state, harnesses, jobs, problem)
+		fmt.Fprintf(t, "%s\t%s\t%s\t%s\t%s\t%s\n", name, state, dash(printable(p.Version)), harnesses, jobs, problem)
 	}
 	return t.Flush()
 }
@@ -400,6 +419,9 @@ func printJob(w io.Writer, j JobView) error {
 		{"branch", j.Branch},
 		{"harness", j.Harness},
 		{"gen", fmt.Sprint(j.Gen)},
+	}
+	if j.CreatedAt != "" {
+		rows = append(rows, [2]string{"created", j.CreatedAt})
 	}
 	if j.SessionID != "" {
 		rows = append(rows, [2]string{"session", j.SessionID})
@@ -449,16 +471,18 @@ func newInternalCmd(opts Options) *cobra.Command {
 // of a shell. It is not for people.
 func newPeerCmd(opts Options) *cobra.Command {
 	attach := &cobra.Command{
-		Use: "attach [--read-only] JOB", Args: cobra.ExactArgs(1),
+		Use: "attach [--read-only] [--caller-version V] JOB", Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if opts.PeerAttach == nil {
 				return domain.NewError(domain.CodeNotImplemented, "this build does not serve peers", nil)
 			}
 			readOnly, _ := cmd.Flags().GetBool("read-only")
-			return opts.PeerAttach(cmd.Context(), args[0], readOnly)
+			callerVersion, _ := cmd.Flags().GetString("caller-version")
+			return opts.PeerAttach(cmd.Context(), args[0], readOnly, callerVersion)
 		},
 	}
 	attach.Flags().Bool("read-only", false, "what the person types does not reach the agent")
+	attach.Flags().String("caller-version", "", "the cflk version of the peer that attaches: only the same minor version is let in")
 	peer := &cobra.Command{
 		Use: "peer", Hidden: true, Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {

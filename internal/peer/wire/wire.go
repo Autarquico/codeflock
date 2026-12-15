@@ -15,6 +15,7 @@ import (
 	"reflect"
 	"regexp"
 	"strings"
+	"time"
 
 	"github.com/Autarquico/codeflock/internal/adapters/harness"
 	"github.com/Autarquico/codeflock/internal/domain"
@@ -92,6 +93,9 @@ const (
 // absent.
 type Request struct {
 	Op Op `json:"op"`
+	// Version is the cflk version of the sender, on every op but hello: a peer
+	// answers only the requests of its own minor version.
+	Version string `json:"version,omitempty"`
 	// Job is the id of the Job the op acts on, or, for run, the id the sender
 	// drew and under which the code is already in the mirror.
 	Job string `json:"job,omitempty"`
@@ -102,6 +106,8 @@ type Request struct {
 	Repo      string `json:"repo,omitempty"`
 	Commit    string `json:"commit,omitempty"`
 	CreatedBy string `json:"created_by,omitempty"`
+	// CreatedAt is when the Job of a prepare was created, kept where it goes.
+	CreatedAt string `json:"created_at,omitempty"`
 	// To is the peer a move sends the Job to.
 	To string `json:"to,omitempty"`
 	// ToNames are the other names the sender has (its hostname, the ones its
@@ -125,6 +131,7 @@ type HistoryEntry struct {
 	Gen    int    `json:"gen"`
 	Peer   string `json:"peer"`
 	Commit string `json:"commit,omitempty"`
+	At     string `json:"at,omitempty"`
 }
 
 // shape says which fields an op takes.
@@ -177,6 +184,18 @@ var (
 // '-', not starting with a symbol, so that it is never an option for ssh or git.
 func ValidName(s string) bool { return namePattern.MatchString(s) }
 
+// maxVersion bounds the version a request carries.
+const maxVersion = 64
+
+// ValidTime reports whether s is empty or a time as a Job records it (RFC 3339).
+func ValidTime(s string) bool {
+	if s == "" {
+		return true
+	}
+	_, err := time.Parse(time.RFC3339, s)
+	return err == nil && len(s) <= 40
+}
+
 // MaxToNames is how many alternative names a request may carry for its sender.
 const MaxToNames = 8
 
@@ -191,6 +210,7 @@ func (r Request) checkPresent(keys map[string]bool) error {
 		"job": sh.job, "gen": sh.gen, "repo": sh.repo, "size": sh.body,
 		"harness": sh.run, "commit": sh.run, "created_by": sh.run,
 		"to": sh.to, "transfer": sh.transfer, "history": sh.history, "force": sh.force, "finish": sh.finish,
+		"created_at": sh.history,
 	} {
 		if keys[key] && !allowed {
 			return protocolf("op %s: field %s is not allowed", r.Op, key)
@@ -206,6 +226,10 @@ func (r Request) Validate() error {
 		return protocolf("unknown op %q", r.Op)
 	}
 	switch {
+	case versionFree[r.Op] && r.Version != "":
+		return protocolf("op %s carries no version", r.Op)
+	case len(r.Version) > maxVersion:
+		return protocolf("version of %d bytes", len(r.Version))
 	case sh.job != (r.Job != ""):
 		return protocolf("op %s: job is %s", r.Op, requiredOrForbidden(sh.job))
 	case r.Job != "" && !job.ValidID(r.Job):
@@ -264,11 +288,13 @@ func (r Request) validateTransfer(sh shape) error {
 		return protocolf("op %s takes no history", r.Op)
 	case len(r.History) > MaxHistory:
 		return protocolf("a history of %d entries", len(r.History))
+	case !sh.history && r.CreatedAt != "", !ValidTime(r.CreatedAt):
+		return protocolf("op %s: created_at %q is not valid", r.Op, r.CreatedAt)
 	case r.Force && !sh.force:
 		return protocolf("op %s cannot be forced", r.Op)
 	}
 	for _, e := range r.History {
-		if e.Gen < 1 || !ValidName(e.Peer) || (e.Commit != "" && !ValidCommit(e.Commit)) {
+		if e.Gen < 1 || !ValidName(e.Peer) || (e.Commit != "" && !ValidCommit(e.Commit)) || !ValidTime(e.At) {
 			return protocolf("a history entry is not valid")
 		}
 	}
@@ -331,6 +357,10 @@ type JobView struct {
 	MovedGen int    `json:"moved_gen,omitempty"`
 	// FinishID is the finish in progress of a Job that is finishing.
 	FinishID string `json:"finish_id,omitempty"`
+	// CreatedAt and History say when the Job was created and which peers held
+	// it since; History is in show, not in a listing.
+	CreatedAt string               `json:"created_at,omitempty"`
+	History   []domain.HistoryStep `json:"history,omitempty"`
 }
 
 // maxViewText bounds each text field of a view.
@@ -347,14 +377,32 @@ func (v JobView) Clamp() JobView {
 			*f = strings.ToValidUTF8((*f)[:maxViewText], "")
 		}
 	}
+	if !ValidTime(v.CreatedAt) {
+		v.CreatedAt = ""
+	}
+	var history []domain.HistoryStep
+	for _, s := range v.History {
+		if s.Gen >= 1 && ValidName(s.Peer) && ValidTime(s.At) {
+			history = append(history, s)
+		}
+	}
+	if len(history) > MaxHistory {
+		history = history[len(history)-MaxHistory:]
+	}
+	v.History = history
 	return v
 }
 
 // Validate refuses a view whose identity fields a peer could use to mislead,
 // or whose text is longer than the bound: the rest is text that is only ever printed.
 func (v JobView) Validate() error {
-	if !job.ValidID(v.ID) || !job.State(v.State).Valid() || v.Gen < 0 || v.MovedGen < 0 {
+	if !job.ValidID(v.ID) || !job.State(v.State).Valid() || v.Gen < 0 || v.MovedGen < 0 || !ValidTime(v.CreatedAt) || len(v.History) > MaxHistory {
 		return protocolf("job view %q is not valid", v.ID)
+	}
+	for _, s := range v.History {
+		if s.Gen < 1 || !ValidName(s.Peer) || !ValidTime(s.At) {
+			return protocolf("job view %q has a history step that is not valid", v.ID)
+		}
 	}
 	for _, f := range v.texts() {
 		if len(*f) > maxViewText {
@@ -577,17 +625,22 @@ func WriteFrame(w io.Writer, header any, body []byte) error {
 // other than as declared, a field twice, a null, nor anything after its JSON
 // value; a body shorter or longer than declared is refused.
 func ReadFrame(r io.Reader, header any, declaredSize func() int64) ([]byte, error) {
-	body, _, err := readFrame(r, header, declaredSize, MaxBody)
+	body, _, err := readFrame(r, header, declaredSize, MaxBody, nil)
 	return body, err
 }
 
 // readFrame is ReadFrame with the longest body it takes, and says which fields
 // the header named.
-func readFrame(r io.Reader, header any, declaredSize func() int64, limit int64) ([]byte, map[string]bool, error) {
+func readFrame(r io.Reader, header any, declaredSize func() int64, limit int64, peek func([]byte) error) ([]byte, map[string]bool, error) {
 	br := bufio.NewReader(r)
 	line, err := readLine(br)
 	if err != nil {
 		return nil, nil, err
+	}
+	if peek != nil {
+		if err := peek(line); err != nil {
+			return nil, nil, err
+		}
 	}
 	keys, err := strictKeys(line, reflect.TypeOf(header))
 	if err != nil {
@@ -732,14 +785,23 @@ func readLine(br *bufio.Reader) ([]byte, error) {
 }
 
 // ReadRequest reads and validates a request and its body.
-func ReadRequest(r io.Reader) (Request, []byte, error) {
+func ReadRequest(r io.Reader) (Request, []byte, error) { return ReadRequestAs(r, "") }
+
+// ReadRequestAs is ReadRequest on a peer that runs version ours: a request of
+// another minor version, or without one, is an *IncompatibleError, found before
+// the rest of the header is checked or the body read. An empty ours checks nothing.
+func ReadRequestAs(r io.Reader, ours string) (Request, []byte, error) {
+	var peek func([]byte) error
+	if ours != "" {
+		peek = func(line []byte) error { return checkVersion(line, ours) }
+	}
 	var req Request
 	body, keys, err := readFrame(r, &req, func() int64 {
 		if sh, ok := shapes[req.Op]; ok && req.Size > sh.bodyLimit() {
 			return -1 // longer than its op takes: refused before any of it is read
 		}
 		return req.Size
-	}, MaxArchive)
+	}, MaxArchive, peek)
 	if err != nil {
 		return Request{}, nil, err
 	}
@@ -755,7 +817,7 @@ func ReadRequest(r io.Reader) (Request, []byte, error) {
 // ReadResponse reads and validates a response and its body.
 func ReadResponse(r io.Reader) (Response, []byte, error) {
 	var resp Response
-	body, _, err := readFrame(r, &resp, func() int64 { return resp.Size }, MaxListBody)
+	body, _, err := readFrame(r, &resp, func() int64 { return resp.Size }, MaxListBody, nil)
 	if err != nil {
 		return Response{}, nil, err
 	}
