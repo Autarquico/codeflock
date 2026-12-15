@@ -251,7 +251,7 @@ func runEval(dir string) error {
 	runner.ScrubAgentSession()
 	res := eval.Run(dir, os.Environ())
 	removeEvalWorktree(context.Background(), dir) // before the result: once it is there, the Job is free
-	noteEval(dir, res) // before the result: whoever sees the result sees it in the Job
+	noteEval(dir, res)                            // and so is the note: whoever sees the result sees it in the Job
 	err := eval.Finish(dir, res)
 	marker := filepath.Join(filepath.Dir(dir), evalRunning)
 	if raw, rerr := os.ReadFile(marker); rerr == nil && strings.TrimSpace(string(raw)) == filepath.Base(dir) { //nolint:gosec // a record of this peer
