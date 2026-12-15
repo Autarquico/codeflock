@@ -19,8 +19,13 @@ type fileStamp struct {
 	MTime int64  `json:"mtime_ns"`
 }
 
+// readerVersion changes with what the reader counts, so that a usage cached by
+// an older reader is read again.
+const readerVersion = 1
+
 // cached is the content of a cache file: the usage and the files it was read from.
 type cached struct {
+	Reader  int         `json:"reader"`
 	Adapter string      `json:"adapter"`
 	Files   []fileStamp `json:"files"`
 	Usage   Usage       `json:"usage"`
@@ -42,7 +47,7 @@ func ReadCached(ctx context.Context, s *sessions.Local, cachePath, id, adapter s
 	}
 	if raw, err := os.ReadFile(cachePath); err == nil { //nolint:gosec // the cache file of a Job of this peer
 		var c cached
-		if json.Unmarshal(raw, &c) == nil && c.Adapter == adapter && slices.Equal(c.Files, stamps) {
+		if json.Unmarshal(raw, &c) == nil && c.Reader == readerVersion && c.Adapter == adapter && slices.Equal(c.Files, stamps) {
 			return c.Usage, true, nil
 		}
 	}
@@ -51,7 +56,7 @@ func ReadCached(ctx context.Context, s *sessions.Local, cachePath, id, adapter s
 		return Usage{}, false, err
 	}
 	// A cache that cannot be written costs the next read, not this answer.
-	if raw, err := json.Marshal(cached{Adapter: adapter, Files: stamps, Usage: u}); err == nil {
+	if raw, err := json.Marshal(cached{Reader: readerVersion, Adapter: adapter, Files: stamps, Usage: u}); err == nil {
 		_ = atomicfile.Write(cachePath, raw, 0o600)
 	}
 	return u, false, nil

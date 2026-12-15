@@ -22,6 +22,7 @@ import (
 	"github.com/Autarquico/codeflock/internal/peer/job"
 	"github.com/Autarquico/codeflock/internal/peer/remote"
 	"github.com/Autarquico/codeflock/internal/peer/remote/remotetest"
+	"github.com/Autarquico/codeflock/internal/peer/sessions/usage"
 	"github.com/Autarquico/codeflock/internal/peer/wire"
 	"github.com/Autarquico/codeflock/internal/testutil/fakeharness"
 )
@@ -230,7 +231,11 @@ func TestAListingAsksAtMostFourUsagesAtOnceOfEachPeer(t *testing.T) {
 			peak.Store(max(peak.Load(), now))
 			mu.Unlock()
 			defer running.Add(-1)
-			time.Sleep(150 * time.Millisecond)
+			for deadline := time.Now().Add(5 * time.Second); time.Now().Before(deadline); time.Sleep(time.Millisecond) {
+				if running.Load() >= usagePerPeer || asked.Load() == jobs {
+					break // the batch the limit allows is all here, or every Job has asked
+				}
+			}
 		}
 		return inner(ctx, &replay, out)
 	}
@@ -246,5 +251,21 @@ func TestAListingAsksAtMostFourUsagesAtOnceOfEachPeer(t *testing.T) {
 		if j.Usage.Status != cli.UsageOK {
 			t.Errorf("%s: %+v", j.ID, j.Usage)
 		}
+	}
+}
+
+// A real session of Claude Code with a message it wrote itself (model
+// <synthetic>) is told whole: that message is not a model the wire refuses.
+func TestASessionWithMessagesClaudeWroteItselfIsObservable(t *testing.T) {
+	raw, err := os.ReadFile(filepath.Join("..", "..", "internal", "adapters", "harness", "claude", "testdata", "notlogged-2.1.314.jsonl"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	u, err := usage.Claude(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := wireUsage(u); got.Status != wire.UsageOK || got.Validate() != nil {
+		t.Fatalf("the session went as %+v (%v)", got, got.Validate())
 	}
 }

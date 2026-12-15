@@ -24,6 +24,10 @@ import (
 // Unknown is the model of tokens a session spent before it said which.
 const Unknown = "desconocido"
 
+// synthetic is the model of the messages Claude Code writes itself, with no
+// model behind them (an error, a refusal to start): they spend nothing.
+const synthetic = "<synthetic>"
+
 // Tokens are the figures of one model; nil is a figure the harness did not write.
 type Tokens struct {
 	// Input is the input not read from the cache.
@@ -151,6 +155,10 @@ func Claude(files ...[]byte) (Usage, error) {
 			}
 			if err := json.Unmarshal(line, &l); err != nil {
 				return Usage{}, unknownFormat()
+			}
+			if l.Message.Model == synthetic {
+				answers-- // not an answer of a model
+				continue
 			}
 			if l.Message.Usage == nil {
 				continue

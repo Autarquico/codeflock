@@ -230,3 +230,18 @@ func TestASessionInAFormatThisPeerDoesNotKnowIsNotObservable(t *testing.T) {
 		}
 	}
 }
+
+// Claude Code writes some messages itself, under the model <synthetic>: they
+// spent nothing, and are not a model of the session.
+func TestTheMessagesClaudeWritesItselfAreNotAModel(t *testing.T) {
+	got, err := usage.Claude([]byte(`{"type":"assistant","message":{"id":"m1","model":"<synthetic>","usage":{"input_tokens":0,"output_tokens":0}}}
+{"type":"assistant","message":{"id":"m2","model":"claude-x","usage":{"output_tokens":3}}}
+`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	requireModels(t, got, usage.Model{Model: "claude-x", Tokens: usage.Tokens{Output: i64(3)}})
+	if _, err := usage.Claude([]byte(`{"type":"assistant","message":{"id":"m1","model":"<synthetic>","usage":{"output_tokens":0}}}` + "\n")); err != nil {
+		t.Errorf("a session with only messages of its own: %v", err)
+	}
+}
