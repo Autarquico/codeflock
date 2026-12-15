@@ -355,3 +355,29 @@ func TestAForkAbortNamesTheJobAndItsRepository(t *testing.T) {
 		t.Error("a Job answered a fork abort")
 	}
 }
+
+func TestAForkSessionNamesTheForkAndItsTransfer(t *testing.T) {
+	ok := Request{Op: OpForkSession, Job: "job-aaaaaaaaaa", Gen: 1, To: "laptop", Transfer: "abcdefghijklmnop", ForkID: "job-bbbbbbbbbb"}
+	if err := ok.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	for name, r := range map[string]Request{
+		"no fork id":     {Op: OpForkSession, Job: "job-aaaaaaaaaa", Gen: 1, To: "laptop", Transfer: ok.Transfer},
+		"itself":         {Op: OpForkSession, Job: "job-aaaaaaaaaa", Gen: 1, To: "laptop", Transfer: ok.Transfer, ForkID: "job-aaaaaaaaaa"},
+		"no transfer":    {Op: OpForkSession, Job: "job-aaaaaaaaaa", Gen: 1, To: "laptop", ForkID: ok.ForkID},
+		"no gen":         {Op: OpForkSession, Job: "job-aaaaaaaaaa", To: "laptop", Transfer: ok.Transfer, ForkID: ok.ForkID},
+		"fork id on run": {Op: OpShow, Job: "job-aaaaaaaaaa", ForkID: ok.ForkID},
+	} {
+		if r.Validate() == nil {
+			t.Errorf("%s was taken", name)
+		}
+	}
+	good := Response{Job: &JobView{ID: ok.ForkID, State: "running", ForkedFrom: ok.Job}}
+	if err := good.Expect(ok); err != nil {
+		t.Error(err)
+	}
+	other := Response{Job: &JobView{ID: ok.ForkID, State: "running"}}
+	if other.Expect(ok) == nil {
+		t.Error("a Job that is not the fork of the Job asked was taken")
+	}
+}

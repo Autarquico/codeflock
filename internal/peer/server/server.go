@@ -89,6 +89,17 @@ type SnapshotInput struct {
 	ToNames []string
 }
 
+// ForkInput is a fork with its conversation the owner of Job is asked for: a
+// new Job, Fork, that To starts by the transfer Transfer.
+type ForkInput struct {
+	Job      string
+	Gen      int
+	Fork     string
+	Transfer string
+	To       string
+	ToNames  []string
+}
+
 // FinishNotice names a finish the owner has under way: the notice that its
 // commit arrived, or the order to give it up.
 type FinishNotice struct {
@@ -126,8 +137,10 @@ type Local interface {
 	Finish(ctx context.Context, in FinishInput) (wire.Finish, error)
 	// Snapshot captures a Job's worktree, without stopping it, into the mirror of To.
 	Snapshot(ctx context.Context, in SnapshotInput) (wire.Snapshot, error)
-	// ForkAbort undoes a fork that came to this peer, made or not.
+	// ForkAbort undoes a fork that came to this peer, or that it was sending, made or not.
 	ForkAbort(ctx context.Context, id, repo string) error
+	// ForkSession hands a fork of a Job, with its conversation, to To.
+	ForkSession(ctx context.Context, in ForkInput) (wire.JobView, error)
 	// FinishDone marks done the Job whose finish arrived; FinishAbort gives the finish up.
 	FinishDone(ctx context.Context, in FinishNotice) (wire.JobView, error)
 	FinishAbort(ctx context.Context, in FinishNotice) (wire.JobView, error)
@@ -233,6 +246,8 @@ func (s Server) dispatch(ctx context.Context, req wire.Request, body []byte) (wi
 		return one(s.Local.FinishAbort(ctx, FinishNotice{Job: req.Job, Gen: req.Gen, Finish: req.Finish}))
 	case wire.OpForkAbort:
 		return wire.Response{}, nil, s.Local.ForkAbort(ctx, req.Job, req.Repo)
+	case wire.OpForkSession:
+		return one(s.Local.ForkSession(ctx, ForkInput{Job: req.Job, Gen: req.Gen, Fork: req.ForkID, Transfer: req.Transfer, To: req.To, ToNames: req.ToNames}))
 	case wire.OpSnapshot:
 		snap, err := s.Local.Snapshot(ctx, SnapshotInput{Job: req.Job, Gen: req.Gen, To: req.To, ToNames: req.ToNames})
 		return wire.Response{Snapshot: &snap}, nil, err

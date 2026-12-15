@@ -150,7 +150,8 @@ func (t tools) write(s *sdk.Server) {
 			}
 			return t.jobs.Move(ctx, cli.MoveRequest{ID: in.Job, To: in.To, Retry: in.Retry, Abort: in.Abort})
 		})
-	add(t, s, "jobs_fork", "Start a Job from a snapshot of the work of another (job), with another harness, here or on another peer; the Job forked goes on as it was. "+
+	add(t, s, "jobs_fork", "Start a Job from a snapshot of the work of another (job), here or on another peer; the Job forked goes on as it was. "+
+		"With its harness (the default) the fork resumes its conversation and takes no prompt; with another one it starts afresh with the prompt. "+
 		"With retry or abort (and no job) it finds or undoes a fork by its id. Returns the new Job, with forked_from.", job,
 		func(ctx context.Context, in jobsForkInput) (any, error) {
 			return t.jobs.Fork(ctx, cli.ForkRequest{Job: in.Job, Harness: in.Harness, On: in.On, Prompt: in.Prompt, Retry: in.Retry, Abort: in.Abort})

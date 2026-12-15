@@ -390,8 +390,8 @@ Work that moved to another peer, or was fetched by a finish, is theirs.`
 		})
 	diff.Flags().Bool("patch", false, "the changes themselves, not only which files changed and how much")
 
-	fork := jobCmd(opts, "fork JOB --harness claude|codex [--on PEER|any] [-- PROMPT] | fork --retry|--abort FORK",
-		"Start a Job from a snapshot of the work of another, with another harness; the other goes on", cobra.RangeArgs(1, 2),
+	fork := jobCmd(opts, "fork JOB [--on PEER|any] | fork JOB --harness claude|codex [--on PEER|any] [-- PROMPT] | fork --retry|--abort FORK",
+		"Start a Job from a snapshot of the work of another: with its conversation, or with another harness and a prompt; the other goes on", cobra.RangeArgs(1, 2),
 		func(cmd *cobra.Command, jobs Jobs, args []string) error {
 			f := cmd.Flags()
 			retry, _ := f.GetBool("retry")
@@ -426,7 +426,7 @@ Work that moved to another peer, or was fetched by a finish, is theirs.`
 			}
 			return emitJob(cmd, v)
 		})
-	fork.Flags().String("harness", "", "the harness of the fork: claude or codex, not the one of the Job")
+	fork.Flags().String("harness", "", "the harness of the fork: claude or codex; the one of the Job (the default) carries its conversation")
 	fork.Flags().String("on", "", "the peer that runs the fork: its name, or any; empty is this machine")
 	fork.Flags().Bool("retry", false, "find a fork whose answer was lost, by its id")
 	fork.Flags().Bool("abort", false, "undo a fork: stop it and clean it, by its id")

@@ -95,6 +95,10 @@ const (
 	// The peer a fork went to undoes it: stops and cleans the Job if it is a
 	// fork, and drops what a fork that was not made left in its mirror of Repo.
 	OpForkAbort Op = "fork-abort"
+	// OpForkSession asks the owner of a Job for a fork with its conversation:
+	// it captures the work and the session and hands both to To as the transfer
+	// of a new Job, ForkID, of generation 1.
+	OpForkSession Op = "fork-session"
 )
 
 // Request is the header of what a peer asks. Fields an op does not use must be
@@ -131,6 +135,8 @@ type Request struct {
 	Force      bool   `json:"force,omitempty"`
 	// Finish identifies a `pull --finish` the owner has under way.
 	Finish string `json:"finish,omitempty"`
+	// ForkID is the id of the Job a fork-session makes.
+	ForkID string `json:"fork_id,omitempty"`
 	// Size is the length of the body that follows: the prompt of a run, the text
 	// of a send, the session archive of a prepare.
 	Size int64 `json:"size,omitempty"`
@@ -156,6 +162,8 @@ type shape struct {
 	finish, finishRequired bool
 	// fork: the Job a new one is a fork of is allowed.
 	fork bool
+	// forkID: the id of the Job a fork makes is required.
+	forkID bool
 }
 
 var shapes = map[Op]shape{
@@ -183,8 +191,9 @@ var shapes = map[Op]shape{
 	OpFinishDone:  {job: true, gen: true, genRequired: true, finish: true, finishRequired: true},
 	OpFinishAbort: {job: true, gen: true, genRequired: true, finish: true, finishRequired: true},
 
-	OpSnapshot:  {job: true, gen: true, genRequired: true, to: true},
-	OpForkAbort: {job: true, repo: true},
+	OpSnapshot:    {job: true, gen: true, genRequired: true, to: true},
+	OpForkAbort:   {job: true, repo: true},
+	OpForkSession: {job: true, gen: true, genRequired: true, to: true, transfer: true, forkID: true},
 }
 
 var (
@@ -212,6 +221,7 @@ func (r Request) checkPresent(keys map[string]bool) error {
 		"job": sh.job, "gen": sh.gen, "repo": sh.repo, "size": sh.body,
 		"harness": sh.run, "commit": sh.run, "created_by": sh.run,
 		"to": sh.to, "transfer": sh.transfer, "history": sh.history, "force": sh.force, "finish": sh.finish,
+		"fork_id": sh.forkID,
 	} {
 		if keys[key] && !allowed {
 			return protocolf("op %s: field %s is not allowed", r.Op, key)
@@ -295,6 +305,10 @@ func (r Request) validateTransfer(sh shape) error {
 		return protocolf("op %s cannot be forced", r.Op)
 	case r.ForkedFrom != "" && (!sh.fork || !job.ValidID(r.ForkedFrom)):
 		return protocolf("op %s: forked_from %q is not valid here", r.Op, r.ForkedFrom)
+	case sh.forkID != (r.ForkID != ""):
+		return protocolf("op %s: fork_id is %s", r.Op, requiredOrForbidden(sh.forkID))
+	case r.ForkID != "" && (!job.ValidID(r.ForkID) || r.ForkID == r.Job):
+		return protocolf("%q is not the id of a fork of %s", r.ForkID, r.Job)
 	}
 	for _, e := range r.History {
 		if e.Gen < 1 || !ValidName(e.Peer) || (e.Commit != "" && !ValidCommit(e.Commit)) {
@@ -597,6 +611,8 @@ func (r Response) Expect(req Request) error {
 		ok = r.Listing && r.Hello == nil && r.Job == nil && r.Mirror == "" && bare
 	case OpShow, OpStop, OpResume, OpSend, OpRun, OpMove, OpMoveRetry, OpMoveAbort, OpActivate, OpFinishDone, OpFinishAbort:
 		ok = r.Job != nil && r.Job.ID == req.Job && r.Hello == nil && !r.Listing && r.Mirror == "" && r.Size == 0 && bare
+	case OpForkSession:
+		ok = r.Job != nil && r.Job.ID == req.ForkID && r.Job.ForkedFrom == req.Job && r.Hello == nil && !r.Listing && r.Mirror == "" && r.Size == 0 && bare
 	case OpForkAbort:
 		ok = r.Hello == nil && r.Job == nil && !r.Listing && r.Mirror == "" && r.Size == 0 && bare
 	case OpScreen:

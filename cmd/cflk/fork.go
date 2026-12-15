@@ -32,6 +32,13 @@ type forkRecord struct {
 	Commit  string `json:"commit"`
 	Harness string `json:"harness"`
 	Prompt  string `json:"prompt"`
+	// Session: the fork carries the conversation, and the owner of From makes
+	// it, by the transfer Transfer, created at CreatedAt. ToNames are the other
+	// names of this peer when it is where the fork goes.
+	Session   bool     `json:"session,omitempty"`
+	Transfer  string   `json:"transfer,omitempty"`
+	CreatedAt string   `json:"created_at,omitempty"`
+	ToNames   []string `json:"to_names,omitempty"`
 }
 
 func (p *peer) forkFile(id string) string { return filepath.Join(p.root, "forks", id+".json") }
@@ -54,8 +61,10 @@ func (p *peer) writeFork(ctx context.Context, rec forkRecord) error {
 	if err := os.MkdirAll(filepath.Dir(p.forkFile(rec.ID)), 0o700); err != nil {
 		return err
 	}
-	if _, err := git(ctx, p.mirrorDir(rec.Repo), "update-ref", forkRef(rec.ID), rec.Commit); err != nil {
-		return err
+	if rec.Commit != "" { // a fork with the conversation keeps its commit at the owner
+		if _, err := git(ctx, p.mirrorDir(rec.Repo), "update-ref", forkRef(rec.ID), rec.Commit); err != nil {
+			return err
+		}
 	}
 	raw, err := json.Marshal(rec)
 	if err != nil {
@@ -70,8 +79,9 @@ func (p *peer) dropFork(ctx context.Context, rec forkRecord) {
 }
 
 // Fork starts a new Job from a snapshot of the work of another, on the peer
-// asked (this one by default), with another harness. The Job forked goes on as
-// it was. The fork's id is drawn and recorded before anything is sent, so that
+// asked (this one by default). With the same harness the conversation goes too,
+// and the owner of the Job makes the fork; with another one the new Job starts
+// afresh with a prompt. The Job forked goes on as it was. The fork's id is drawn and recorded before anything is sent, so that
 // a fork whose answer was lost is asked for again (`--retry`), never made twice.
 func (f *fleet) Fork(ctx context.Context, req cli.ForkRequest) (cli.JobView, error) {
 	switch {
@@ -86,15 +96,21 @@ func (f *fleet) Fork(ctx context.Context, req cli.ForkRequest) (cli.JobView, err
 	if err != nil {
 		return cli.JobView{}, err
 	}
-	harness, err := wireHarness(req.Harness)
+	from, err := wireHarness(o.view.Harness)
 	if err != nil {
 		return cli.JobView{}, err
 	}
-	if from, _ := wireHarness(o.view.Harness); req.Harness == "" || harness == from {
-		return cli.JobView{}, invalid("a fork with the harness of %s would carry its conversation, which this version does not do yet: name another one with --harness", o.view.ID)
+	harness := from
+	if req.Harness != "" {
+		if harness, err = wireHarness(req.Harness); err != nil {
+			return cli.JobView{}, err
+		}
 	}
-	rec := forkRecord{ID: job.NewID(), From: o.view.ID, Repo: o.view.Repo, Harness: harness, Prompt: req.Prompt}
-	if rec.Prompt == "" {
+	rec := forkRecord{ID: job.NewID(), From: o.view.ID, Repo: o.view.Repo, Harness: harness, Prompt: req.Prompt, Session: harness == from}
+	switch {
+	case rec.Session && rec.Prompt != "":
+		return cli.JobView{}, invalid("a fork with the harness of %s resumes its conversation as it is: once it runs, `cflk send` tells it more (or fork with another --harness and a prompt)", o.view.ID)
+	case rec.Prompt == "" && !rec.Session:
 		rec.Prompt = forkPrompt
 	}
 	if rec.Target, err = f.forkTarget(ctx, req.On, harness); err != nil {
@@ -108,6 +124,16 @@ func (f *fleet) Fork(ctx context.Context, req cli.ForkRequest) (cli.JobView, err
 	if err != nil {
 		return cli.JobView{}, err
 	}
+	if rec.Session {
+		rec.Transfer = job.NewTransferID()
+		if rec.Target == "" {
+			rec.ToNames = names
+		}
+		if err := p.writeFork(ctx, rec); err != nil {
+			return cli.JobView{}, err
+		}
+		return f.sendSessionFork(ctx, p, rec, o, self)
+	}
 	snap, err := f.snapshotOf(ctx, o, self, names)
 	if err != nil {
 		return cli.JobView{}, err
@@ -119,6 +145,53 @@ func (f *fleet) Fork(ctx context.Context, req cli.ForkRequest) (cli.JobView, err
 		return cli.JobView{}, err
 	}
 	return f.sendFork(ctx, p, rec)
+}
+
+// sendSessionFork asks the owner of the Job forked to make the fork with its
+// conversation. The record goes once the fork is made.
+func (f *fleet) sendSessionFork(ctx context.Context, p *peer, rec forkRecord, o owner, self string) (cli.JobView, error) {
+	retry := fmt.Sprintf("the fork is kept: `cflk fork --retry %s` asks again, `cflk fork --abort %s` undoes it", rec.ID, rec.ID)
+	in := server.ForkInput{Job: o.view.ID, Gen: o.view.Gen, Fork: rec.ID, Transfer: rec.Transfer, To: rec.Target}
+	if rec.Target == "" {
+		in.To, in.ToNames = self, rec.ToNames
+	}
+	var v cli.JobView
+	var err error
+	if o.peer == nil {
+		if rec.Target == "" {
+			in.To = ""
+		}
+		v, err = f.local.forkSession(ctx, in)
+	} else {
+		var resp wire.Response
+		resp, _, err = f.callWith(ctx, o, wire.Request{Op: wire.OpForkSession, ForkID: in.Fork, Transfer: in.Transfer, To: in.To, ToNames: in.ToNames}, nil)
+		if err == nil {
+			v = cli.JobView(*resp.Job)
+		}
+	}
+	switch {
+	case codeOf(err) == wire.CodeTransferAborted:
+		p.dropFork(ctx, rec)
+		return cli.JobView{}, err
+	case err != nil && v.ID == "":
+		return cli.JobView{}, fmt.Errorf("%w (%s)", err, retry)
+	}
+	p.dropFork(ctx, rec)
+	return v, err
+}
+
+// forgetSessionFork tells the owner of the Job forked to forget the fork it
+// was sending, so that it does not send it after the abort.
+func (f *fleet) forgetSessionFork(ctx context.Context, rec forkRecord) error {
+	o, err := f.locate(ctx, rec.From)
+	if err != nil {
+		return err
+	}
+	if o.peer == nil {
+		return f.local.forkAbortHere(ctx, rec.ID, rec.Repo)
+	}
+	_, _, err = remote.Call(ctx, f.transport, *o.peer, wire.Request{Op: wire.OpForkAbort, Job: rec.ID, Repo: rec.Repo}, nil)
+	return err
 }
 
 // forkTarget is the discovery name of the peer a fork goes to; empty is this one.
@@ -194,7 +267,18 @@ func (f *fleet) forkRetry(ctx context.Context, id string) (cli.JobView, error) {
 	if err != nil {
 		return cli.JobView{}, err
 	}
-	if kept {
+	switch {
+	case kept && rec.Session:
+		o, err := f.locate(ctx, rec.From)
+		if err != nil {
+			return cli.JobView{}, err
+		}
+		self, _, err := f.identity(ctx)
+		if err != nil {
+			return cli.JobView{}, err
+		}
+		return f.sendSessionFork(ctx, p, rec, o, self)
+	case kept:
 		return f.sendFork(ctx, p, rec)
 	}
 	o, err := f.locate(ctx, id)
@@ -237,6 +321,12 @@ func (f *fleet) forkAbort(ctx context.Context, id string) (cli.JobView, error) {
 			rec.Target = o.peer.Name
 		}
 	}
+	if kept && rec.Session {
+		err = f.forgetSessionFork(ctx, rec)
+	}
+	if err != nil {
+		return cli.JobView{}, err
+	}
 	if rec.Target == "" {
 		err = f.local.forkAbortHere(ctx, id, rec.Repo)
 	} else {
@@ -261,8 +351,10 @@ func cmpOr(a, b string) string {
 	return b
 }
 
-// forkAbortHere is the side of the peer a fork went to: a Job that is a fork is
-// stopped and cleaned; with no Job, what the fork pushed to the mirror goes.
+// forkAbortHere is the side of the peer a fork went to, or of the one that was
+// sending it: a Job that is a fork is stopped and cleaned; with no Job, a
+// transfer of it that was prepared is given up, and what the fork pushed to the
+// mirror and kept here goes.
 func (l *localJobs) forkAbortHere(ctx context.Context, id, repo string) error {
 	p, err := l.open()
 	if err != nil {
@@ -298,7 +390,11 @@ func (l *localJobs) forkAbortHere(ctx context.Context, id, repo string) error {
 		}
 	case codeOf(mapErr(err)) != domain.CodeNotFound:
 		return mapErr(err)
+	default:
+		p.abandonTransfers(ctx, id)
 	}
+	_ = os.Remove(p.forkSessionFile(id)) // what this peer kept of a fork it was sending
+	_ = os.Remove(p.forkFile(id))
 	mirror := p.mirrorDir(repo)
 	if _, err := os.Stat(mirror); err != nil {
 		return nil //nolint:nilerr // no mirror: the fork left nothing here
@@ -313,4 +409,21 @@ func (l *localJobs) forkAbortHere(ctx context.Context, id, repo string) error {
 		}
 	}
 	return nil
+}
+
+// abandonTransfers gives up the transfers of a Job that never came to be here:
+// those of a fork prepared and not activated.
+func (p *peer) abandonTransfers(ctx context.Context, id string) {
+	entries, _ := os.ReadDir(filepath.Join(p.store.Dir(id), "transfers"))
+	for _, e := range entries {
+		dir := p.store.TransferDir(id, e.Name())
+		if rec, found, err := readPrepared(dir); err == nil && found && markAborted(dir) == nil {
+			mirror := p.mirrorDir(rec.Repo)
+			p.dropTransfer(ctx, server.TransferInput{Job: id, Gen: rec.Gen, Transfer: e.Name()}, mirror)
+			_, _ = git(context.WithoutCancel(ctx), mirror, "branch", "-D", "--", "cflk/"+id)
+		}
+	}
+	if len(entries) > 0 {
+		_ = os.RemoveAll(p.store.Dir(id)) // the Job never came to be: nothing of it stays
+	}
 }

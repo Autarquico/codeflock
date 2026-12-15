@@ -4,6 +4,7 @@ package main
 
 import (
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -73,17 +74,110 @@ func TestAForkHereAndItsRetryAndAbort(t *testing.T) {
 	requireCode(t, err, domain.CodeInvalidRequest)
 }
 
-func TestAForkWithTheSameHarnessIsNotMadeYet(t *testing.T) {
+// sessionOf says which transcripts under the home of a peer hold the conversation.
+func sessionOf(t *testing.T, n *moveNet, peer string) string {
+	t.Helper()
+	out, _ := exec.CommandContext(t.Context(), "grep", "-rl", secretPlan, filepath.Join(n.peers[peer].home, "projects")).Output() //nolint:gosec // a test
+	return string(out)
+}
+
+func TestAForkWithTheSameHarnessCarriesTheConversation(t *testing.T) {
+	n := newMoveNet(t, []fakeharness.Step{neverEnds}, "laptop", "mini", "omarch")
+	v := n.delegated(t, "mini")
+	n.writeInto(t, "mini", v, "notes.txt", "half done")
+	before := n.record(t, "mini", v.ID)
+
+	for _, on := range []string{"", "omarch", "mini"} {
+		fork, err := n.fleet("laptop").Fork(t.Context(), cli.ForkRequest{Job: v.ID, On: on})
+		if err != nil {
+			t.Fatalf("on %q: %v", on, err)
+		}
+		peer := cmpOr(on, "laptop")
+		got := n.record(t, peer, fork.ID)
+		if fork.Peer != peer || got.ForkedFrom != v.ID || got.Gen != 1 || got.Harness != before.Harness {
+			t.Errorf("on %q: fork %+v", on, got)
+		}
+		if got.SessionID == "" || got.SessionID == before.SessionID || !strings.Contains(sessionOf(t, n, peer), got.SessionID) {
+			t.Errorf("on %q: the conversation is not under the fork's session %q", on, got.SessionID)
+		}
+		if notes := runGit(t, n.peers[peer].store().WorktreeDir(fork.ID, 1), "show", "HEAD:notes.txt"); notes != "half done" {
+			t.Errorf("on %q: the fork does not start from the work: %q", on, notes)
+		}
+		forkLeftNothing(t, n, "laptop", "job-aaaaaaaaaa", v.Repo) // no record of a fork under way, here
+		if entries, _ := os.ReadDir(filepath.Dir(minePeer(t, n, "mini").forkFile(fork.ID))); len(entries) != 0 {
+			t.Errorf("on %q: the owner keeps %d fork records", on, len(entries))
+		}
+	}
+	after := n.record(t, "mini", v.ID)
+	if after.State != before.State || after.Gen != before.Gen || after.SessionID != before.SessionID {
+		t.Errorf("the Job forked changed: %+v", after)
+	}
+}
+
+func TestAForkWithTheConversationTakesNoPrompt(t *testing.T) {
 	n := newMoveNet(t, []fakeharness.Step{neverEnds}, "laptop", "mini")
 	v := n.delegated(t, "mini")
-	for _, h := range []string{"", "claude"} {
-		_, err := n.fleet("laptop").Fork(t.Context(), cli.ForkRequest{Job: v.ID, Harness: h})
-		requireCode(t, err, domain.CodeInvalidRequest)
-	}
-	jobs, _ := n.peers["laptop"].store().List()
-	if len(jobs) != 0 {
+	_, err := n.fleet("laptop").Fork(t.Context(), cli.ForkRequest{Job: v.ID, Prompt: "and now this"})
+	requireCode(t, err, domain.CodeInvalidRequest)
+	if jobs, _ := n.peers["laptop"].store().List(); len(jobs) != 0 {
 		t.Errorf("a refused fork made %d Jobs", len(jobs))
 	}
+}
+
+// The fork was made, but the answer of its owner was lost.
+func TestAForkWithTheConversationWhoseAnswerWasLostIsNotMadeTwice(t *testing.T) {
+	n := newMoveNet(t, []fakeharness.Step{neverEnds}, "laptop", "mini", "omarch")
+	v := n.delegated(t, "mini")
+	n.cutNext("mini", wire.OpForkSession, true)
+	_, err := n.fleet("laptop").Fork(t.Context(), cli.ForkRequest{Job: v.ID, On: "omarch"})
+	if err == nil || !strings.Contains(err.Error(), "cflk fork --retry") {
+		t.Fatalf("the lost answer: %v", err)
+	}
+	id := onlyFork(t, n, "laptop")
+	got, err := n.fleet("laptop").Fork(t.Context(), cli.ForkRequest{Retry: id})
+	if err != nil || got.ID != id || got.ForkedFrom != v.ID {
+		t.Fatalf("retry %+v: %v", got, err)
+	}
+	if jobs, _ := n.peers["omarch"].store().List(); len(jobs) != 1 || n.launchesOn("omarch") != 1 {
+		t.Errorf("omarch has %d Jobs and %d launches", len(jobs), n.launchesOn("omarch"))
+	}
+}
+
+// The owner prepared the fork on its peer and lost it there: --abort undoes it
+// on both, and the owner does not send it after.
+func TestAHalfMadeForkWithTheConversationLeavesNothingOnceAborted(t *testing.T) {
+	n := newMoveNet(t, []fakeharness.Step{neverEnds}, "laptop", "mini", "omarch")
+	v := n.delegated(t, "mini")
+	n.cutNext("omarch", wire.OpActivate, false)
+	if _, err := n.fleet("laptop").Fork(t.Context(), cli.ForkRequest{Job: v.ID, On: "omarch"}); err == nil {
+		t.Fatal("a fork cut before it was activated worked")
+	}
+	id := onlyFork(t, n, "laptop")
+	if _, err := os.Stat(minePeer(t, n, "mini").forkSessionFile(id)); err != nil {
+		t.Fatalf("the owner does not keep the fork to send it again: %v", err)
+	}
+	if _, err := n.fleet("laptop").Fork(t.Context(), cli.ForkRequest{Abort: id}); err != nil {
+		t.Fatal(err)
+	}
+	for _, peer := range []string{"omarch", "laptop", "mini"} {
+		forkLeftNothing(t, n, peer, id, v.Repo)
+	}
+	if _, err := os.Stat(minePeer(t, n, "mini").forkSessionFile(id)); !os.IsNotExist(err) {
+		t.Errorf("the owner keeps the conversation of the fork: %v", err)
+	}
+	if r := n.record(t, "mini", v.ID); r.State != job.Running && r.State != job.Waiting {
+		t.Errorf("the Job forked is %s", r.State)
+	}
+}
+
+func onlyFork(t *testing.T, n *moveNet, peer string) string {
+	t.Helper()
+	p, _ := n.peers[peer].open()
+	entries, _ := os.ReadDir(filepath.Dir(p.forkFile("job-aaaaaaaaaa")))
+	if len(entries) != 1 {
+		t.Fatalf("%d forks recorded on %s", len(entries), peer)
+	}
+	return strings.TrimSuffix(entries[0].Name(), ".json")
 }
 
 func TestAForkTravelsWithItsOrigin(t *testing.T) {
@@ -192,4 +286,13 @@ func TestAForkThatWasNeverMadeLeavesNothingOnceAborted(t *testing.T) {
 	}
 	forkLeftNothing(t, n, "omarch", id, v.Repo)
 	forkLeftNothing(t, n, "laptop", id, v.Repo)
+}
+
+func minePeer(t *testing.T, n *moveNet, name string) *peer {
+	t.Helper()
+	p, err := n.peers[name].open()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return p
 }
