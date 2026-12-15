@@ -24,7 +24,8 @@ A `<job>` is an id like `job-abcde23456`. Commands on a remote Job carry the gen
 | `cflk pull <job> [--finish [--push]]` | Bring it to this peer |
 | `cflk pull <job> --finish --abort` | Give up a `finishing` pull, the Job returns to `stopped` |
 | `cflk doctor [--fix]` | Check this machine |
-| `cflk models status [--json]` | Status of Anthropic and OpenAI from their public status pages |
+| `cflk models [--since 7d] [--json]` | The status of Anthropic and OpenAI and, apart, what your organization used (needs an admin key) |
+| `cflk models status [--json]` | Only the status, from the public status pages |
 | `cflk mcp serve\|install\|uninstall` | The MCP server, see [Use cflk from Claude Code](../mcp/) |
 | `cflk tui`, or `cflk` alone in a terminal | The terminal UI over the Jobs of every peer |
 | `cflk version` | The version |
@@ -61,6 +62,14 @@ A Job with a dirty submodule is not moved. After a move the origin keeps its wor
 ## `cflk models status`
 
 Reads the public status page of Anthropic (`status.claude.com`) and OpenAI (`status.openai.com`) in parallel, without credentials, and prints one line per provider: `operational`, `degraded`, `outage` or `unknown`, followed by its open incidents (title, state and `https` link) and the components that are not operational. The page indicator decides (`none` is operational, `minor` is degraded, `major` and `critical` are outage); a component that is not operational makes an operational page degraded. A page that does not answer in 5 seconds, answers more than 1 MiB or is not a status page is `unknown`, with a short reason. The command fails (exit 8, `CF_PROVIDER_USAGE_UNAVAILABLE`) only if no provider could be read. It asks only this machine: it does not go through the peers.
+
+## `cflk models`
+
+Shows the status as `cflk models status` does and, in its own section, the usage of your organization that each provider reports for `--since` (`24h`, `7d`, at most `31d`; default `7d`): tokens per model (input without cache, output, cache read, cache write) and cost in USD. Anthropic reports the cost per model and in total; OpenAI only in total, which is not split among models. These are the organization's numbers, not the tokens of your Jobs, and they are never added to them.
+
+The usage needs an organization admin key in the environment: `ANTHROPIC_ADMIN_KEY` (Usage and Cost Analytics API) and `OPENAI_ADMIN_KEY`. A provider without its key is `unsupported (sin admin key)`, never 0; one that fails is `unknown` with the HTTP code and a message of cflk, never the body of the answer. The keys are read only from the environment: cflk does not store them, does not send them to other peers and sends them only to `api.anthropic.com` and `api.openai.com`, without following redirects. They never reach the agents: every harness is launched without them, even if you export them in the shell that starts the Job.
+
+Each source has 5 seconds and one never hides another. `--since` beyond 31 days is refused (`CF_INVALID_REQUEST`): it is the most Anthropic answers per request. The command fails (exit 8) only if no provider's status could be read. Use `--json` for `{"status": ..., "usage": ...}`. MCP offers the status (`models_status`) but not the usage of the organization.
 
 ## `cflk doctor`
 

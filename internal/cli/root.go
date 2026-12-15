@@ -12,12 +12,14 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"time"
 	"unicode"
 
 	"github.com/spf13/cobra"
 
 	"github.com/Autarquico/codeflock/internal/domain"
 	"github.com/Autarquico/codeflock/internal/providers/status"
+	"github.com/Autarquico/codeflock/internal/providers/usage"
 	"github.com/Autarquico/codeflock/internal/worker/doctor"
 )
 
@@ -37,6 +39,9 @@ type Options struct {
 	// ModelsStatus reads the status of the model providers; nil reads their
 	// public status pages.
 	ModelsStatus func(ctx context.Context) status.Report
+	// ModelsUsage reads the usage of the organization at the providers over
+	// since; nil reads it with the admin keys of the environment.
+	ModelsUsage func(ctx context.Context, since time.Duration) usage.Report
 	// Commands are more commands of the root, which cmd/cflk composes with what
 	// only it can build (`cflk mcp`).
 	Commands []*cobra.Command
