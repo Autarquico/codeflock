@@ -5,6 +5,7 @@ package job
 import (
 	"errors"
 	"fmt"
+	"time"
 )
 
 // State is where a Job is in its life on this peer.
@@ -42,6 +43,10 @@ type Job struct {
 	State     State   `json:"state"`
 	CreatedBy string  `json:"created_by"`
 	History   []Entry `json:"history,omitempty"`
+	// BaseCommit is the commit the Job started from, kept whole across moves;
+	// CreatedAt is when it was created. A Job of 0.6 has neither.
+	BaseCommit string    `json:"base_commit,omitempty"`
+	CreatedAt  time.Time `json:"created_at,omitzero"`
 
 	// StoppingFrom is the state the Job was in when the Stop that is under way
 	// began, so that a retry of it knows what it was cutting short.

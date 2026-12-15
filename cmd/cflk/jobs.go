@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"time"
 	"sync"
 
 	"golang.org/x/sys/unix"
@@ -224,7 +225,8 @@ func (p *peer) start(ctx context.Context, sp startSpec) (cli.JobView, error) {
 	top := sp.repoDir
 	proto := job.Job{
 		Repo: sp.repo, Harness: sp.harness, Gen: 1, Peer: p.name, State: job.Stopped, CreatedBy: sp.createdBy,
-		History: []job.Entry{{Gen: 1, Peer: p.name, Commit: sp.commit}},
+		History:    []job.Entry{{Gen: 1, Peer: p.name, Commit: sp.commit}},
+		BaseCommit: sp.commit, CreatedAt: time.Now().UTC().Truncate(time.Second),
 	}
 	create := p.store.Create
 	if sp.id != "" {
@@ -516,7 +518,31 @@ func view(j job.Job, problem string) cli.JobView {
 	if j.State == job.Finishing && j.Finish != nil {
 		v.FinishID = j.Finish.ID
 	}
+	v.Base, v.CreatedAt = baseOf(j), timeText(j.CreatedAt)
 	return v
+}
+
+// baseOf is the commit the Job started from: for a Job of 0.6, which did not
+// keep it, the oldest of its history, which is the start unless it moved more
+// than wire.MaxHistory times.
+func baseOf(j job.Job) string {
+	if j.BaseCommit != "" || len(j.History) == 0 {
+		return j.BaseCommit
+	}
+	return j.History[0].Commit
+}
+
+// timeText is t as the wire carries it; empty for a zero time.
+func timeText(t time.Time) string {
+	if t.IsZero() {
+		return ""
+	}
+	return t.UTC().Format(time.RFC3339)
+}
+
+func parseTime(s string) time.Time {
+	t, _ := time.Parse(time.RFC3339, s)
+	return t
 }
 
 func invalid(format string, args ...any) error {

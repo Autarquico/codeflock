@@ -15,6 +15,7 @@ import (
 	"reflect"
 	"regexp"
 	"strings"
+	"time"
 
 	"github.com/Autarquico/codeflock/internal/adapters/harness"
 	"github.com/Autarquico/codeflock/internal/domain"
@@ -86,6 +87,10 @@ const (
 	OpFinish      Op = "finish"
 	OpFinishDone  Op = "finish-done"
 	OpFinishAbort Op = "finish-abort"
+
+	// The owner captures a Job's worktree, without stopping it, into the mirror
+	// of the peer that asks.
+	OpSnapshot Op = "snapshot"
 )
 
 // Request is the header of what a peer asks. Fields an op does not use must be
@@ -112,6 +117,11 @@ type Request struct {
 	// that was not confirmed.
 	Transfer string         `json:"transfer,omitempty"`
 	History  []HistoryEntry `json:"history,omitempty"`
+	// Base and CreatedAt travel with a movement: the commit the Job started
+	// from and when it was created (RFC 3339), which history, cut to
+	// MaxHistory, cannot keep.
+	Base      string `json:"base,omitempty"`
+	CreatedAt string `json:"created_at,omitempty"`
 	Force    bool           `json:"force,omitempty"`
 	// Finish identifies a `pull --finish` the owner has under way.
 	Finish string `json:"finish,omitempty"`
@@ -164,6 +174,8 @@ var shapes = map[Op]shape{
 	OpFinish:      {job: true, gen: true, genRequired: true, to: true},
 	OpFinishDone:  {job: true, gen: true, genRequired: true, finish: true, finishRequired: true},
 	OpFinishAbort: {job: true, gen: true, genRequired: true, finish: true, finishRequired: true},
+
+	OpSnapshot: {job: true, gen: true, genRequired: true, to: true},
 }
 
 var (
@@ -264,6 +276,12 @@ func (r Request) validateTransfer(sh shape) error {
 		return protocolf("op %s takes no history", r.Op)
 	case len(r.History) > MaxHistory:
 		return protocolf("a history of %d entries", len(r.History))
+	case !sh.history && (r.Base != "" || r.CreatedAt != ""):
+		return protocolf("op %s takes no base or creation date", r.Op)
+	case r.Base != "" && !ValidCommit(r.Base):
+		return protocolf("%q is not a commit", r.Base)
+	case r.CreatedAt != "" && !validTime(r.CreatedAt):
+		return protocolf("%q is not an RFC 3339 time", r.CreatedAt)
 	case r.Force && !sh.force:
 		return protocolf("op %s cannot be forced", r.Op)
 	}
@@ -295,6 +313,36 @@ func validRepo(s string) bool {
 		}
 	}
 	return true
+}
+
+func validTime(s string) bool {
+	_, err := time.Parse(time.RFC3339, s)
+	return err == nil && len(s) <= 64
+}
+
+// SnapshotRef is where a snapshot of a Job goes in the mirror of the peer that
+// asked: refs/cflk/<job>/snap/<n>, n a fresh transfer id, so that two never meet.
+func SnapshotRef(jobID, n string) (string, error) {
+	if !job.ValidID(jobID) || !job.ValidTransferID(n) {
+		return "", protocolf("no snapshot ref for job %q, %q", jobID, n)
+	}
+	return fmt.Sprintf("refs/cflk/%s/snap/%s", jobID, n), nil
+}
+
+// Snapshot is the answer of snapshot: the commit of the worktree, where it was
+// put in the mirror of the peer that asked, and the commit the Job started from.
+type Snapshot struct {
+	Commit string `json:"commit"`
+	Ref    string `json:"ref"`
+	Base   string `json:"base"`
+}
+
+// Validate checks the shape of what a peer says about a snapshot.
+func (s Snapshot) Validate() error {
+	if !ValidCommit(s.Commit) || !ValidCommit(s.Base) || !strings.HasPrefix(s.Ref, "refs/cflk/") || len(s.Ref) > 128 {
+		return protocolf("snapshot %q is not valid", s.Ref)
+	}
+	return nil
 }
 
 // MirrorRef is the immutable ref under which generation gen of a Job travels:
@@ -331,6 +379,9 @@ type JobView struct {
 	MovedGen int    `json:"moved_gen,omitempty"`
 	// FinishID is the finish in progress of a Job that is finishing.
 	FinishID string `json:"finish_id,omitempty"`
+	// Base is the commit the Job started from; CreatedAt, when (RFC 3339).
+	Base      string `json:"base,omitempty"`
+	CreatedAt string `json:"created_at,omitempty"`
 }
 
 // maxViewText bounds each text field of a view.
@@ -353,7 +404,8 @@ func (v JobView) Clamp() JobView {
 // Validate refuses a view whose identity fields a peer could use to mislead,
 // or whose text is longer than the bound: the rest is text that is only ever printed.
 func (v JobView) Validate() error {
-	if !job.ValidID(v.ID) || !job.State(v.State).Valid() || v.Gen < 0 || v.MovedGen < 0 {
+	if !job.ValidID(v.ID) || !job.State(v.State).Valid() || v.Gen < 0 || v.MovedGen < 0 ||
+		(v.Base != "" && !ValidCommit(v.Base)) || (v.CreatedAt != "" && !validTime(v.CreatedAt)) {
 		return protocolf("job view %q is not valid", v.ID)
 	}
 	for _, f := range v.texts() {
@@ -429,6 +481,8 @@ type Response struct {
 	Transfer *Transfer `json:"transfer,omitempty"`
 	// Finish is the answer of finish.
 	Finish *Finish `json:"finish,omitempty"`
+	// Snapshot is the answer of snapshot.
+	Snapshot *Snapshot `json:"snapshot,omitempty"`
 	// Listing says the body is the list of Jobs (a ps), which WriteResponse
 	// writes from Jobs and ReadResponse reads into it. An empty list is a
 	// non-nil empty Jobs.
@@ -463,7 +517,7 @@ func (r Response) Validate() error {
 		return protocolf("%d Jobs in one listing", len(r.Jobs))
 	}
 	results := 0
-	for _, present := range []bool{r.Hello != nil, r.Job != nil, r.Listing || r.Jobs != nil, r.Mirror != "", r.Transfer != nil, r.Finish != nil} {
+	for _, present := range []bool{r.Hello != nil, r.Job != nil, r.Listing || r.Jobs != nil, r.Mirror != "", r.Transfer != nil, r.Finish != nil, r.Snapshot != nil} {
 		if present {
 			results++
 		}
@@ -502,6 +556,11 @@ func (r Response) Validate() error {
 			return err
 		}
 	}
+	if r.Snapshot != nil {
+		if err := r.Snapshot.Validate(); err != nil {
+			return err
+		}
+	}
 	for _, v := range r.Jobs {
 		if err := v.Validate(); err != nil {
 			return err
@@ -514,7 +573,7 @@ func (r Response) Validate() error {
 // gives, about the Job that was asked, and nothing else.
 func (r Response) Expect(req Request) error {
 	var ok bool
-	bare := r.Transfer == nil && r.Finish == nil
+	bare := r.Transfer == nil && r.Finish == nil && r.Snapshot == nil
 	switch req.Op {
 	case OpHello:
 		ok = r.Hello != nil && r.Job == nil && !r.Listing && r.Mirror == "" && r.Size == 0 && bare
@@ -527,10 +586,12 @@ func (r Response) Expect(req Request) error {
 	case OpMirror:
 		ok = r.Mirror != "" && r.Hello == nil && r.Job == nil && !r.Listing && r.Size == 0 && bare
 	case OpFinish:
-		ok = r.Finish != nil && r.Hello == nil && r.Job == nil && !r.Listing && r.Mirror == "" && r.Size == 0 && r.Transfer == nil
+		ok = r.Finish != nil && r.Hello == nil && r.Job == nil && !r.Listing && r.Mirror == "" && r.Size == 0 && r.Transfer == nil && r.Snapshot == nil
+	case OpSnapshot:
+		ok = r.Snapshot != nil && r.Finish == nil && r.Hello == nil && r.Job == nil && !r.Listing && r.Mirror == "" && r.Size == 0 && r.Transfer == nil
 	case OpPrepare, OpAbortTransfer:
 		ok = r.Transfer != nil && r.Transfer.ID == req.Transfer && r.Transfer.Gen == req.Gen &&
-			r.Hello == nil && r.Job == nil && !r.Listing && r.Mirror == "" && r.Size == 0
+			r.Hello == nil && r.Job == nil && !r.Listing && r.Mirror == "" && r.Size == 0 && r.Finish == nil && r.Snapshot == nil
 	}
 	if !ok {
 		return protocolf("the answer is not the one op %s asks for", req.Op)

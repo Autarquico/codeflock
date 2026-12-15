@@ -57,6 +57,8 @@ type PrepareInput struct {
 	Commit    string
 	CreatedBy string
 	History   []wire.HistoryEntry
+	Base      string
+	CreatedAt string
 }
 
 // TransferInput names a movement the destination was told about.
@@ -198,7 +200,7 @@ func (s Server) dispatch(ctx context.Context, req wire.Request, body []byte) (wi
 	case wire.OpPrepare:
 		t, err := s.Local.Prepare(ctx, PrepareInput{
 			Job: req.Job, Gen: req.Gen, Transfer: req.Transfer, Harness: req.Harness, Repo: req.Repo,
-			Commit: req.Commit, CreatedBy: req.CreatedBy, History: req.History,
+			Commit: req.Commit, CreatedBy: req.CreatedBy, History: req.History, Base: req.Base, CreatedAt: req.CreatedAt,
 		}, body)
 		return wire.Response{Transfer: &t}, nil, err
 	case wire.OpActivate:

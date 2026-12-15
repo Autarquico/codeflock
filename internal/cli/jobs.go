@@ -33,6 +33,9 @@ type JobView struct {
 	// FinishID is the finish in progress of a Job that is finishing: the one a
 	// `pull --finish --abort` gives up.
 	FinishID string `json:"finish_id,omitempty"`
+	// Base is the commit the Job started from; CreatedAt, when (RFC 3339).
+	Base      string `json:"base,omitempty"`
+	CreatedAt string `json:"created_at,omitempty"`
 }
 
 // UnreachablePeer is a peer that did not answer a listing, and why.
