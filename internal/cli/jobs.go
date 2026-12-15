@@ -120,6 +120,9 @@ type Jobs interface {
 	Clean(ctx context.Context, id string, force bool) (JobView, error)
 	Screen(ctx context.Context, id string) (string, error)
 	Send(ctx context.Context, id, text string) (JobView, error)
+	// Stats says how the Jobs of every peer went; a peer that does not answer is
+	// in Unreachable, and its Jobs are not hidden by it.
+	Stats(ctx context.Context, req StatsRequest) (StatsReport, error)
 	// Attach enters the terminal of the Job and returns when the person leaves it.
 	// Without a terminal it opens a window for it.
 	Attach(ctx context.Context, id string, readOnly bool) error
@@ -339,7 +342,7 @@ Work that moved to another peer, or was fetched by a finish, is theirs.`
 		})
 	attach.Flags().Bool("read-only", false, "what you type does not reach the agent")
 
-	return []*cobra.Command{run, ps, peers, show, stop, resume, move, pull, clean, screen, send, attach, newPeerCmd(opts), newInternalCmd(opts)}
+	return []*cobra.Command{run, ps, peers, show, stop, resume, move, pull, clean, screen, send, attach, newStatsCmd(opts), newPeerCmd(opts), newInternalCmd(opts)}
 }
 
 func printJobs(w io.Writer, list JobList) error {

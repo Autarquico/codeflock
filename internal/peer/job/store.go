@@ -37,6 +37,9 @@ func DefaultRoot() (string, error) {
 	return filepath.Join(home, ".local", "state", "cflk"), nil
 }
 
+// Root is the state directory the store lives in.
+func (s *Store) Root() string { return s.root }
+
 // Dir is the directory of a Job.
 func (s *Store) Dir(id string) string { return filepath.Join(s.root, "jobs", id) }
 

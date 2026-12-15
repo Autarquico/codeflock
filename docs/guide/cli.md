@@ -19,7 +19,8 @@ A `<job>` is an id like `job-abcde23456`. Commands on a remote Job carry the gen
 | `cflk send <job> "text"` | Type into the agent |
 | `cflk attach <job> [--read-only]` | Enter it |
 | `cflk stop <job>`, `cflk resume <job>` | Stop it, resume it on the same peer |
-| `cflk clean <job> [--force]` | Delete what a `moved` or `done` Job left here; refuses work nothing else holds (changes after sealing, commits no branch keeps) unless `--force` |
+| `cflk clean <job> [--force]` | Delete what a `moved`, `done` or `stopped` Job left here, after saving its summary to `history.jsonl`; refuses work nothing else holds (changes after sealing, commits no branch keeps) unless `--force` |
+| `cflk stats [--by harness\|peer\|repo] [--since 30d] [--json]` | How the Jobs of every peer went: success, active time, launches |
 | `cflk move <job> --to p` | Move it and resume it on another peer |
 | `cflk pull <job> [--finish [--push]]` | Bring it to this peer |
 | `cflk pull <job> --finish --abort` | Give up a `finishing` pull, the Job returns to `stopped` |
@@ -56,6 +57,19 @@ A Job with a dirty submodule is not moved. After a move the origin keeps its wor
 ## `cflk pull`
 
 `cflk pull <job>` is moving the Job to this peer: it keeps running here. `cflk pull <job> --finish` stops it where it is, brings the exact commit as the branch `cflk/<id>` into the repository of the current directory (it does not change your checkout) and marks the Job `done`. It moves a `cflk/<id>` that is behind the work forward; it refuses if the repo is not the Job's, if `cflk/<id>` here has commits the work lacks, or if another worktree has it checked out. If something fails the Job stays `finishing`: repeat the command, or use `--finish --abort` to return it to `stopped`. `--push` also pushes the branch to the origin; only the code, never the session.
+
+## `cflk stats`
+
+Asks every peer for the summary of the Jobs it has run (the `jobs/` directory plus `history.jsonl`) and groups them here. `--by` groups by `harness`, by `repo` or by `peer` (the peer that owns the Job); without it there is one group. `--since` keeps the Jobs created or launched since then: `30d`, `2w`, `36h` or a date (`2026-11-01`); without it, all there is. `--json` prints the same groups.
+
+Per group: Jobs by state, success, active time (p50 and p95 per Job) and launches per Job.
+
+- **Success** is `done` / (`done` + `failed`); Jobs ended by `pull --finish` are `done`, and `stopped` Jobs count as Jobs but not in the success. A group with fewer than 5 finished Jobs shows `small sample` and no percentage.
+- **Active time** is the sum of `exited_at - started_at` of the launches that have both marks. A launch whose agent did not start adds nothing and is counted as `did not start`; one with no end adds nothing and is `running` (the Job runs or waits) or `without an end`.
+- A Job that moved counts once, with the state its owner reports and the time of every peer it ran on. If a peer does not answer it is listed as `unreachable`, the other peers are still counted, and a Job that moved shows `partial duration`. A peer with more Jobs than one answer carries (1000) answers the most recent and the totals are marked `partial`.
+- A Job from before 0.6 has no creation date: it is dated by the start of its first launch and counted under `approximate date`.
+
+`cflk clean` of a Job that is `done` or `stopped` appends its summary (one line, at most 4 KiB, mode 0600) to `history.jsonl` in the state directory (`~/.local/state/cflk`, or `CFLK_STATE_DIR`) before deleting anything; if it cannot be written, the clean fails and the Job stays. A clean that is repeated adds another line, and the stats count the Job once. A `moved` Job keeps its record and writes nothing. `history.jsonl` is a summary, not an audit record, and is never rotated. Jobs cleaned before this version are not in it.
 
 ## `cflk doctor`
 

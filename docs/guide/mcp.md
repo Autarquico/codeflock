@@ -42,6 +42,7 @@ On the wire the tools are named with an underscore.
 | --- | --- | --- |
 | `peers_list` | `cflk peers` | yes |
 | `jobs_list` | `cflk ps` | yes |
+| `jobs_stats` | `cflk stats --by --since` | yes |
 | `jobs_get` | `cflk show` | yes |
 | `jobs_screen` | `cflk screen` | yes |
 | `jobs_attach` | `cflk attach` | yes, always read-only |

@@ -17,6 +17,13 @@ type fakeJobs struct {
 	listed   string
 	called   []string
 	err      error
+	report   StatsReport
+	statsReq StatsRequest
+}
+
+func (f *fakeJobs) Stats(_ context.Context, req StatsRequest) (StatsReport, error) {
+	f.statsReq = req
+	return f.report, f.err
 }
 
 func (f *fakeJobs) Run(_ context.Context, r RunRequest) (JobView, error) {

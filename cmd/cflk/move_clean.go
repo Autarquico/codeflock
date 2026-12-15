@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/Autarquico/codeflock/internal/adapters/harness"
 	"github.com/Autarquico/codeflock/internal/adapters/harness/claude"
@@ -14,6 +15,7 @@ import (
 	"github.com/Autarquico/codeflock/internal/cli"
 	"github.com/Autarquico/codeflock/internal/domain"
 	"github.com/Autarquico/codeflock/internal/peer/job"
+	"github.com/Autarquico/codeflock/internal/peer/stats"
 	"github.com/Autarquico/codeflock/internal/peer/wire"
 )
 
@@ -55,6 +57,11 @@ func (l *localJobs) Clean(ctx context.Context, id string, force bool) (cli.JobVi
 				return err
 			}
 		}
+		if j.State != job.Moved {
+			if err := remember(p.store, *j); err != nil {
+				return err
+			}
+		}
 		if err := p.removeWork(ctx, *j); err != nil {
 			return err
 		}
@@ -64,6 +71,19 @@ func (l *localJobs) Clean(ctx context.Context, id string, force bool) (cli.JobVi
 		return nil
 	})
 	return view(out, ""), mapErr(err)
+}
+
+// remember writes the summary of a Job that is about to be forgotten whole to
+// history.jsonl, and it is on disk when this returns: with it failing nothing is deleted.
+// A clean that fails afterwards and is repeated writes another line; readers keep the last.
+func remember(store *job.Store, j job.Job) error {
+	summary := stats.Summarize(store, j)
+	now := time.Now().UTC()
+	summary.CleanedAt = &now
+	if err := stats.OpenHistory(store.Root()).Append(summary); err != nil {
+		return fmt.Errorf("job %s was not cleaned: its summary cannot be written to the history: %w", j.ID, err)
+	}
+	return nil
 }
 
 // unretrieved refuses a clean that would delete work nothing else holds. It looks
