@@ -11,7 +11,7 @@ A `<job>` is an id like `job-abcde23456`. Commands on a remote Job carry the gen
 
 | Command | What it does |
 | --- | --- |
-| `cflk peers` | Peers, whether they answer, harnesses and number of Jobs |
+| `cflk peers [--json]` | Peers, whether they answer, harnesses, number of Jobs and the quota of each harness (`QUOTA`; `quota` in `--json`) |
 | `cflk ps [--peer p] [--json --usage]` | Jobs of all peers, or one. With `--json --usage` each Job also has `usage`, asked of its owner (at most 4 at once per peer); `--usage` without `--json` is refused |
 | `cflk show <job>` | One Job, with a `tokens` row: the total and one per model the session spent; `no observable (<reason>)` when the session cannot be read, `error (<reason>)` when its owner did not answer |
 | `cflk run [--on p\|any] [--harness h] [--branch b] -- "prompt"` | Start a Job on the current branch |
@@ -31,6 +31,8 @@ A `<job>` is an id like `job-abcde23456`. Commands on a remote Job carry the gen
 ## `cflk peers`
 
 Lists the machines tagged `tag:cflk` in `tailscale status --json`, plus those in `peers = [...]` of `~/.config/cflk/config.toml` (`[cflk_path]` says where `cflk` is on a peer, see [Getting started](../getting-started/)). A peer answers if `cflk peer hello` replies over ssh. `cflk ps` and `cflk peers` show an unreachable peer as `unreachable`, in under 5 seconds.
+
+`QUOTA` is the last quota each harness wrote on that peer, read from its files: nothing is asked of any provider and no harness is started. For Codex it comes from the `rate_limits` of its rollouts (the 20 written last, the last MiB of each), as `codex 71%/7d 42%/5h · hace 3 min`: the fullest window first, a window already reset as `reiniciada`, an observation older than an hour as `vieja hace 3 h`. What a Job brought when it moved from another peer is left out, as it is another account's, so a peer that has not run a turn since says `unknown`. Claude Code writes no quota locally: `unsupported`. A peer that does not answer has `-`; one whose quota answer is not valid has `unknown` with the reason. The quota belongs to the account, not to the peer, and is the best that can be read, not a guarantee.
 
 ## `cflk run`
 

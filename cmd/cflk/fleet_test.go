@@ -44,6 +44,8 @@ type testFleet struct {
 	dialer  *remotetest.Dialer
 	windows *windowLog
 	peers   map[string]*localJobs
+	// codexHome is the CODEX_HOME of every peer of the test: never the real one.
+	codexHome string
 }
 
 var neverEnds = fakeharness.Step{WaitFile: &fakeharness.WaitFile{Path: "/nonexistent/never", TimeoutMS: 120000}}
@@ -55,7 +57,8 @@ func newTestFleet(t *testing.T, steps []fakeharness.Step, names ...string) testF
 	t.Helper()
 	stubHarnessesOnPath(t)
 	repoWithOrigin(t)
-	tf := testFleet{dialer: &remotetest.Dialer{Peers: map[string]remotetest.ServeFunc{}}, windows: &windowLog{}, peers: map[string]*localJobs{}}
+	tf := testFleet{dialer: &remotetest.Dialer{Peers: map[string]remotetest.ServeFunc{}}, windows: &windowLog{}, peers: map[string]*localJobs{}, codexHome: t.TempDir()}
+	t.Setenv("CODEX_HOME", tf.codexHome)
 	laptop := peerNamed(t, "laptop", fake, steps...)
 	tf.peers["laptop"] = laptop
 	var found []discovery.Peer

@@ -62,6 +62,12 @@ func (l *Local) access(adapter string) (access, string, error) {
 	return access{}, "", fmt.Errorf("sessions: no harness %q keeps sessions here", adapter)
 }
 
+// ConfigDir is the home of the harness on this machine: where its sessions are.
+func (l *Local) ConfigDir(adapter string) (string, error) {
+	_, dir, err := l.access(adapter)
+	return dir, err
+}
+
 // Find locates the session id in the home of the harness named, or of any of them
 // if adapter is empty. An id in more than one is an error that asks for the harness.
 func (l *Local) Find(ctx context.Context, id, adapter string) (Ref, error) {

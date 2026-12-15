@@ -43,6 +43,11 @@ type Job struct {
 	CreatedBy string  `json:"created_by"`
 	History   []Entry `json:"history,omitempty"`
 
+	// Imported is the conversation a move brought, as it was when it arrived: what
+	// the transcript holds up to Bytes was written on another peer, under another
+	// account.
+	Imported *Imported `json:"imported,omitempty"`
+
 	// StoppingFrom is the state the Job was in when the Stop that is under way
 	// began, so that a retry of it knows what it was cutting short.
 	StoppingFrom State `json:"stopping_from,omitempty"`
@@ -55,6 +60,12 @@ type Job struct {
 	Move    *Move     `json:"move,omitempty"`     // set while Moving
 	Finish  *Finish   `json:"finish,omitempty"`   // set while Finishing
 	MovedTo *Location `json:"moved_to,omitempty"` // set when Moved
+}
+
+// Imported is the transcript a session was imported as: its id and its length.
+type Imported struct {
+	SessionID string `json:"session_id"`
+	Bytes     int64  `json:"bytes"`
 }
 
 // Entry is one ownership step of the Job.

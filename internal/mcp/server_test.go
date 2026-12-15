@@ -49,7 +49,10 @@ func (f *fakeJobs) List(_ context.Context, peer string) (cli.JobList, error) {
 }
 
 func (f *fakeJobs) Peers(context.Context) ([]cli.PeerView, error) {
-	return []cli.PeerView{{Name: "omarch01", This: true, Reachable: true, Harnesses: []string{"claude"}, Jobs: 1}}, nil
+	return []cli.PeerView{
+		{Name: "omarch01", This: true, Reachable: true, Harnesses: []string{"claude"}, Jobs: 1, Quota: &cli.Quota{Harnesses: []cli.HarnessQuota{{Harness: "claude", Status: cli.QuotaUnsupported, Reason: "no local source", Source: "harness"}}}},
+		{Name: "mac-mini", Problem: "ssh: timeout"},
+	}, nil
 }
 
 func (f *fakeJobs) Show(_ context.Context, id string) (cli.JobView, error) {
@@ -219,15 +222,34 @@ func TestListsAreArraysWhenEmpty(t *testing.T) {
 		t.Errorf("unreachable = %#v", list["unreachable"])
 	}
 	peers := structured(t, call(t, s, "peers_list", nil))
-	if p, _ := peers["peers"].([]any); len(p) != 1 {
+	if p, _ := peers["peers"].([]any); len(p) != 2 {
 		t.Errorf("peers_list = %v", peers)
+	}
+}
+
+func TestPeersQuotaIsTheQuotaObjectOfEachPeerAndNothingForOneThatDidNotAnswer(t *testing.T) {
+	s := connect(t, mcp.Read, &fakeJobs{})
+	got, _ := structured(t, call(t, s, "peers_quota", nil))["peers"].([]any)
+	if len(got) != 2 {
+		t.Fatalf("peers_quota = %v", got)
+	}
+	first, _ := got[0].(map[string]any)
+	quota, _ := first["quota"].(map[string]any)
+	harnesses, _ := quota["harnesses"].([]any)
+	h, _ := harnesses[0].(map[string]any)
+	if first["name"] != "omarch01" || len(harnesses) != 1 || h["harness"] != "claude" || h["status"] != "unsupported" || h["source"] != "harness" {
+		t.Errorf("first = %v", first)
+	}
+	second, _ := got[1].(map[string]any)
+	if _, has := second["quota"]; has || second["reachable"] != false {
+		t.Errorf("second = %v", second)
 	}
 }
 
 // The read profile has no tool that changes anything, and asking for one is an unknown tool.
 func TestReadProfileExposesOnlyReadTools(t *testing.T) {
 	s := connect(t, mcp.Read, &fakeJobs{})
-	want := []string{"jobs_attach", "jobs_get", "jobs_list", "jobs_screen", "peers_list"}
+	want := []string{"jobs_attach", "jobs_get", "jobs_list", "jobs_screen", "peers_list", "peers_quota"}
 	if got := toolNames(t, s); !slices.Equal(got, want) {
 		t.Errorf("tools = %v, want %v", got, want)
 	}
@@ -239,7 +261,7 @@ func TestReadProfileExposesOnlyReadTools(t *testing.T) {
 }
 
 func TestWriteProfileExposesEveryTool(t *testing.T) {
-	want := []string{"jobs_attach", "jobs_clean", "jobs_get", "jobs_list", "jobs_move", "jobs_pull", "jobs_resume", "jobs_run", "jobs_screen", "jobs_send", "jobs_stop", "peers_list"}
+	want := []string{"jobs_attach", "jobs_clean", "jobs_get", "jobs_list", "jobs_move", "jobs_pull", "jobs_resume", "jobs_run", "jobs_screen", "jobs_send", "jobs_stop", "peers_list", "peers_quota"}
 	if got := toolNames(t, connect(t, mcp.Write, &fakeJobs{})); !slices.Equal(got, want) {
 		t.Errorf("tools = %v, want %v", got, want)
 	}

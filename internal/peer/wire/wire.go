@@ -15,6 +15,7 @@ import (
 	"reflect"
 	"regexp"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	"github.com/Autarquico/codeflock/internal/adapters/harness"
@@ -65,7 +66,9 @@ const (
 	OpRun    Op = "run"
 	OpScreen Op = "screen"
 	// OpUsage asks the owner of a Job for the tokens its session spent.
-	OpUsage  Op = "usage"
+	OpUsage Op = "usage"
+	// OpQuota asks a peer for the quota of its harnesses, as their files last said.
+	OpQuota  Op = "quota"
 	OpSend   Op = "send"
 	OpStop   Op = "stop"
 	OpResume Op = "resume"
@@ -151,6 +154,7 @@ var shapes = map[Op]shape{
 	OpResume: {job: true, gen: true, force: true},
 	OpScreen: {job: true, gen: true},
 	OpUsage:  {job: true, gen: true, genRequired: true},
+	OpQuota:  {},
 	OpSend:   {job: true, gen: true, body: true},
 	OpRun:    {job: true, run: true, repo: true, body: true},
 	OpMirror: {repo: true},
@@ -435,6 +439,8 @@ type Response struct {
 	Finish *Finish `json:"finish,omitempty"`
 	// Usage is the answer of usage.
 	Usage *Usage `json:"usage,omitempty"`
+	// Quota is the answer of quota.
+	Quota *Quota `json:"quota,omitempty"`
 	// Listing says the body is the list of Jobs (a ps), which WriteResponse
 	// writes from Jobs and ReadResponse reads into it. An empty list is a
 	// non-nil empty Jobs.
@@ -469,7 +475,7 @@ func (r Response) Validate() error {
 		return protocolf("%d Jobs in one listing", len(r.Jobs))
 	}
 	results := 0
-	for _, present := range []bool{r.Hello != nil, r.Job != nil, r.Listing || r.Jobs != nil, r.Mirror != "", r.Transfer != nil, r.Finish != nil, r.Usage != nil} {
+	for _, present := range []bool{r.Hello != nil, r.Job != nil, r.Listing || r.Jobs != nil, r.Mirror != "", r.Transfer != nil, r.Finish != nil, r.Usage != nil, r.Quota != nil} {
 		if present {
 			results++
 		}
@@ -513,6 +519,11 @@ func (r Response) Validate() error {
 			return err
 		}
 	}
+	if r.Quota != nil {
+		if err := r.Quota.Validate(); err != nil {
+			return err
+		}
+	}
 	for _, v := range r.Jobs {
 		if err := v.Validate(); err != nil {
 			return err
@@ -525,7 +536,7 @@ func (r Response) Validate() error {
 // gives, about the Job that was asked, and nothing else.
 func (r Response) Expect(req Request) error {
 	var ok bool
-	bare := r.Transfer == nil && r.Finish == nil && r.Usage == nil
+	bare := r.Transfer == nil && r.Finish == nil && r.Usage == nil && r.Quota == nil
 	switch req.Op {
 	case OpHello:
 		ok = r.Hello != nil && r.Job == nil && !r.Listing && r.Mirror == "" && r.Size == 0 && bare
@@ -538,12 +549,14 @@ func (r Response) Expect(req Request) error {
 	case OpMirror:
 		ok = r.Mirror != "" && r.Hello == nil && r.Job == nil && !r.Listing && r.Size == 0 && bare
 	case OpFinish:
-		ok = r.Finish != nil && r.Hello == nil && r.Job == nil && !r.Listing && r.Mirror == "" && r.Size == 0 && r.Transfer == nil && r.Usage == nil
+		ok = r.Finish != nil && r.Hello == nil && r.Job == nil && !r.Listing && r.Mirror == "" && r.Size == 0 && r.Transfer == nil && r.Usage == nil && r.Quota == nil
 	case OpUsage:
-		ok = r.Usage != nil && r.Hello == nil && r.Job == nil && !r.Listing && r.Mirror == "" && r.Size == 0 && r.Transfer == nil && r.Finish == nil
+		ok = r.Usage != nil && r.Hello == nil && r.Job == nil && !r.Listing && r.Mirror == "" && r.Size == 0 && r.Transfer == nil && r.Finish == nil && r.Quota == nil
+	case OpQuota:
+		ok = r.Quota != nil && r.Hello == nil && r.Job == nil && !r.Listing && r.Mirror == "" && r.Size == 0 && r.Transfer == nil && r.Finish == nil && r.Usage == nil
 	case OpPrepare, OpAbortTransfer:
 		ok = r.Transfer != nil && r.Transfer.ID == req.Transfer && r.Transfer.Gen == req.Gen &&
-			r.Hello == nil && r.Job == nil && !r.Listing && r.Mirror == "" && r.Size == 0 && r.Finish == nil && r.Usage == nil
+			r.Hello == nil && r.Job == nil && !r.Listing && r.Mirror == "" && r.Size == 0 && r.Finish == nil && r.Usage == nil && r.Quota == nil
 	}
 	if !ok {
 		return protocolf("the answer is not the one op %s asks for", req.Op)
@@ -881,6 +894,112 @@ func (u Usage) Validate() error {
 			if n != nil && *n < 0 {
 				return protocolf("model %s has a negative figure", m.Model)
 			}
+		}
+	}
+	return nil
+}
+
+// Quota is what a peer says the quota of its harnesses was when they last wrote
+// it: one entry per harness it has.
+type Quota struct {
+	Harnesses []HarnessQuota `json:"harnesses"`
+}
+
+// HarnessQuota is the quota of one harness: windows and when they were observed
+// when Status is QuotaOK; why not when it is not.
+type HarnessQuota struct {
+	Harness string `json:"harness"`
+	Status  string `json:"status"`
+	Reason  string `json:"reason,omitempty"`
+	// Source is where the figures come from: the files of the harness.
+	Source     string        `json:"source"`
+	Windows    []QuotaWindow `json:"windows,omitempty"`
+	ObservedAt string        `json:"observed_at,omitempty"`
+}
+
+// QuotaWindow is how full one window of a quota is. ResetsAt is RFC 3339; Clamped
+// says the file had more than 100 %.
+type QuotaWindow struct {
+	UsedPercent   float64 `json:"used_percent"`
+	WindowMinutes int     `json:"window_minutes"`
+	ResetsAt      string  `json:"resets_at,omitempty"`
+	Clamped       bool    `json:"clamped,omitempty"`
+}
+
+// The statuses of a quota, and where its figures come from.
+const (
+	QuotaOK            = "ok"
+	QuotaUnknown       = "unknown"
+	QuotaUnsupported   = "unsupported"
+	QuotaSourceHarness = "harness"
+)
+
+// Bounds of a quota: a peer's figures and texts are printed, never interpreted.
+const (
+	MaxQuotaHarnesses = 8
+	MaxQuotaWindows   = 4
+	maxQuotaReason    = 256
+	// maxWindowMinutes is a year.
+	maxWindowMinutes = 366 * 24 * 60
+)
+
+// Validate bounds what a peer says about its quota.
+func (q Quota) Validate() error {
+	if len(q.Harnesses) > MaxQuotaHarnesses {
+		return protocolf("a quota of %d harnesses", len(q.Harnesses))
+	}
+	for _, h := range q.Harnesses {
+		if err := h.validate(); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (h HarnessQuota) validate() error {
+	switch {
+	case !harnessPattern.MatchString(h.Harness):
+		return protocolf("quota: %q is not a harness name", h.Harness)
+	case h.Source != QuotaSourceHarness:
+		return protocolf("quota of %s: source %q", h.Harness, h.Source)
+	case len(h.Reason) > maxQuotaReason || !utf8.ValidString(h.Reason):
+		return protocolf("quota of %s: reason is not valid", h.Harness)
+	case len(h.Windows) > MaxQuotaWindows:
+		return protocolf("quota of %s: %d windows", h.Harness, len(h.Windows))
+	}
+	switch h.Status {
+	case QuotaOK:
+		if len(h.Windows) == 0 || h.ObservedAt == "" {
+			return protocolf("quota of %s: ok without windows or observed_at", h.Harness)
+		}
+	case QuotaUnknown, QuotaUnsupported:
+		if len(h.Windows) > 0 || h.Reason == "" {
+			return protocolf("quota of %s: %s with windows or without a reason", h.Harness, h.Status)
+		}
+	default:
+		return protocolf("quota of %s: status %q", h.Harness, h.Status)
+	}
+	if h.ObservedAt != "" {
+		if _, err := time.Parse(time.RFC3339, h.ObservedAt); err != nil {
+			return protocolf("quota of %s: observed_at is not RFC 3339", h.Harness)
+		}
+	}
+	for _, w := range h.Windows {
+		if err := w.validate(h.Harness); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (w QuotaWindow) validate(harness string) error {
+	// The negated comparison is also false for NaN.
+	if !(w.UsedPercent >= 0 && w.UsedPercent <= 100) || w.WindowMinutes <= 0 || w.WindowMinutes > maxWindowMinutes {
+		return protocolf("quota of %s: a window with %v %% over %d minutes", harness, w.UsedPercent, w.WindowMinutes)
+	}
+	if w.ResetsAt != "" {
+		if _, err := time.Parse(time.RFC3339, w.ResetsAt); err != nil {
+			return protocolf("quota of %s: resets_at is not RFC 3339", harness)
 		}
 	}
 	return nil

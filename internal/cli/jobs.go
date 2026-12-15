@@ -6,6 +6,7 @@ import (
 	"io"
 	"strings"
 	"text/tabwriter"
+	"time"
 
 	"github.com/spf13/cobra"
 
@@ -89,6 +90,8 @@ type PeerView struct {
 	Reachable bool     `json:"reachable"`
 	Harnesses []string `json:"harnesses,omitempty"`
 	Jobs      int      `json:"jobs"`
+	// Quota is the quota of its harnesses; absent when the peer did not answer.
+	Quota *Quota `json:"quota,omitempty"`
 	// Problem is why the peer did not answer.
 	Problem string `json:"problem,omitempty"`
 	// Probe is the command that asks the peer what the transport asks it: what to
@@ -378,19 +381,22 @@ func printJobs(w io.Writer, list JobList) error {
 	return nil
 }
 
-func printPeers(w io.Writer, peers []PeerView) error {
+func printPeers(w io.Writer, peers []PeerView) error { return printPeersAt(w, peers, time.Now()) }
+
+func printPeersAt(w io.Writer, peers []PeerView, now time.Time) error {
 	t := tabwriter.NewWriter(w, 0, 4, 2, ' ', 0)
-	fmt.Fprintln(t, "PEER\tSTATE\tHARNESSES\tJOBS\tPROBLEM")
+	fmt.Fprintln(t, "PEER\tSTATE\tHARNESSES\tJOBS\tQUOTA\tPROBLEM")
 	for _, p := range peers {
 		name, state, harnesses, jobs := printable(p.Name), "reachable", printable(strings.Join(p.Harnesses, ",")), fmt.Sprint(p.Jobs)
+		quota := quotaText(p.Quota, now)
 		problem := dash(printable(p.Problem))
 		if p.This {
 			name += " (this)"
 		}
 		if !p.Reachable {
-			state, harnesses, jobs = "unreachable", "-", "-"
+			state, harnesses, jobs, quota = "unreachable", "-", "-", "-"
 		}
-		fmt.Fprintf(t, "%s\t%s\t%s\t%s\t%s\n", name, state, harnesses, jobs, problem)
+		fmt.Fprintf(t, "%s\t%s\t%s\t%s\t%s\t%s\n", name, state, harnesses, jobs, quota, problem)
 	}
 	return t.Flush()
 }

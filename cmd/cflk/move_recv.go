@@ -312,6 +312,10 @@ func (l *localJobs) activate(ctx context.Context, in server.TransferInput) (wire
 	if err != nil {
 		return wire.JobView{}, p.refuse(ctx, in, mirror, fmt.Errorf("importing the conversation: %w", err))
 	}
+	info, err := os.Stat(imported.Transcript)
+	if err != nil {
+		return wire.JobView{}, p.refuse(ctx, in, mirror, fmt.Errorf("measuring the conversation: %w", err))
+	}
 	if err := p.fault(pointImported); err != nil {
 		return wire.JobView{}, err
 	}
@@ -324,6 +328,7 @@ func (l *localJobs) activate(ctx context.Context, in server.TransferInput) (wire
 			j.Repo, j.Harness, j.CreatedBy = rec.Repo, harnessID, rec.CreatedBy
 		}
 		j.Peer, j.Gen, j.State, j.SessionID = p.name, in.Gen, job.Stopped, imported.SessionID
+		j.Imported = &job.Imported{SessionID: imported.SessionID, Bytes: info.Size()}
 		j.Launch, j.Move, j.MovedTo, j.Finish, j.StoppingFrom, j.ArrivedBy = nil, nil, nil, nil, "", in.Transfer
 		j.History = append(historyOf(rec.History), job.Entry{Gen: in.Gen, Peer: p.name, Commit: rec.Commit})
 		return nil

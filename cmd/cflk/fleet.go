@@ -314,17 +314,48 @@ func (f *fleet) Peers(ctx context.Context) ([]cli.PeerView, error) {
 	if err != nil {
 		return nil, err
 	}
-	views := []cli.PeerView{{Name: self, This: true, Reachable: true, Harnesses: hello.Harnesses, Jobs: hello.Jobs}}
+	this := cli.PeerView{Name: self, This: true, Reachable: true, Harnesses: hello.Harnesses, Jobs: hello.Jobs}
+	if q, err := f.local.quota(ctx); err != nil {
+		this.Quota = quotaUnknown(hello.Harnesses, err)
+	} else {
+		this.Quota = cliQuota(q)
+	}
+	views := []cli.PeerView{this}
+	var reachable []discovery.Peer
 	for _, r := range f.ask(ctx, res.Peers, wire.Request{Op: wire.OpHello}, f.timeout) {
 		v := cli.PeerView{Name: r.peer.Name, Probe: "ssh " + r.peer.Host + " " + cmp.Or(r.peer.Cflk, discovery.DefaultCflk) + " peer"}
 		if r.err != nil {
 			v.Problem = r.err.Error()
 		} else if r.resp.Hello != nil {
 			v.Reachable, v.Harnesses, v.Jobs = true, r.resp.Hello.Harnesses, r.resp.Hello.Jobs
+			reachable = append(reachable, r.peer)
 		}
 		views = append(views, v)
 	}
+	f.addQuotas(ctx, views[1:], reachable)
 	return views, nil
+}
+
+// addQuotas asks the peers that answered for their quota. One whose answer is
+// not there or not valid has an unknown quota with the reason, never a missing one.
+func (f *fleet) addQuotas(ctx context.Context, views []cli.PeerView, peers []discovery.Peer) {
+	replies := f.ask(ctx, peers, wire.Request{Op: wire.OpQuota}, f.timeout)
+	next := 0
+	for i := range views {
+		if !views[i].Reachable {
+			continue
+		}
+		r := replies[next]
+		next++
+		switch {
+		case r.err != nil:
+			views[i].Quota = quotaUnknown(views[i].Harnesses, r.err)
+		case r.resp.Quota == nil:
+			views[i].Quota = quotaUnknown(views[i].Harnesses, errors.New("the peer answered quota without one"))
+		default:
+			views[i].Quota = cliQuota(*r.resp.Quota)
+		}
+	}
 }
 
 // findPeer is the discovered peer a person named; the name never becomes a host
