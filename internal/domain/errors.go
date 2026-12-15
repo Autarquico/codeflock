@@ -48,6 +48,13 @@ const (
 	CodeInternal        Code = "CF_INTERNAL"
 )
 
+// Codes of the transcript op: the owner does not share its transcripts with
+// other peers, and the cursor of a page does not fit the session any more.
+const (
+	CodeTranscriptNotShared Code = "CF_TRANSCRIPT_NOT_SHARED"
+	CodeTranscriptReset     Code = "CF_TRANSCRIPT_RESET"
+)
+
 // Error is a failure that carries a §40 code. Parsing and invariant failures
 // are not coded: they use sentinel errors such as ErrMalformedID.
 type Error struct {
@@ -85,6 +92,8 @@ var exitCodes = map[Code]int{
 	CodeDependencyCycle:          4,
 	CodeCursorExpired:            4,
 	CodePolicyDenied:             5,
+	CodeTranscriptNotShared:      5,
+	CodeTranscriptReset:          4,
 	CodeBudgetExceeded:           5,
 	CodeSecretUnavailable:        5,
 	CodeControllerUnreachable:    6,

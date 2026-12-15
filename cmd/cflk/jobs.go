@@ -73,8 +73,10 @@ type overrides struct {
 	// name, root and share place a peer apart from the machine's own: a test
 	// that runs two peers on one machine gives each its own.
 	name, root, share string
-	agents            map[string]runner.Agent
-	wrapper           func(launchDir string) []string
+	// config is the config file this peer reads (the one of the user if empty).
+	config  string
+	agents  map[string]runner.Agent
+	wrapper func(launchDir string) []string
 	// sessions, installed, faults and stopper stand in for the conversations of the
 	// machine, its harness binaries, the failures of a movement and the end of a process group.
 	sessions  *sessions.Local

@@ -8,10 +8,13 @@ package transcript
 
 import (
 	"encoding/json"
+	"fmt"
 	"strings"
 	"time"
 	"unicode/utf8"
 
+	"github.com/Autarquico/codeflock/internal/adapters/harness/claude"
+	"github.com/Autarquico/codeflock/internal/adapters/harness/codex"
 	"github.com/Autarquico/codeflock/internal/peer/sessions/usage"
 	"github.com/Autarquico/codeflock/internal/support/redact"
 )
@@ -59,14 +62,43 @@ func parse(raw []byte, read func(line []byte) []Entry) ([]Entry, error) {
 		return nil, err
 	}
 	var entries []Entry
-	for _, l := range ls {
-		entries = append(entries, read(l)...)
-	}
-	pair(entries)
-	for i := range entries {
-		entries[i] = scrub(entries[i])
+	for _, g := range group(ls, read) {
+		for _, e := range g {
+			entries = append(entries, Scrub(e))
+		}
 	}
 	return entries, nil
+}
+
+// Lines normalizes consecutive whole lines of a session, the entries of each
+// line apart, with the calls and results paired among the lines given: a call
+// whose result is in another window keeps its outcome unknown, and a result
+// whose call is in another has no tool. The entries are not scrubbed; what
+// leaves the peer goes through Scrub. A line that is not JSON gives no entries.
+func Lines(adapter string, lines [][]byte) ([][]Entry, error) {
+	switch adapter {
+	case claude.ID:
+		return group(lines, readClaude), nil
+	case codex.ID:
+		return group(lines, readCodex), nil
+	}
+	return nil, fmt.Errorf("transcript: %s keeps no transcript this peer reads", adapter)
+}
+
+// group reads every line and pairs the calls and results of all of them.
+func group(lines [][]byte, read func(line []byte) []Entry) [][]Entry {
+	groups := make([][]Entry, len(lines))
+	var flat []Entry
+	for i, l := range lines {
+		groups[i] = read(l)
+		flat = append(flat, groups[i]...)
+	}
+	pair(flat)
+	for i, at := 0, 0; i < len(groups); i++ {
+		groups[i] = flat[at : at+len(groups[i]) : at+len(groups[i])]
+		at += len(groups[i])
+	}
+	return groups
 }
 
 // pair gives every call the outcome of its result and every result the tool of
@@ -98,9 +130,9 @@ func pair(entries []Entry) {
 // NameLimit bounds the names an entry carries: its tool, call id and kind.
 const NameLimit = 256
 
-// scrub redacts the text of an entry whole and then cuts it to the limit of its
+// Scrub redacts the text of an entry whole and then cuts it to the limit of its
 // role; its names are redacted and cut too.
-func scrub(e Entry) Entry {
+func Scrub(e Entry) Entry {
 	limit := EntryLimit
 	if e.Role == RoleToolCall || e.Role == RoleToolResult {
 		limit = ToolLimit

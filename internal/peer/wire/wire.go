@@ -21,6 +21,7 @@ import (
 	"github.com/Autarquico/codeflock/internal/adapters/harness"
 	"github.com/Autarquico/codeflock/internal/domain"
 	"github.com/Autarquico/codeflock/internal/peer/job"
+	"github.com/Autarquico/codeflock/internal/peer/sessions/transcript"
 )
 
 // MaxHeader is the longest header line, newline excluded.
@@ -67,6 +68,8 @@ const (
 	OpScreen Op = "screen"
 	// OpUsage asks the owner of a Job for the tokens its session spent.
 	OpUsage Op = "usage"
+	// OpTranscript asks the owner of a Job, if it shares its transcripts, for one page of its conversation.
+	OpTranscript Op = "transcript"
 	// OpQuota asks a peer for the quota of its harnesses, as their files last said.
 	OpQuota  Op = "quota"
 	OpSend   Op = "send"
@@ -121,6 +124,9 @@ type Request struct {
 	Force    bool           `json:"force,omitempty"`
 	// Finish identifies a `pull --finish` the owner has under way.
 	Finish string `json:"finish,omitempty"`
+	// After is the cursor of the last page of a transcript the sender has, as the
+	// owner gave it; absent, the page is the first.
+	After string `json:"after,omitempty"`
 	// Size is the length of the body that follows: the prompt of a run, the text
 	// of a send, the session archive of a prepare.
 	Size int64 `json:"size,omitempty"`
@@ -144,20 +150,23 @@ type shape struct {
 	archive bool
 	// finish: the id of a finish is allowed, and required if finishRequired.
 	finish, finishRequired bool
+	// after: the cursor of a transcript is allowed.
+	after bool
 }
 
 var shapes = map[Op]shape{
-	OpHello:  {},
-	OpPS:     {},
-	OpShow:   {job: true, gen: true},
-	OpStop:   {job: true, gen: true},
-	OpResume: {job: true, gen: true, force: true},
-	OpScreen: {job: true, gen: true},
-	OpUsage:  {job: true, gen: true, genRequired: true},
-	OpQuota:  {},
-	OpSend:   {job: true, gen: true, body: true},
-	OpRun:    {job: true, run: true, repo: true, body: true},
-	OpMirror: {repo: true},
+	OpHello:      {},
+	OpPS:         {},
+	OpShow:       {job: true, gen: true},
+	OpStop:       {job: true, gen: true},
+	OpResume:     {job: true, gen: true, force: true},
+	OpScreen:     {job: true, gen: true},
+	OpUsage:      {job: true, gen: true, genRequired: true},
+	OpTranscript: {job: true, gen: true, genRequired: true, after: true},
+	OpQuota:      {},
+	OpSend:       {job: true, gen: true, body: true},
+	OpRun:        {job: true, run: true, repo: true, body: true},
+	OpMirror:     {repo: true},
 
 	OpMove:      {job: true, gen: true, genRequired: true, to: true},
 	OpMoveRetry: {job: true, gen: true, genRequired: true},
@@ -198,7 +207,7 @@ func (r Request) checkPresent(keys map[string]bool) error {
 	for key, allowed := range map[string]bool{
 		"job": sh.job, "gen": sh.gen, "repo": sh.repo, "size": sh.body,
 		"harness": sh.run, "commit": sh.run, "created_by": sh.run,
-		"to": sh.to, "transfer": sh.transfer, "history": sh.history, "force": sh.force, "finish": sh.finish,
+		"to": sh.to, "transfer": sh.transfer, "history": sh.history, "force": sh.force, "finish": sh.finish, "after": sh.after,
 	} {
 		if keys[key] && !allowed {
 			return protocolf("op %s: field %s is not allowed", r.Op, key)
@@ -228,6 +237,10 @@ func (r Request) Validate() error {
 		return protocolf("op %s: size %d is not between 1 and %d", r.Op, r.Size, sh.bodyLimit())
 	case !sh.body && r.Size != 0:
 		return protocolf("op %s takes no body", r.Op)
+	case r.After != "" && !sh.after:
+		return protocolf("op %s takes no cursor", r.Op)
+	case r.After != "" && !validCursorText(r.After):
+		return protocolf("the cursor is not valid")
 	}
 	if sh.run {
 		if !harnessPattern.MatchString(r.Harness) || !ValidCommit(r.Commit) || !ValidName(r.CreatedBy) {
@@ -439,6 +452,9 @@ type Response struct {
 	Finish *Finish `json:"finish,omitempty"`
 	// Usage is the answer of usage.
 	Usage *Usage `json:"usage,omitempty"`
+	// Transcript is the answer of transcript: its entries are the body, which
+	// WriteResponse writes from them and ReadResponse reads into them.
+	Transcript *Transcript `json:"transcript,omitempty"`
 	// Quota is the answer of quota.
 	Quota *Quota `json:"quota,omitempty"`
 	// Listing says the body is the list of Jobs (a ps), which WriteResponse
@@ -468,14 +484,14 @@ func (r Response) Validate() error {
 	if r.Listing {
 		limit = MaxListBody
 	}
-	if r.Size < 0 || r.Size > limit || (r.Listing && r.Size == 0) {
+	if r.Size < 0 || r.Size > limit || ((r.Listing || r.Transcript != nil) && r.Size == 0) {
 		return protocolf("response size %d is not valid", r.Size)
 	}
 	if len(r.Jobs) > MaxListedJobs {
 		return protocolf("%d Jobs in one listing", len(r.Jobs))
 	}
 	results := 0
-	for _, present := range []bool{r.Hello != nil, r.Job != nil, r.Listing || r.Jobs != nil, r.Mirror != "", r.Transfer != nil, r.Finish != nil, r.Usage != nil, r.Quota != nil} {
+	for _, present := range []bool{r.Hello != nil, r.Job != nil, r.Listing || r.Jobs != nil, r.Mirror != "", r.Transfer != nil, r.Finish != nil, r.Usage != nil, r.Transcript != nil, r.Quota != nil} {
 		if present {
 			results++
 		}
@@ -524,6 +540,11 @@ func (r Response) Validate() error {
 			return err
 		}
 	}
+	if r.Transcript != nil {
+		if err := r.Transcript.Validate(); err != nil {
+			return err
+		}
+	}
 	for _, v := range r.Jobs {
 		if err := v.Validate(); err != nil {
 			return err
@@ -536,7 +557,7 @@ func (r Response) Validate() error {
 // gives, about the Job that was asked, and nothing else.
 func (r Response) Expect(req Request) error {
 	var ok bool
-	bare := r.Transfer == nil && r.Finish == nil && r.Usage == nil && r.Quota == nil
+	bare := r.Transfer == nil && r.Finish == nil && r.Usage == nil && r.Quota == nil && r.Transcript == nil
 	switch req.Op {
 	case OpHello:
 		ok = r.Hello != nil && r.Job == nil && !r.Listing && r.Mirror == "" && r.Size == 0 && bare
@@ -549,14 +570,17 @@ func (r Response) Expect(req Request) error {
 	case OpMirror:
 		ok = r.Mirror != "" && r.Hello == nil && r.Job == nil && !r.Listing && r.Size == 0 && bare
 	case OpFinish:
-		ok = r.Finish != nil && r.Hello == nil && r.Job == nil && !r.Listing && r.Mirror == "" && r.Size == 0 && r.Transfer == nil && r.Usage == nil && r.Quota == nil
+		ok = r.Finish != nil && r.Hello == nil && r.Job == nil && !r.Listing && r.Mirror == "" && r.Size == 0 && r.Transfer == nil && r.Usage == nil && r.Quota == nil && r.Transcript == nil
 	case OpUsage:
-		ok = r.Usage != nil && r.Hello == nil && r.Job == nil && !r.Listing && r.Mirror == "" && r.Size == 0 && r.Transfer == nil && r.Finish == nil && r.Quota == nil
+		ok = r.Usage != nil && r.Hello == nil && r.Job == nil && !r.Listing && r.Mirror == "" && r.Size == 0 && r.Transfer == nil && r.Finish == nil && r.Quota == nil && r.Transcript == nil
+	case OpTranscript:
+		ok = r.Transcript != nil && r.Hello == nil && r.Job == nil && !r.Listing && r.Mirror == "" && r.Transfer == nil && r.Finish == nil && r.Usage == nil && r.Quota == nil &&
+			r.Transcript.advances(req.After)
 	case OpQuota:
-		ok = r.Quota != nil && r.Hello == nil && r.Job == nil && !r.Listing && r.Mirror == "" && r.Size == 0 && r.Transfer == nil && r.Finish == nil && r.Usage == nil
+		ok = r.Quota != nil && r.Hello == nil && r.Job == nil && !r.Listing && r.Mirror == "" && r.Size == 0 && r.Transfer == nil && r.Finish == nil && r.Usage == nil && r.Transcript == nil
 	case OpPrepare, OpAbortTransfer:
 		ok = r.Transfer != nil && r.Transfer.ID == req.Transfer && r.Transfer.Gen == req.Gen &&
-			r.Hello == nil && r.Job == nil && !r.Listing && r.Mirror == "" && r.Size == 0 && r.Finish == nil && r.Usage == nil && r.Quota == nil
+			r.Hello == nil && r.Job == nil && !r.Listing && r.Mirror == "" && r.Size == 0 && r.Finish == nil && r.Usage == nil && r.Quota == nil && r.Transcript == nil
 	}
 	if !ok {
 		return protocolf("the answer is not the one op %s asks for", req.Op)
@@ -788,10 +812,20 @@ func ReadResponse(r io.Reader) (Response, []byte, error) {
 	if err := resp.Validate(); err != nil {
 		return Response{}, nil, err
 	}
-	if resp.Listing {
+	switch {
+	case resp.Listing:
 		if resp.Jobs, err = decodeJobs(body); err != nil {
 			return Response{}, nil, err
 		}
+	case resp.Transcript != nil:
+		if resp.Transcript.Entries, err = decodeEntries(body); err != nil {
+			return Response{}, nil, err
+		}
+		if err := resp.Transcript.checkNotEmpty(); err != nil {
+			return Response{}, nil, err
+		}
+	}
+	if resp.Listing || resp.Transcript != nil {
 		if err := resp.Validate(); err != nil {
 			return Response{}, nil, err
 		}
@@ -837,6 +871,26 @@ func WriteResponse(w io.Writer, resp Response, body []byte) error {
 			return protocolf("listing of %d bytes", len(list))
 		}
 		resp.Listing, body = true, list
+	}
+	if resp.Transcript != nil {
+		if len(body) > 0 {
+			return protocolf("a transcript with a body of its own")
+		}
+		if err := resp.Transcript.checkNotEmpty(); err != nil {
+			return err
+		}
+		entries := resp.Transcript.Entries
+		if entries == nil {
+			entries = []transcript.Entry{}
+		}
+		page, err := json.Marshal(entries)
+		if err != nil {
+			return err
+		}
+		if len(page) > MaxBody {
+			return protocolf("transcript page of %d bytes", len(page))
+		}
+		body = page
 	}
 	resp.Size = int64(len(body))
 	return WriteFrame(w, resp, body)
