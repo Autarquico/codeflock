@@ -368,6 +368,8 @@ func (s Snapshot) Validate() error {
 type EvalOrder struct {
 	Argv    []string `json:"argv"`
 	Timeout int      `json:"timeout_sec,omitempty"`
+	// Finish evaluates the commit a finish under way sealed, not a snapshot.
+	Finish string `json:"finish,omitempty"`
 }
 
 // Eval is what a peer says of an eval of one of its Jobs.
@@ -434,6 +436,10 @@ type JobView struct {
 	// Base is the commit the Job started from; CreatedAt, when (RFC 3339).
 	Base      string `json:"base,omitempty"`
 	CreatedAt string `json:"created_at,omitempty"`
+	// LastEval is the status of the last eval of the Job, over LastEvalCommit, ended at LastEvalAt (RFC 3339).
+	LastEval       string `json:"last_eval,omitempty"`
+	LastEvalCommit string `json:"last_eval_commit,omitempty"`
+	LastEvalAt     string `json:"last_eval_at,omitempty"`
 }
 
 // maxViewText bounds each text field of a view.
@@ -457,7 +463,9 @@ func (v JobView) Clamp() JobView {
 // or whose text is longer than the bound: the rest is text that is only ever printed.
 func (v JobView) Validate() error {
 	if !job.ValidID(v.ID) || !job.State(v.State).Valid() || v.Gen < 0 || v.MovedGen < 0 ||
-		(v.Base != "" && !ValidCommit(v.Base)) || (v.CreatedAt != "" && !validTime(v.CreatedAt)) {
+		(v.Base != "" && !ValidCommit(v.Base)) || (v.CreatedAt != "" && !validTime(v.CreatedAt)) ||
+		(v.LastEval != "" && !slices.Contains(evalStatuses, v.LastEval)) || (v.LastEvalCommit != "" && !ValidCommit(v.LastEvalCommit)) ||
+		(v.LastEvalAt != "" && !validTime(v.LastEvalAt)) {
 		return protocolf("job view %q is not valid", v.ID)
 	}
 	for _, f := range v.texts() {

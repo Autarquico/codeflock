@@ -25,6 +25,7 @@ A `<job>` is an id like `job-abcde23456`. Commands on a remote Job carry the gen
 | `cflk diff <job> [<job>] [--patch]` | Compare its work with where it started, or with another Job, without stopping them |
 | `cflk eval <job> [--wait] [--timeout 10m] -- <command>…` | Run a command (without a shell) over a snapshot of its work, in a worktree apart on its peer, without stopping it; `--wait` exits 0 passed, 1 failed, 124 timeout, 125 error |
 | `cflk eval <job> --show [<eval>]` | How an eval went (the last one without an id), with the end of its log |
+| `cflk pull <job> --finish --eval [--eval-timeout 10m] -- <command>…` | Seal the work, run the command over exactly that commit on the Job's peer and bring it only if it passes; otherwise the Job is stopped again |
 | `cflk pull <job> --finish --abort` | Give up a `finishing` pull, the Job returns to `stopped` |
 | `cflk doctor [--fix]` | Check this machine |
 | `cflk mcp serve\|install\|uninstall` | The MCP server, see [Use cflk from Claude Code](../mcp/) |

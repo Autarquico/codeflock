@@ -6,11 +6,13 @@ import (
 	"fmt"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/Autarquico/codeflock/internal/cli"
 	"github.com/Autarquico/codeflock/internal/domain"
 	"github.com/Autarquico/codeflock/internal/peer/checkout"
 	"github.com/Autarquico/codeflock/internal/peer/discovery"
+	"github.com/Autarquico/codeflock/internal/peer/eval"
 	"github.com/Autarquico/codeflock/internal/peer/job"
 	"github.com/Autarquico/codeflock/internal/peer/remote"
 	"github.com/Autarquico/codeflock/internal/peer/runner"
@@ -250,15 +252,18 @@ func (f *fleet) Pull(ctx context.Context, req cli.PullRequest) (cli.JobView, err
 			return cli.JobView{}, err
 		}
 	}
+	if len(req.Eval) > 0 && (!req.Finish || req.Abort) {
+		return cli.JobView{}, invalid("--eval goes with --finish")
+	}
 	if req.Finish {
-		return f.finish(ctx, o, me, names, req.Push)
+		return f.finish(ctx, o, me, names, req.Push, wire.EvalOrder{Argv: req.Eval, Timeout: int(req.EvalTimeout / time.Second)})
 	}
 	return f.move(ctx, cli.MoveRequest{ID: req.ID, To: me}, names)
 }
 
 // finish asks the owner for the finish and brings its commit to the repository of
 // the current directory as the branch cflk/<id>.
-func (f *fleet) finish(ctx context.Context, o owner, self string, names []string, push bool) (cli.JobView, error) {
+func (f *fleet) finish(ctx context.Context, o owner, self string, names []string, push bool, check wire.EvalOrder) (cli.JobView, error) {
 	src, err := sourceOf(ctx, "")
 	if err != nil {
 		return cli.JobView{}, err
@@ -288,6 +293,11 @@ func (f *fleet) finish(ctx context.Context, o owner, self string, names []string
 	if o.view.State == string(job.Done) {
 		return finishedAlready(ctx, src.dir, o.view, branch, info.Commit, push)
 	}
+	if len(check.Argv) > 0 {
+		if err := f.evalFinish(ctx, o, info, check); err != nil {
+			return cli.JobView{}, err
+		}
+	}
 	if err := p.releaseBranch(ctx, src.dir, o.view.ID, branch); err != nil {
 		return cli.JobView{}, finishStuck(o.view.ID, err)
 	}
@@ -316,6 +326,42 @@ func (f *fleet) finish(ctx context.Context, o owner, self string, names []string
 	}
 	return cli.JobView(*resp.Job), dropSealRef(ctx, src.dir, o.view.ID, o.view.Gen+1)
 }
+
+// evalFinish evaluates the commit a finish sealed, before anything is brought
+// here, and waits for the result. One that does not pass gives the finish up:
+// the Job goes back to stopped, as with `pull --finish --abort`.
+func (f *fleet) evalFinish(ctx context.Context, o owner, info wire.Finish, check wire.EvalOrder) error {
+	check.Finish = info.ID
+	o.view.FinishID = info.ID
+	giveUp := func(why error) error {
+		if _, err := f.abortFinish(context.WithoutCancel(ctx), o); err != nil {
+			return fmt.Errorf("%w; and the finish could not be given up: %w (`cflk pull --finish --abort %s`)", why, err, o.view.ID)
+		}
+		return why
+	}
+	started, err := f.evalOrder(ctx, o, check)
+	if err != nil {
+		return giveUp(err)
+	}
+	v := started
+	for v.Status == eval.Running {
+		select {
+		case <-ctx.Done():
+			return fmt.Errorf("%w: the eval %s goes on; the Job stays finishing (`cflk eval %s --show %s`, then `cflk pull --finish` or `--abort`)", ctx.Err(), started.ID, o.view.ID, started.ID)
+		case <-time.After(evalFinishPoll):
+		}
+		if v, err = f.EvalShow(ctx, o.view.ID, started.ID); err != nil {
+			return giveUp(err)
+		}
+	}
+	if v.Status != eval.Passed {
+		return giveUp(domain.NewError(domain.CodeEvalFailed, fmt.Sprintf("the eval %s of what job %s would bring is %s: nothing was brought and the Job is stopped again (`cflk eval %s --show %s`)", v.ID, o.view.ID, v.Status, o.view.ID, v.ID), nil))
+	}
+	return nil
+}
+
+// evalFinishPoll is how often a finish asks how its eval goes.
+var evalFinishPoll = time.Second
 
 // abortFinish asks the owner to leave `finishing`. It only counts when the owner answers.
 func (f *fleet) abortFinish(ctx context.Context, o owner) (cli.JobView, error) {

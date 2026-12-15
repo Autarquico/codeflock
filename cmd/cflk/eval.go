@@ -123,16 +123,21 @@ func (l *localJobs) evalStart(ctx context.Context, in server.EvalInput) (wire.Ev
 		if err := j.ExpectGen(in.Gen); err != nil {
 			return err
 		}
-		switch j.State {
-		case job.Moving, job.Finishing, job.Stopping, job.Moved:
+		sealed := in.Order.Finish != ""
+		switch {
+		case sealed && (j.State != job.Finishing || j.Finish == nil || j.Finish.ID != in.Order.Finish):
+			return domain.NewError(domain.CodeConfirmationStale, fmt.Sprintf("job %s has no finish %s under way to evaluate", j.ID, in.Order.Finish), nil)
+		case !sealed && (j.State == job.Moving || j.State == job.Finishing || j.State == job.Stopping || j.State == job.Moved):
 			return domain.NewError(domain.CodeInvalidTransition, fmt.Sprintf("job %s is %s: its work cannot be evaluated now", j.ID, j.State), nil)
 		}
 		if eid, ok := p.runningEval(j.ID); ok {
 			return domain.NewError(domain.CodeInProgress, fmt.Sprintf("job %s has the eval %s under way: one at a time", j.ID, eid), nil)
 		}
 		p.sweepEvals(ctx, j.ID)
-		commit, err := p.capture(ctx, *j)
-		if err != nil {
+		var commit string
+		if sealed {
+			commit = j.Finish.Commit // what the finish brings, exactly
+		} else if commit, err = p.capture(ctx, *j); err != nil {
 			return err
 		}
 		spec := eval.Spec{ID: eval.NewID(time.Now()), Argv: in.Order.Argv, Timeout: timeout, Commit: commit}
@@ -244,11 +249,23 @@ func runEval(dir string) error {
 	res := eval.Run(dir, os.Environ())
 	removeEvalWorktree(context.Background(), dir) // before the result: once it is there, the Job is free
 	err := eval.Finish(dir, res)
+	noteEval(dir, res)
 	marker := filepath.Join(filepath.Dir(dir), evalRunning)
 	if raw, rerr := os.ReadFile(marker); rerr == nil && strings.TrimSpace(string(raw)) == filepath.Base(dir) { //nolint:gosec // a record of this peer
 		_ = os.Remove(marker) //nolint:gosec // idem
 	}
 	return err
+}
+
+// noteEval keeps the result in the record of the Job the eval is of, which
+// lives four directories up: <root>/jobs/<id>/evals/<eid>.
+func noteEval(dir string, res eval.Result) {
+	jobDir := filepath.Dir(filepath.Dir(dir))
+	store := job.NewStore(filepath.Dir(filepath.Dir(jobDir)))
+	_ = store.WithLockSave(filepath.Base(jobDir), func(j *job.Job, save func() error) error {
+		j.LastEval = &job.EvalNote{ID: res.ID, Status: res.Status, Commit: res.Commit, At: res.EndedAt}
+		return save()
+	})
 }
 
 // evalShow is the owner's side of eval-show: the eval (the last one when eid
@@ -296,7 +313,10 @@ func (f *fleet) Eval(ctx context.Context, req cli.EvalRequest) (cli.EvalView, er
 	if err != nil {
 		return cli.EvalView{}, err
 	}
-	order := wire.EvalOrder{Argv: req.Argv, Timeout: int(req.Timeout / time.Second)}
+	return f.evalOrder(ctx, o, wire.EvalOrder{Argv: req.Argv, Timeout: int(req.Timeout / time.Second)})
+}
+
+func (f *fleet) evalOrder(ctx context.Context, o owner, order wire.EvalOrder) (cli.EvalView, error) {
 	if o.peer == nil {
 		e, err := f.local.evalStart(ctx, server.EvalInput{Job: o.view.ID, Gen: o.view.Gen, Order: order})
 		return evalView(o, e, nil), err

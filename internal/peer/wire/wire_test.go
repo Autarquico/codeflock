@@ -356,3 +356,19 @@ func TestAnEvalCarriesItsOrderAndAnswersWithTheEval(t *testing.T) {
 		t.Error("a snapshot answered an eval")
 	}
 }
+
+func TestAViewSaysItsLastEvalWithinBounds(t *testing.T) {
+	ok := JobView{ID: "job-aaaaaaaaaa", State: "running", LastEval: "passed", LastEvalCommit: strings.Repeat("a", 40), LastEvalAt: "2026-12-15T10:00:00Z"}
+	if err := ok.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	for name, v := range map[string]JobView{
+		"a status": {ID: "job-aaaaaaaaaa", State: "running", LastEval: "great"},
+		"a commit": {ID: "job-aaaaaaaaaa", State: "running", LastEvalCommit: "HEAD"},
+		"a time":   {ID: "job-aaaaaaaaaa", State: "running", LastEvalAt: "yesterday"},
+	} {
+		if v.Validate() == nil {
+			t.Errorf("%s that is not one was taken", name)
+		}
+	}
+}

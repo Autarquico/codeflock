@@ -521,6 +521,9 @@ func view(j job.Job, problem string) cli.JobView {
 		v.FinishID = j.Finish.ID
 	}
 	v.Base, v.CreatedAt = baseOf(j), timeText(j.CreatedAt)
+	if e := j.LastEval; e != nil {
+		v.LastEval, v.LastEvalCommit, v.LastEvalAt = e.Status, e.Commit, timeText(e.At)
+	}
 	return v
 }
 

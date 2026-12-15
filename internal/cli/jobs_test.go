@@ -58,7 +58,11 @@ func (f *fakeJobs) Move(_ context.Context, r MoveRequest) (JobView, error) {
 }
 
 func (f *fakeJobs) Pull(_ context.Context, r PullRequest) (JobView, error) {
-	f.called = append(f.called, fmt.Sprintf("pull %s finish=%v push=%v abort=%v", r.ID, r.Finish, r.Push, r.Abort))
+	call := fmt.Sprintf("pull %s finish=%v push=%v abort=%v", r.ID, r.Finish, r.Push, r.Abort)
+	if len(r.Eval) > 0 {
+		call += fmt.Sprintf(" eval=%q %s", r.Eval, r.EvalTimeout)
+	}
+	f.called = append(f.called, call)
 	return JobView{ID: r.ID, Branch: "cflk/" + r.ID, State: "done"}, f.err
 }
 
@@ -349,5 +353,32 @@ func TestWaitingForAnEvalInJSONPrintsItAndExitsWithItsResult(t *testing.T) {
 	}
 	if code, _, _ := runWith(Options{Jobs: &fakeJobs{}}, "eval", "job-aaaaaaaaaa", "--timeout", "500ms", "--", "make"); code == 0 {
 		t.Error("a timeout under 1s was taken")
+	}
+}
+
+func TestAFinishCanBeGatedByAnEval(t *testing.T) {
+	f := &fakeJobs{}
+	code, _, errOut := runWith(Options{Jobs: f}, "pull", "--finish", "job-aaaaaaaaaa", "--eval", "--eval-timeout", "5m", "--", "go", "test", "./...")
+	if code != 0 || f.called[0] != `pull job-aaaaaaaaaa finish=true push=false abort=false eval=["go" "test" "./..."] 5m0s` {
+		t.Errorf("exit %d, called %v, stderr %q", code, f.called, errOut)
+	}
+	for _, args := range [][]string{
+		{"pull", "--finish", "job-aaaaaaaaaa", "--eval"},
+		{"pull", "--finish", "job-aaaaaaaaaa", "--", "go", "test"},
+		{"pull", "--finish", "job-aaaaaaaaaa", "--eval", "--eval-timeout", "10ms", "--", "make"},
+	} {
+		if code, _, _ := runWith(Options{Jobs: &fakeJobs{}}, args...); code == 0 {
+			t.Errorf("%q was taken", args)
+		}
+	}
+}
+
+func TestShowSaysTheLastEval(t *testing.T) {
+	var b strings.Builder
+	if err := printJob(&b, JobView{ID: "job-aaaaaaaaaa", State: "running", LastEval: "failed", LastEvalCommit: strings.Repeat("c", 40), LastEvalAt: "2026-12-15T10:00:00Z"}); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(b.String(), "last eval:") || !strings.Contains(b.String(), "failed over cccccccccccc") {
+		t.Errorf("%q", b.String())
 	}
 }

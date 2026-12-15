@@ -233,3 +233,53 @@ func TestCleaningAJobThatMovedDeletesItsEvals(t *testing.T) {
 		t.Errorf("the evals of a Job that moved are still there: %v", err)
 	}
 }
+
+// The eval of a finish runs over the commit the finish seals, and only one that
+// passes brings it.
+func TestAFinishWithAnEvalBringsOnlyWhatPassed(t *testing.T) {
+	evalFinishPoll = 20 * time.Millisecond
+	t.Cleanup(func() { evalFinishPoll = time.Second })
+	n := newMoveNet(t, []fakeharness.Step{neverEnds}, "laptop", "mini")
+	v := n.delegated(t, "mini")
+	n.writeInto(t, "mini", v, "notes.txt", "half done")
+
+	_, err := n.fleet("laptop").Pull(t.Context(), cli.PullRequest{ID: v.ID, Finish: true, Eval: []string{"grep", "-q", "all done", "notes.txt"}})
+	requireCode(t, err, domain.CodeEvalFailed)
+	if r := n.record(t, "mini", v.ID); r.State != job.Stopped || r.LastEval == nil || r.LastEval.Status != eval.Failed {
+		t.Fatalf("after a failed eval the Job is %s, last eval %+v", r.State, r.LastEval)
+	}
+	if refs := runGit(t, ".", "for-each-ref", "refs/heads/cflk/"+v.ID); refs != "" {
+		t.Fatalf("the branch came: %s", refs)
+	}
+
+	n.writeInto(t, "mini", v, "notes.txt", "all done")
+	done, err := n.fleet("laptop").Pull(t.Context(), cli.PullRequest{ID: v.ID, Finish: true, Eval: []string{"grep", "-q", "all done", "notes.txt"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	there := n.record(t, "mini", v.ID)
+	if done.State != "done" || there.LastEval == nil || there.LastEval.Status != eval.Passed || there.LastEval.Commit != there.Finish.Commit {
+		t.Errorf("done %+v, last eval %+v, sealed %s", done, there.LastEval, there.Finish.Commit)
+	}
+	if got := runGit(t, ".", "show", "cflk/"+v.ID+":notes.txt"); got != "all done" {
+		t.Errorf("the branch has %q", got)
+	}
+}
+
+func TestShowAndDiffSayTheLastEval(t *testing.T) {
+	n := newMoveNet(t, []fakeharness.Step{neverEnds}, "laptop", "mini")
+	v := n.delegated(t, "mini")
+	first, err := n.fleet("laptop").Eval(t.Context(), cli.EvalRequest{ID: v.ID, Argv: []string{"true"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitEval(t, n.fleet("laptop"), v.ID, first.ID)
+	shown, err := n.fleet("laptop").Show(t.Context(), v.ID)
+	if err != nil || shown.LastEval != eval.Passed || shown.LastEvalCommit != first.Commit || shown.LastEvalAt == "" {
+		t.Errorf("show %+v: %v", shown, err)
+	}
+	res, err := n.fleet("laptop").Diff(t.Context(), cli.DiffRequest{A: v.ID})
+	if err != nil || res.Jobs[0].LastEval != eval.Passed {
+		t.Errorf("diff %+v: %v", res.Jobs, err)
+	}
+}

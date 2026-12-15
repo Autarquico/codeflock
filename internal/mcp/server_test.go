@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"io"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -315,7 +316,7 @@ func TestMovePullAndCleanMapToTheirRequests(t *testing.T) {
 	call(t, s, "jobs_pull", map[string]any{"job": id, "finish": true, "push": true})
 	call(t, s, "jobs_pull", map[string]any{"job": id, "finish": true, "abort": true})
 	wantPulls := []cli.PullRequest{{ID: id}, {ID: id, Finish: true, Push: true}, {ID: id, Finish: true, Abort: true}}
-	if !slices.Equal(f.pulls, wantPulls) {
+	if !reflect.DeepEqual(f.pulls, wantPulls) {
 		t.Errorf("pulls = %+v", f.pulls)
 	}
 
