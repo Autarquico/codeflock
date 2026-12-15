@@ -83,3 +83,23 @@ func TestTheTimeoutOfAnEvalIsBounded(t *testing.T) {
 		}
 	}
 }
+
+func TestAnEvalWhoseLogCannotBeWrittenIsAnError(t *testing.T) {
+	if _, err := os.Stat("/dev/full"); err != nil {
+		t.Skip("no /dev/full here")
+	}
+	dir := t.TempDir()
+	if err := os.Mkdir(filepath.Join(dir, WorktreeIn), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("/dev/full", filepath.Join(dir, LogFile)); err != nil {
+		t.Fatal(err)
+	}
+	raw, _ := json.Marshal(Spec{ID: "ev-0000000000001", Argv: []string{"echo", "out"}, Timeout: time.Minute, Commit: strings.Repeat("a", 40)})
+	if err := os.WriteFile(filepath.Join(dir, SpecFile), raw, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if res := Run(dir, os.Environ()); res.Status != Error || !strings.Contains(res.Problem, "log") {
+		t.Errorf("%+v", res)
+	}
+}

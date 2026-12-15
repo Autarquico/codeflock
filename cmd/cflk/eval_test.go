@@ -3,6 +3,7 @@
 package main
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -14,6 +15,7 @@ import (
 	"github.com/Autarquico/codeflock/internal/peer/eval"
 	"github.com/Autarquico/codeflock/internal/peer/job"
 	"github.com/Autarquico/codeflock/internal/testutil/fakeharness"
+	"github.com/Autarquico/codeflock/internal/worker/procident"
 )
 
 // waitEval asks how an eval goes until it ends.
@@ -149,7 +151,7 @@ func TestAJobKeepsItsLastEvals(t *testing.T) {
 func TestCleanAndFinishWaitForAnEval(t *testing.T) {
 	n := newMoveNet(t, []fakeharness.Step{neverEnds}, "laptop", "mini")
 	v := n.delegated(t, "mini")
-	first, err := n.fleet("laptop").Eval(t.Context(), cli.EvalRequest{ID: v.ID, Argv: []string{"sleep", "30"}, Timeout: 2 * time.Second})
+	first, err := n.fleet("laptop").Eval(t.Context(), cli.EvalRequest{ID: v.ID, Argv: []string{"sleep", "30"}, Timeout: 10 * time.Second})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -171,5 +173,63 @@ func TestCleanAndFinishWaitForAnEval(t *testing.T) {
 	p, _ := n.peers["mini"].open()
 	if _, err := os.Stat(p.evalsDir(v.ID)); !os.IsNotExist(err) {
 		t.Errorf("the evals of the Job are still there: %v", err)
+	}
+}
+
+func TestAnEvalIsAliveOnlyAsTheProcessThatWasRecorded(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, eval.SpecFile), []byte("{}"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if !evalAlive(dir) {
+		t.Error("an eval just started, without its pid yet, is not alive")
+	}
+	old := time.Now().Add(-time.Hour)
+	if err := os.Chtimes(filepath.Join(dir, eval.SpecFile), old, old); err != nil {
+		t.Fatal(err)
+	}
+	if evalAlive(dir) {
+		t.Error("an eval that never recorded its pid is alive an hour later")
+	}
+	self := os.Getpid()
+	token, err := procident.StartOf(self)
+	if err != nil {
+		t.Skipf("this platform cannot tell when a process started: %v", err)
+	}
+	for record, want := range map[string]bool{
+		fmt.Sprintf("%d %s", self, token):    true,
+		fmt.Sprintf("%d %s", self, "1|2"):    false, // the pid of another process, reused
+		fmt.Sprintf("%d %s", 1<<22+7, token): false, // gone
+		"not a pid":                          false,
+	} {
+		if err := os.WriteFile(filepath.Join(dir, evalPIDFile), []byte(record), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if got := evalAlive(dir); got != want {
+			t.Errorf("%q: alive %v", record, got)
+		}
+	}
+}
+
+// A Job that moved keeps its directory here (its record says where it went):
+// its evals, and their logs, go with the clean all the same.
+func TestCleaningAJobThatMovedDeletesItsEvals(t *testing.T) {
+	n := newMoveNet(t, []fakeharness.Step{neverEnds}, "laptop", "mini")
+	v := n.delegated(t, "mini")
+	first, err := n.fleet("laptop").Eval(t.Context(), cli.EvalRequest{ID: v.ID, Argv: []string{"true"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitEval(t, n.fleet("laptop"), v.ID, first.ID)
+	mustPull(t, n.fleet("laptop"), cli.PullRequest{ID: v.ID})
+	p, _ := n.peers["mini"].open()
+	if _, err := os.Stat(p.evalsDir(v.ID)); err != nil {
+		t.Fatalf("no evals to clean: %v", err)
+	}
+	if _, err := n.peers["mini"].Clean(t.Context(), v.ID, true); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(p.evalsDir(v.ID)); !os.IsNotExist(err) {
+		t.Errorf("the evals of a Job that moved are still there: %v", err)
 	}
 }

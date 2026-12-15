@@ -173,11 +173,14 @@ func (p *peer) startEval(ctx context.Context, evaluator func(string) []string, j
 	}
 	go func() { _ = cmd.Wait() }()                 // reaped when it ends, if this process lives that long
 	token, _ := procident.StartOf(cmd.Process.Pid) // none: Verify is Unknown and the pid alone is looked at
-	if err := atomicfile.Write(filepath.Join(dir, evalPIDFile), []byte(fmt.Sprintf("%d %s", cmd.Process.Pid, token)), 0o600); err != nil {
-		return err
+	err = atomicfile.Write(filepath.Join(dir, evalPIDFile), []byte(fmt.Sprintf("%d %s", cmd.Process.Pid, token)), 0o600)
+	if err == nil {
+		err = atomicfile.Write(filepath.Join(p.evalsDir(j.ID), evalRunning), []byte(spec.ID), 0o600)
 	}
-	if err := atomicfile.Write(filepath.Join(p.evalsDir(j.ID), evalRunning), []byte(spec.ID), 0o600); err != nil {
-		return err
+	if err != nil {
+		// Not recorded, it would run unseen: its session (it leads it) goes, and the eval with it.
+		_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
+		return fail(err)
 	}
 	pruneEvals(ctx, p.evalsDir(j.ID), spec.ID)
 	return nil

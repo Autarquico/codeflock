@@ -66,20 +66,8 @@ func (l *localJobs) finish(ctx context.Context, in server.FinishInput) (wire.Fin
 	case job.Moving:
 		return wire.Finish{}, movingError(j)
 	default:
-		release, err := p.store.LockStart(j.ID) // as an eval takes it to start: neither goes ahead of the other
-		if err != nil {
+		if err := p.stopForFinish(ctx, j, in.Gen); err != nil {
 			return wire.Finish{}, err
-		}
-		err = p.refuseDuringEval(j.ID, "finish")
-		release()
-		if err != nil {
-			return wire.Finish{}, err
-		}
-		if err := cleanSubmodules(ctx, p.store.WorktreeDir(j.ID, j.Gen)); err != nil {
-			return wire.Finish{}, err
-		}
-		if err := p.runner.Stop(ctx, in.Job, runner.Expect(in.Gen)); err != nil {
-			return wire.Finish{}, mapErr(err)
 		}
 	}
 	sealed, err := p.sealFinish(ctx, in)
@@ -94,6 +82,24 @@ func (l *localJobs) finish(ctx context.Context, in server.FinishInput) (wire.Fin
 		return wire.Finish{}, finishStuck(sealed.ID, err)
 	}
 	return out, nil
+}
+
+// stopForFinish stops the agent of a Job a finish takes, holding the start lock
+// an eval takes too: no eval starts between the look for one and the stop, and
+// once stopped the Job is no longer one an eval starts on.
+func (p *peer) stopForFinish(ctx context.Context, j job.Job, gen int) error {
+	release, err := p.store.LockStart(j.ID)
+	if err != nil {
+		return err
+	}
+	defer release()
+	if err := p.refuseDuringEval(j.ID, "finish"); err != nil {
+		return err
+	}
+	if err := cleanSubmodules(ctx, p.store.WorktreeDir(j.ID, j.Gen)); err != nil {
+		return err
+	}
+	return mapErr(p.runner.Stop(ctx, j.ID, runner.Expect(gen)))
 }
 
 // sealFinish is steps 1 to 2 of a finish under the Job's lock: the work is sealed
