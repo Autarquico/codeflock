@@ -26,7 +26,6 @@ import (
 	"github.com/Autarquico/codeflock/internal/config"
 	"github.com/Autarquico/codeflock/internal/domain"
 	"github.com/Autarquico/codeflock/internal/peer/job"
-	"github.com/Autarquico/codeflock/internal/peer/notify"
 	"github.com/Autarquico/codeflock/internal/peer/runner"
 	"github.com/Autarquico/codeflock/internal/peer/sessions"
 )
@@ -142,7 +141,7 @@ func openPeer(exe string, over overrides) (*peer, error) {
 			Wrapper:   wrapper,
 			NotifyCmd: []string{exe, "internal", "notify"},
 			HookCmd:   []string{exe, "internal", "hook", "waiting"},
-			OnWaiting: func(launchDir, turn string) { spawnNotice(launchDir, notify.Waiting, turn) },
+			OnWaiting: func(launchDir, turn string) { spawnNotice(launchDir, launchWaiting, turn) },
 			Agents:    over.agents,
 			Stopper:   over.stopper,
 		}),

@@ -337,7 +337,8 @@ func (r *Runner) importSession(ctx context.Context, j *job.Job) error {
 	}
 	in := Input{
 		Job: *j, Worktree: r.cfg.Store.WorktreeDir(j.ID, j.Gen), LaunchDir: launchDir,
-		Waiting: r.cfg.Store.WaitingPath(j.ID, j.Launch.ID), SessionFile: file, OnWaiting: r.cfg.OnWaiting,
+		// No OnWaiting: a session imported late may be long past the turn it marks.
+		Waiting: r.cfg.Store.WaitingPath(j.ID, j.Launch.ID), SessionFile: file,
 	}
 	session, err := r.discover(ctx, agent, in, r.cfg.Store.ExitPath(j.ID, j.Launch.ID), started.StartedAt)
 	if err != nil || session == "" {

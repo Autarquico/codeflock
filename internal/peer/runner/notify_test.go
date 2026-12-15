@@ -111,7 +111,7 @@ func claudeHooksSetAndClear(t *testing.T, hookCmd []string) {
 		t.Fatal(err)
 	}
 	marker, settings := filepath.Join(dir, "waiting"), filepath.Join(dir, runner.ClaudeSettingsFile)
-	if err := runner.WriteClaudeSettings(settings, marker, hookCmd); err != nil {
+	if err := runner.WriteClaudeSettings(settings, marker, dir, hookCmd); err != nil {
 		t.Fatal(err)
 	}
 	hooks := runner.ReadHooks(t, settings)
@@ -165,14 +165,14 @@ func TestOnlyTheHookThatWritesTheMarkerStartsATurn(t *testing.T) {
 func TestATurnEndedBeforeTheSessionWasKnownIsTold(t *testing.T) {
 	dir := t.TempDir()
 	marker, sessionFile := filepath.Join(dir, "waiting"), filepath.Join(dir, "session")
-	if _, err := runner.NotifyTurn(marker, sessionFile, `{"type":"agent-turn-complete","thread-id":"t1"}`); err != nil {
+	if _, err := runner.NotifyTurn(marker, sessionFile, `{"type":"agent-turn-complete","thread-id":"t1","turn-id":"turn-1"}`); err != nil {
 		t.Fatal(err)
 	}
 	var told []string
 	if err := runner.MarkTurnsEndedBefore(marker, sessionFile, "t1", func(launchDir, turn string) { told = append(told, launchDir+"|"+turn) }); err != nil {
 		t.Fatal(err)
 	}
-	if len(told) != 1 || told[0] != dir+"|"+runner.FirstTurn {
+	if len(told) != 1 || told[0] != dir+"|turn-1" { // the key Codex's notify would claim
 		t.Errorf("told = %v", told)
 	}
 }

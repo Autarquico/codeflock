@@ -4,6 +4,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -21,6 +22,7 @@ import (
 	"github.com/Autarquico/codeflock/internal/peer/server"
 	"github.com/Autarquico/codeflock/internal/peer/wire"
 	"github.com/Autarquico/codeflock/internal/testutil/fakeharness"
+	"github.com/Autarquico/codeflock/internal/worker/execwrap"
 )
 
 // ntfyServer records the notices it is sent.
@@ -281,6 +283,24 @@ func TestAFinishedPullIsOneDoneHoweverOftenItIsAcknowledged(t *testing.T) {
 func TestThePreviewNeverCarriesACredentialOfTheJob(t *testing.T) {
 	const token = "sk-ant-oat01-notice-test-secret" //nolint:gosec // a fake value the notice must not carry
 	t.Setenv("CLAUDE_CODE_OAUTH_TOKEN", token)
+	for _, tt := range []struct{ question, want string }{
+		{"use the token " + token + " ?", ""},
+		{"Which branch, main or dev?", "Which branch, main or dev?"},
+	} {
+		raw := previewOf(t, tt.question)
+		var got notify.Notice
+		if err := json.Unmarshal(raw, &got); err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(string(raw), token) || !strings.Contains(got.Preview, tt.want) || (tt.want == "" && got.Preview != "") {
+			t.Errorf("%q: the notice is %s", tt.question, raw)
+		}
+	}
+}
+
+// previewOf is the notice a hook gets, with preview on, of a Job whose agent asks question.
+func previewOf(t *testing.T, question string) []byte {
+	t.Helper()
 	out := filepath.Join(t.TempDir(), "notice.json")
 	hook := filepath.Join(t.TempDir(), "hook.sh")
 	if err := os.WriteFile(hook, []byte("#!/bin/sh\ncat > \"$1\"\n"), 0o755); err != nil { //nolint:gosec // a hook of the test
@@ -289,7 +309,7 @@ func TestThePreviewNeverCarriesACredentialOfTheJob(t *testing.T) {
 	notifyConfig(t, "hook = [\""+hook+"\", \""+out+"\"]\npreview = true\n")
 	repoWithOrigin(t)
 	l := peerWith(t, fake,
-		fakeharness.Step{Emit: &fakeharness.Line{Type: harness.EventInputRequired, Message: "use the token " + token + " ?"}},
+		fakeharness.Step{Emit: &fakeharness.Line{Type: harness.EventInputRequired, Message: question}},
 		fakeharness.Step{WaitFile: &fakeharness.WaitFile{Path: filepath.Join(t.TempDir(), "never"), TimeoutMS: 120000}},
 	)
 	v, err := l.Run(t.Context(), cli.RunRequest{Prompt: "work"})
@@ -298,7 +318,7 @@ func TestThePreviewNeverCarriesACredentialOfTheJob(t *testing.T) {
 	}
 	eventually(t, "the question on the screen", func() bool {
 		s, err := l.Screen(t.Context(), v.ID)
-		return err == nil && strings.Contains(s, "use the token")
+		return err == nil && strings.Contains(s, question[:10])
 	})
 	if err := hookWaiting(notify.Waiting, launchDirOf(t, l, v.ID)); err != nil {
 		t.Fatal(err)
@@ -308,9 +328,7 @@ func TestThePreviewNeverCarriesACredentialOfTheJob(t *testing.T) {
 		raw, _ = os.ReadFile(out) //nolint:gosec // a file of the test
 		return len(raw) > 0
 	})
-	if strings.Contains(string(raw), token) || !strings.Contains(string(raw), "use the token") {
-		t.Errorf("the notice: %s", raw)
-	}
+	return raw
 }
 
 func TestNotifyTestSaysWhichChannelWorked(t *testing.T) {
@@ -327,5 +345,50 @@ func TestNotifyTestSaysWhichChannelWorked(t *testing.T) {
 	got := buf.String()
 	if !strings.Contains(got, "hook  ok") || !strings.Contains(got, "ntfy  failed: 403") || len(ntfy.got()) != 1 {
 		t.Errorf("out = %q", got)
+	}
+}
+
+func TestTheEndIsToldByWhatEndedTheLaunch(t *testing.T) {
+	code := func(c int) *int { return &c }
+	p := &peer{name: "mini"}
+	for name, tt := range map[string]struct {
+		j         job.Job
+		exit      *execwrap.Exit
+		key, want string
+		exitCode  *int
+	}{
+		"exit 0":                      {job.Job{State: job.Running}, &execwrap.Exit{ExitCode: code(0)}, endKey, notify.Done, nil},
+		"exit 3":                      {job.Job{State: job.Running}, &execwrap.Exit{ExitCode: code(3)}, endKey, notify.Failed, code(3)},
+		"a signal":                    {job.Job{State: job.Running}, &execwrap.Exit{Signal: "SIGKILL"}, endKey, notify.Failed, nil},
+		"no exit record":              {job.Job{State: job.Running}, nil, endKey, "", nil},
+		"stopped on purpose":          {job.Job{State: job.Stopping, StoppingFrom: job.Running}, &execwrap.Exit{Signal: "SIGTERM"}, endKey, "", nil},
+		"moving":                      {job.Job{State: job.Moving}, &execwrap.Exit{Signal: "SIGTERM"}, endKey, "", nil},
+		"the exit of a finished pull": {job.Job{State: job.Done, Finish: &job.Finish{ID: "f"}}, &execwrap.Exit{ExitCode: code(0)}, endKey, "", nil},
+		"the finish of a pull":        {job.Job{State: job.Done, Finish: &job.Finish{ID: "f"}}, nil, finishKey, notify.Done, nil},
+		"a finish not yet done":       {job.Job{State: job.Finishing, Finish: &job.Finish{ID: "f"}}, nil, finishKey, "", nil},
+	} {
+		dir := t.TempDir()
+		if tt.exit != nil {
+			if err := execwrap.Write(dir, execwrap.ExitFile, *tt.exit); err != nil {
+				t.Fatal(err)
+			}
+		}
+		n, ok := noticeOf(p, tt.j, dir, endKey, tt.key)
+		if got := map[bool]string{true: n.Event}[ok]; got != tt.want {
+			t.Errorf("%s: told %q, want %q", name, got, tt.want)
+		}
+		if ok && (n.Exit == nil) != (tt.exitCode == nil) || (n.Exit != nil && tt.exitCode != nil && *n.Exit != *tt.exitCode) {
+			t.Errorf("%s: exit %v", name, n.Exit)
+		}
+	}
+}
+
+func TestANoticeOfAnUnknownKindIsRefused(t *testing.T) {
+	notifyConfig(t, `ntfy = "http://127.0.0.1:1/"`)
+	dir := filepath.Join(t.TempDir(), "jobs", "job-aaaaaaaaaa", "launches", "l1")
+	for _, args := range [][2]string{{"bogus", endKey}, {endKey, "waiting-x"}, {notify.Waiting, "../../x"}, {notify.Waiting, ""}} {
+		if err := runNotice(dir, args[0], args[1]); err == nil {
+			t.Errorf("%v was taken", args)
+		}
 	}
 }

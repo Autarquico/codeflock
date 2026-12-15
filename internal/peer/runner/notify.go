@@ -1,6 +1,7 @@
 package runner
 
 import (
+	"cmp"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -10,7 +11,6 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
-	"slices"
 	"strings"
 
 	"github.com/Autarquico/codeflock/internal/support/atomicfile"
@@ -54,7 +54,7 @@ func NotifyTurn(markerPath, sessionFile, payload string) (string, error) {
 		// The launch has not found its session yet (a first turn that ends before
 		// Codex's rollout is seen): keep the turn, and look again, in this order so
 		// that the launch either sees the turn or this sees the session.
-		if err := recordTurn(sessionFile+pendingSuffix, n.ThreadID); err != nil {
+		if err := recordTurn(sessionFile+pendingSuffix, n.ThreadID, turnKey(n.TurnID, payload)); err != nil {
 			return "", err
 		}
 		if known, err = sessionOf(sessionFile); err != nil {
@@ -70,7 +70,8 @@ func NotifyTurn(markerPath, sessionFile, payload string) (string, error) {
 	return turnKey(n.TurnID, payload), nil
 }
 
-// FirstTurn is the turn key of a turn that ended before the launch knew its session.
+// FirstTurn is the turn key of a turn that ended before the launch knew its
+// session, when the record of it has no key (a launch of an older cflk).
 const FirstTurn = "first"
 
 // turnKey names a turn safely as a file name: Codex's turn id, or the digest
@@ -112,23 +113,30 @@ func markTurnsEndedBefore(markerPath, sessionFile, session string, onWaiting fun
 	if err != nil {
 		return fmt.Errorf("runner: reading the turns of the launch: %w", err)
 	}
-	if slices.Contains(strings.Fields(string(raw)), session) {
+	for line := range strings.Lines(string(raw)) {
+		fields := strings.Fields(line)
+		if len(fields) == 0 || fields[0] != session {
+			continue
+		}
 		if err := atomicfile.Write(markerPath, nil, 0o600); err != nil {
 			return err
 		}
 		if onWaiting != nil {
-			onWaiting(filepath.Dir(markerPath), FirstTurn)
+			// The key of the turn as Codex's notify computed it: whichever of the
+			// two marks the turn, the notice is claimed once.
+			onWaiting(filepath.Dir(markerPath), cmp.Or(strings.Join(fields[1:], ""), FirstTurn))
 		}
+		return nil
 	}
 	return nil
 }
 
-func recordTurn(path, threadID string) error {
+func recordTurn(path, threadID, turn string) error {
 	f, err := os.OpenFile(path, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600) //nolint:gosec // a file of the launch
 	if err != nil {
 		return fmt.Errorf("runner: recording the turn: %w", err)
 	}
-	_, werr := f.WriteString(threadID + "\n")
+	_, werr := f.WriteString(threadID + " " + turn + "\n")
 	if cerr := f.Close(); werr == nil {
 		werr = cerr
 	}

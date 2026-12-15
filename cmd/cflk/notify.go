@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
 	"syscall"
@@ -30,7 +31,14 @@ import (
 const (
 	endKey    = "exit"
 	finishKey = "finish"
+	// launchWaiting is a waiting the launch marks itself (a first turn of Codex
+	// that ended before its session was known): told without a preview, since
+	// the launch does not hold the environment of the Job to redact it with.
+	launchWaiting = "waiting-at-launch"
 )
+
+// turnPattern is what a key of a turn may be: it names a file.
+var turnPattern = regexp.MustCompile(`^[A-Za-z0-9-]{1,64}$`)
 
 // noticeConfig is the [notify] table of this peer.
 func noticeConfig() (notify.Config, error) {
@@ -50,7 +58,7 @@ func spawnNotice(launchDir, event, key string) {
 	if err != nil || !c.Configured() {
 		return
 	}
-	if event == notify.Waiting && !c.Wants(notify.Waiting) {
+	if event != endKey && !c.Wants(notify.Waiting) {
 		return
 	}
 	exe, err := os.Executable()
@@ -60,7 +68,7 @@ func spawnNotice(launchDir, event, key string) {
 	cmd := exec.Command(exe, "internal", "notice", launchDir, event, key) //nolint:gosec,noctx // cflk itself; it must outlive this process
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
 	if cmd.Start() == nil {
-		_ = cmd.Process.Release()
+		go func() { _ = cmd.Wait() }() // reaped by a process that lives on (mcp serve, tui)
 	}
 }
 
@@ -93,9 +101,7 @@ func codexNotify(marker, sessionFile, payload string) error {
 // notice of how it ended.
 func runWrapper(dir string) error {
 	useToolDirs()
-	err := runner.RunWrapper(dir)
-	spawnNotice(dir, endKey, endKey)
-	return err
+	return runner.RunWrapper(dir, func() { spawnNotice(dir, endKey, endKey) })
 }
 
 // launchOf reads where a launch directory is: <root>/jobs/<id>/launches/<launch>.
@@ -119,12 +125,14 @@ func runNotice(launchDir, event, key string) error {
 	if err != nil || !c.Configured() {
 		return err
 	}
-	claim := key
-	if event == notify.Waiting {
+	var claim string
+	switch {
+	case (event == notify.Waiting || event == launchWaiting) && turnPattern.MatchString(key):
 		claim = "waiting-" + key
-	}
-	if claim != endKey && claim != finishKey && !strings.HasPrefix(claim, "waiting-") {
-		return fmt.Errorf("unknown notice %q", key)
+	case event == endKey && (key == endKey || key == finishKey):
+		claim = key
+	default:
+		return fmt.Errorf("unknown notice %q %q", event, key)
 	}
 	first, err := notify.Claim(launchDir, claim)
 	if err != nil || !first {
@@ -139,13 +147,13 @@ func runNotice(launchDir, event, key string) error {
 	if err != nil {
 		return err
 	}
-	n, ok := noticeOf(p, j, launchDir, event)
+	n, ok := noticeOf(p, j, launchDir, event, key)
 	if !ok || !c.Wants(n.Event) {
 		return nil
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 2*notify.Timeout+5*time.Second)
 	defer cancel()
-	if c.Preview && n.Event == notify.Waiting {
+	if c.Preview && event == notify.Waiting {
 		n.Preview = preview(ctx, p, j.ID)
 	}
 	for _, r := range (notify.Sender{}).Each(ctx, c, n) {
@@ -158,18 +166,28 @@ func runNotice(launchDir, event, key string) error {
 
 // noticeOf is what the person is told about j; not ok when there is nothing to
 // tell: a Job stopped, moved or finished on purpose did not end on its own.
-func noticeOf(p *peer, j job.Job, launchDir, event string) (notify.Notice, bool) {
+//
+// The end of a launch is told once: by its finish if a `pull --finish` ended
+// it, else by its exit.
+func noticeOf(p *peer, j job.Job, launchDir, event, key string) (notify.Notice, bool) {
 	n := notify.Notice{Job: j.ID, Peer: p.name, Repo: j.Repo, Branch: j.Branch, Harness: j.Harness}
-	if event == notify.Waiting {
-		n.Event, n.State = notify.Waiting, string(job.Waiting)
-		return n, true
-	}
-	if j.State == job.Done {
+	done := func() (notify.Notice, bool) {
 		n.Event, n.State = notify.Done, string(job.Done)
 		return n, true
 	}
-	if j.StoppingFrom != "" {
-		return n, false
+	switch {
+	case event != endKey:
+		n.Event, n.State = notify.Waiting, string(job.Waiting)
+		return n, true
+	case key == finishKey:
+		if j.State != job.Done {
+			return n, false
+		}
+		return done()
+	case j.Finish != nil || j.StoppingFrom != "":
+		return n, false // a finish, a stop or a move ended it, not the agent
+	case j.State == job.Done:
+		return done()
 	}
 	switch j.State {
 	case job.Running, job.Waiting, job.Lost, job.Failed:
@@ -177,37 +195,49 @@ func noticeOf(p *peer, j job.Job, launchDir, event string) (notify.Notice, bool)
 		return n, false
 	}
 	var exit execwrap.Exit
-	if ok, err := execwrap.Read(launchDir, execwrap.ExitFile, &exit); err != nil || !ok || exit.ExitCode == nil {
+	if ok, err := execwrap.Read(launchDir, execwrap.ExitFile, &exit); err != nil || !ok {
 		return n, false
 	}
-	if *exit.ExitCode == 0 {
-		n.Event, n.State = notify.Done, string(job.Done)
-		return n, true
+	if exit.ExitCode != nil && *exit.ExitCode == 0 {
+		return done()
 	}
-	n.Event, n.State, n.Exit = notify.Failed, string(job.Failed), exit.ExitCode
+	if exit.ExitCode == nil && exit.Signal == "" {
+		return n, false
+	}
+	n.Event, n.State, n.Exit = notify.Failed, string(job.Failed), exit.ExitCode // no code: it died of a signal
 	return n, true
 }
 
 // credentialVars are the variables of the logins of the harnesses that a Job
 // keeps in its environment: their values never leave in a preview.
-var credentialVars = []string{"ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "CLAUDE_CODE_OAUTH_TOKEN", "OPENAI_API_KEY", "CODEX_API_KEY"}
+var credentialVars = []string{
+	"ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_FOUNDRY_API_KEY",
+	"AWS_BEARER_TOKEN_BEDROCK", "AWS_SECRET_ACCESS_KEY", "AWS_SESSION_TOKEN",
+	"OPENAI_API_KEY", "CODEX_API_KEY", "AZURE_OPENAI_API_KEY",
+}
 
-// preview is the last line of the Job's screen that is not empty, without the
-// credentials of the Job; empty when it cannot be had.
+// escape is what a terminal reads as a control sequence (CSI, OSC and the rest).
+var escape = regexp.MustCompile(`\x1b(\[[0-9:;<=>?]*[ -/]*[@-~]|\][^\x07\x1b]*(\x07|\x1b\\)|[@-Z\\-_])`)
+
+// preview is the last line of the Job's screen that is not empty, in plain
+// text. It is empty when it cannot be had, and when a credential of the Job
+// (from the environment of this process, which a hook of the Job inherits) is
+// anywhere on the screen, even cut by the end of a line: the preview is then
+// not worth the risk.
 func preview(ctx context.Context, p *peer, id string) string {
 	screen, err := p.runner.Screen(ctx, id)
 	if err != nil {
 		return ""
 	}
-	lines := strings.Split(strings.TrimRight(string(screen), "\n \t"), "\n")
-	last := strings.TrimSpace(lines[len(lines)-1])
-	var secrets []string
+	plain := escape.ReplaceAllString(string(screen), "")
+	joined := strings.Join(strings.Fields(plain), "")
 	for _, name := range credentialVars {
-		if v := os.Getenv(name); v != "" {
-			secrets = append(secrets, v)
+		if v := strings.Join(strings.Fields(os.Getenv(name)), ""); len(v) >= 8 && strings.Contains(joined, v) {
+			return ""
 		}
 	}
-	return redact.Secrets(last, secrets...)
+	lines := strings.Split(strings.TrimRight(plain, "\n \t"), "\n")
+	return redact.Text(strings.TrimSpace(lines[len(lines)-1]))
 }
 
 // recordFailure adds a failed channel to events.jsonl of the launch; never the preview.
