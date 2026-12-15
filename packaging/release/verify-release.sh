@@ -1,5 +1,5 @@
 #!/bin/sh
-# Verify a release as published: the inventory is exactly the seven assets, then the downloaded set
+# Verify a release as published: the inventory is exactly the eight assets (four tarballs, checksums.txt, install.sh and their signatures), then the downloaded set
 # passes check.sh against INSTALL_SH (signatures, sha256 of each tarball, install.sh identical).
 # Usage: verify-release.sh TAG INSTALL_SH [REPO]      (REPO defaults to Autarquico/codeflock; needs gh)
 set -eu

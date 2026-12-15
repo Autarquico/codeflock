@@ -123,3 +123,22 @@ TestScenario_FormulaDerivada_codefabricRenamedToCodeflock() {
 	[ "$(tr -d ' \n' <"$map")" = '{"codefabric":"codeflock"}' ] || fail "formula_renames.json is not codefabric -> codeflock"
 	[ ! -e "$RELEASE_DIR/../homebrew/codefabric.rb.tmpl" ] || fail "the old template is still there"
 }
+
+# Only in CI (macOS, with Homebrew): the rendered formula passes `brew audit --strict` from a throwaway tap, and
+# Homebrew reads the version from the URLs, since the formula has no `version` line.
+TestScenario_FormulaDerivada_brewAudit() {
+	if [ -z "${CI:-}" ] || ! command -v brew >/dev/null 2>&1; then
+		echo "SKIP: needs Homebrew, and runs only in CI (it creates a tap)"
+		return 0
+	fi
+	good_release "$KEY_A"
+	brew_formula "$VERSION"
+	assert_rc 0
+	tap=cflk-test/audit$$
+	brew tap-new --no-git "$tap" >/dev/null 2>&1 || fail "brew tap-new"
+	trap 'brew untap --force "$tap" >/dev/null 2>&1 || true' EXIT
+	cp "$T/out" "$(brew --repository "$tap")/Formula/codeflock.rb"
+	brew audit --strict "$tap/codeflock" >"$T/audit" 2>&1 || { sed 's/^/    | /' "$T/audit"; fail "brew audit --strict"; }
+	got=$(brew info --json=v2 "$tap/codeflock" | python3 -I -c 'import json,sys; print(json.load(sys.stdin)["formulae"][0]["versions"]["stable"])')
+	[ "$got" = "$BARE_VERSION" ] || fail "Homebrew reads version $got from the URLs, want $BARE_VERSION"
+}

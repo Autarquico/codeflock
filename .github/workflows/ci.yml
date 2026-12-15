@@ -169,14 +169,18 @@ jobs:
     needs: changes
     if: ${{ !cancelled() && needs.changes.outputs.go != 'false' }}
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-go@v7
         with:
           go-version: "1.27.x"
           check-latest: true
-      - run: make cross
+      # The same GoReleaser build as release.yml, without publishing: the four archives
+      # it makes are the inventory the release records.
+      - run: make release-snapshot
+      - run: packaging/release/inventory.sh record dist
+      - run: dist/cflk_linux_amd64_v1/cflk version
 
   govulncheck:
     needs: changes
