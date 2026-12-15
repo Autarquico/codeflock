@@ -348,7 +348,11 @@ func TestABinaryReplacedUnderALiveJobKeepsItRunningAndTheNextLaunchUsesTheNewOne
 	repoWithOrigin(t)
 	bin := t.TempDir()
 	cflk := filepath.Join(bin, "cflk")
-	if err := os.Symlink(os.Args[0], cflk); err != nil {
+	self, err := os.ReadFile(os.Args[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(cflk, self, 0o755); err != nil { //nolint:gosec // a copy of the test binary, run as the wrapper
 		t.Fatal(err)
 	}
 	received := filepath.Join(t.TempDir(), "received")
