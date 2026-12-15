@@ -201,23 +201,28 @@ func TestTranscriptOfABigSessionComesInPagesWithoutRepeatingOrLosingAnEntry(t *t
 		want = append(want, s)
 	}
 	filler := strings.Repeat("x", 4<<10)
-	for i := range 300 {
+	for i := range 400 {
 		add(fmt.Sprintf("line-%04d %s", i, filler))
 	}
 	big := "big " + strings.Repeat("y", 2<<20)
 	lines = append(lines, claudeLine("user", textBlock(big)))
 	want = append(want, "") // the one that comes cut
-	for i := 300; i < 600; i++ {
+	for i := 400; i < 800; i++ {
 		add(fmt.Sprintf("line-%04d %s", i, filler))
 	}
 	path := n.conversation(t, "laptop", v.ID, lines...)
-	if info, _ := os.Stat(path); info.Size() < 4<<20 {
+	if info, _ := os.Stat(path); info.Size() < 5<<20 {
 		t.Fatalf("the session is only %d bytes", info.Size())
 	}
 
 	ps := pages(t, n.fleet("mini"), v.ID) // every page crosses the wire: none can pass MaxBody
 	if len(ps) < 3 {
 		t.Errorf("%d pages", len(ps))
+	}
+	for i, p := range ps {
+		if body, _ := json.Marshal(p); len(body) > wire.MaxBody {
+			t.Errorf("page %d is %d bytes encoded, over MaxBody %d", i, len(body), wire.MaxBody)
+		}
 	}
 	got := texts(ps)
 	if len(got) != 1+len(want) || got[0] != secretPlan {
@@ -256,7 +261,7 @@ func TestTranscriptServesALineBiggerThanTheWindowAsAnEntryWithoutText(t *testing
 			kinds, got = append(kinds, e.Kind), append(got, e.Text)
 		}
 	}
-	if len(got) != 4 || got[1] != "before" || kinds[2] != kindLineTooLarge || got[2] != "" || got[3] != "after" {
+	if len(got) != 4 || got[1] != "before" || kinds[2] != transcript.KindLineTooLarge || got[2] != "" || got[3] != "after" {
 		t.Errorf("entries = %q kinds = %q", got, kinds)
 	}
 }
@@ -276,7 +281,7 @@ func TestTranscriptOfALineWithMoreEntriesThanAPageSaysItLeftOutTheRest(t *testin
 		t.Fatalf("%d pages, first has %d entries", len(ps), len(ps[0].Entries))
 	}
 	all := ps[1].Entries
-	if len(all) < 10 || all[len(all)-1].Kind != kindEntriesOmitted || ps[2].Entries[0].Text != "next" {
+	if len(all) < 10 || all[len(all)-1].Kind != transcript.KindEntriesOmitted || ps[2].Entries[0].Text != "next" {
 		t.Errorf("the big line: %d entries, last %+v; then %+v", len(all), all[len(all)-1], ps[2].Entries)
 	}
 }
@@ -353,5 +358,27 @@ func TestTranscriptCursorThatDoesNotFitTheSessionIsAResetNotAGuess(t *testing.T)
 	}
 	if _, err := f.TranscriptPage(t.Context(), v.ID, first.Next); codeOf(err) != domain.CodeTranscriptReset {
 		t.Errorf("a session that is shorter: %v", err)
+	}
+}
+
+func TestTranscriptErrorWithoutACodeReachesAPeerWithoutThePathOfTheFile(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root reads any file")
+	}
+	n := newMoveNet(t, []fakeharness.Step{neverEnds}, "laptop", "mini")
+	v := n.started(t, "laptop")
+	n.shareTranscripts(t, "laptop", true)
+	path := n.conversation(t, "laptop", v.ID, claudeLine("user", textBlock("hello")))
+	if err := os.Chmod(path, 0); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(path, 0o600) })
+
+	_, err := n.fleet("mini").TranscriptPage(t.Context(), v.ID, "")
+	if err == nil {
+		t.Fatal("an unreadable session was served")
+	}
+	if strings.Contains(err.Error(), path) || strings.Contains(err.Error(), filepath.Dir(path)) || codeOf(err) != domain.CodeInternal {
+		t.Errorf("the peer saw %q (code %q)", err, codeOf(err))
 	}
 }

@@ -64,18 +64,18 @@ func parse(raw []byte, read func(line []byte) []Entry) ([]Entry, error) {
 	var entries []Entry
 	for _, g := range group(ls, read) {
 		for _, e := range g {
-			entries = append(entries, Scrub(e))
+			entries = append(entries, scrub(e))
 		}
 	}
 	return entries, nil
 }
 
-// Lines normalizes consecutive whole lines of a session, the entries of each
+// readLines normalizes consecutive whole lines of a session, the entries of each
 // line apart, with the calls and results paired among the lines given: a call
 // whose result is in another window keeps its outcome unknown, and a result
-// whose call is in another has no tool. The entries are not scrubbed; what
-// leaves the peer goes through Scrub. A line that is not JSON gives no entries.
-func Lines(adapter string, lines [][]byte) ([][]Entry, error) {
+// whose call is in another has no tool. The entries are not scrubbed: Page
+// does it. A line that is not JSON gives no entries.
+func readLines(adapter string, lines [][]byte) ([][]Entry, error) {
 	switch adapter {
 	case claude.ID:
 		return group(lines, readClaude), nil
@@ -130,9 +130,9 @@ func pair(entries []Entry) {
 // NameLimit bounds the names an entry carries: its tool, call id and kind.
 const NameLimit = 256
 
-// Scrub redacts the text of an entry whole and then cuts it to the limit of its
+// scrub redacts the text of an entry whole and then cuts it to the limit of its
 // role; its names are redacted and cut too.
-func Scrub(e Entry) Entry {
+func scrub(e Entry) Entry {
 	limit := EntryLimit
 	if e.Role == RoleToolCall || e.Role == RoleToolResult {
 		limit = ToolLimit
@@ -143,8 +143,8 @@ func Scrub(e Entry) Entry {
 		e.Text = text
 	}
 	e.Tool, _ = clip(redact.Text(e.Tool), NameLimit)
-	e.CallID, _ = clip(e.CallID, NameLimit)
-	e.Kind, _ = clip(e.Kind, NameLimit)
+	e.CallID, _ = clip(redact.Text(e.CallID), NameLimit)
+	e.Kind, _ = clip(redact.Text(e.Kind), NameLimit)
 	return e
 }
 

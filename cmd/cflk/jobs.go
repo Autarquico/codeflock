@@ -73,7 +73,7 @@ type overrides struct {
 	// name, root and share place a peer apart from the machine's own: a test
 	// that runs two peers on one machine gives each its own.
 	name, root, share string
-	// config is the config file this peer reads (the one of the user if empty).
+	// config is the config file shares() reads (the one of the user if empty).
 	config  string
 	agents  map[string]runner.Agent
 	wrapper func(launchDir string) []string
