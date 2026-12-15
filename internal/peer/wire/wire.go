@@ -15,6 +15,7 @@ import (
 	"reflect"
 	"regexp"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/Autarquico/codeflock/internal/adapters/harness"
 	"github.com/Autarquico/codeflock/internal/domain"
@@ -63,6 +64,8 @@ const (
 	OpShow   Op = "show"
 	OpRun    Op = "run"
 	OpScreen Op = "screen"
+	// OpUsage asks the owner of a Job for the tokens its session spent.
+	OpUsage  Op = "usage"
 	OpSend   Op = "send"
 	OpStop   Op = "stop"
 	OpResume Op = "resume"
@@ -147,6 +150,7 @@ var shapes = map[Op]shape{
 	OpStop:   {job: true, gen: true},
 	OpResume: {job: true, gen: true, force: true},
 	OpScreen: {job: true, gen: true},
+	OpUsage:  {job: true, gen: true, genRequired: true},
 	OpSend:   {job: true, gen: true, body: true},
 	OpRun:    {job: true, run: true, repo: true, body: true},
 	OpMirror: {repo: true},
@@ -429,6 +433,8 @@ type Response struct {
 	Transfer *Transfer `json:"transfer,omitempty"`
 	// Finish is the answer of finish.
 	Finish *Finish `json:"finish,omitempty"`
+	// Usage is the answer of usage.
+	Usage *Usage `json:"usage,omitempty"`
 	// Listing says the body is the list of Jobs (a ps), which WriteResponse
 	// writes from Jobs and ReadResponse reads into it. An empty list is a
 	// non-nil empty Jobs.
@@ -463,7 +469,7 @@ func (r Response) Validate() error {
 		return protocolf("%d Jobs in one listing", len(r.Jobs))
 	}
 	results := 0
-	for _, present := range []bool{r.Hello != nil, r.Job != nil, r.Listing || r.Jobs != nil, r.Mirror != "", r.Transfer != nil, r.Finish != nil} {
+	for _, present := range []bool{r.Hello != nil, r.Job != nil, r.Listing || r.Jobs != nil, r.Mirror != "", r.Transfer != nil, r.Finish != nil, r.Usage != nil} {
 		if present {
 			results++
 		}
@@ -502,6 +508,11 @@ func (r Response) Validate() error {
 			return err
 		}
 	}
+	if r.Usage != nil {
+		if err := r.Usage.Validate(); err != nil {
+			return err
+		}
+	}
 	for _, v := range r.Jobs {
 		if err := v.Validate(); err != nil {
 			return err
@@ -514,7 +525,7 @@ func (r Response) Validate() error {
 // gives, about the Job that was asked, and nothing else.
 func (r Response) Expect(req Request) error {
 	var ok bool
-	bare := r.Transfer == nil && r.Finish == nil
+	bare := r.Transfer == nil && r.Finish == nil && r.Usage == nil
 	switch req.Op {
 	case OpHello:
 		ok = r.Hello != nil && r.Job == nil && !r.Listing && r.Mirror == "" && r.Size == 0 && bare
@@ -527,10 +538,12 @@ func (r Response) Expect(req Request) error {
 	case OpMirror:
 		ok = r.Mirror != "" && r.Hello == nil && r.Job == nil && !r.Listing && r.Size == 0 && bare
 	case OpFinish:
-		ok = r.Finish != nil && r.Hello == nil && r.Job == nil && !r.Listing && r.Mirror == "" && r.Size == 0 && r.Transfer == nil
+		ok = r.Finish != nil && r.Hello == nil && r.Job == nil && !r.Listing && r.Mirror == "" && r.Size == 0 && r.Transfer == nil && r.Usage == nil
+	case OpUsage:
+		ok = r.Usage != nil && r.Hello == nil && r.Job == nil && !r.Listing && r.Mirror == "" && r.Size == 0 && r.Transfer == nil && r.Finish == nil
 	case OpPrepare, OpAbortTransfer:
 		ok = r.Transfer != nil && r.Transfer.ID == req.Transfer && r.Transfer.Gen == req.Gen &&
-			r.Hello == nil && r.Job == nil && !r.Listing && r.Mirror == "" && r.Size == 0
+			r.Hello == nil && r.Job == nil && !r.Listing && r.Mirror == "" && r.Size == 0 && r.Finish == nil && r.Usage == nil
 	}
 	if !ok {
 		return protocolf("the answer is not the one op %s asks for", req.Op)
@@ -814,4 +827,61 @@ func WriteResponse(w io.Writer, resp Response, body []byte) error {
 	}
 	resp.Size = int64(len(body))
 	return WriteFrame(w, resp, body)
+}
+
+// Usage is what the owner of a Job says its session spent: by model, when
+// Status is UsageOK; with why not when it is UsageNotObservable. A figure the
+// harness did not write is absent, never 0.
+type Usage struct {
+	Status string       `json:"status"`
+	Reason string       `json:"reason,omitempty"`
+	Models []UsageModel `json:"models,omitempty"`
+}
+
+// UsageModel is what a session spent with one model.
+type UsageModel struct {
+	Model      string `json:"model"`
+	Input      *int64 `json:"input,omitempty"`
+	Output     *int64 `json:"output,omitempty"`
+	CacheRead  *int64 `json:"cache_read,omitempty"`
+	CacheWrite *int64 `json:"cache_write,omitempty"`
+}
+
+// The statuses of a usage.
+const (
+	UsageOK            = "ok"
+	UsageNotObservable = "not_observable"
+)
+
+// Bounds of a usage: a peer's figures and names are printed, never interpreted.
+const (
+	MaxUsageModels = 16
+	maxUsageReason = 256
+)
+
+var modelPattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._:/@+-]{0,127}$`)
+
+// Validate bounds what a peer says a session spent.
+func (u Usage) Validate() error {
+	switch {
+	case u.Status != UsageOK && u.Status != UsageNotObservable:
+		return protocolf("usage status %q", u.Status)
+	case u.Status == UsageNotObservable && len(u.Models) > 0:
+		return protocolf("a usage that is not observable has figures")
+	case len(u.Models) > MaxUsageModels:
+		return protocolf("a usage of %d models", len(u.Models))
+	case len(u.Reason) > maxUsageReason || !utf8.ValidString(u.Reason):
+		return protocolf("usage reason is not valid")
+	}
+	for _, m := range u.Models {
+		if !modelPattern.MatchString(m.Model) {
+			return protocolf("%q is not a model name", m.Model)
+		}
+		for _, n := range []*int64{m.Input, m.Output, m.CacheRead, m.CacheWrite} {
+			if n != nil && *n < 0 {
+				return protocolf("model %s has a negative figure", m.Model)
+			}
+		}
+	}
+	return nil
 }

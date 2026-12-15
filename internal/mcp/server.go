@@ -47,6 +47,7 @@ type Jobs interface {
 	List(ctx context.Context, peer string) (cli.JobList, error)
 	Peers(ctx context.Context) ([]cli.PeerView, error)
 	Show(ctx context.Context, id string) (cli.JobView, error)
+	ShowUsage(ctx context.Context, id string) (cli.JobWithUsage, error)
 	Stop(ctx context.Context, id string) (cli.JobView, error)
 	Resume(ctx context.Context, id string) (cli.JobView, error)
 	Screen(ctx context.Context, id string) (string, error)

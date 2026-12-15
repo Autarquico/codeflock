@@ -107,6 +107,11 @@ type Jobs interface {
 	// Peers lists the peers and whether they answer.
 	Peers(ctx context.Context) ([]PeerView, error)
 	Show(ctx context.Context, id string) (JobView, error)
+	// ShowUsage is Show with what the session of the Job spent, asked of its owner.
+	// A usage that cannot be had is a JobUsage with status error, not an error here.
+	ShowUsage(ctx context.Context, id string) (JobWithUsage, error)
+	// ListUsage is List with the usage of every Job listed.
+	ListUsage(ctx context.Context, peer string) (UsageList, error)
 	Stop(ctx context.Context, id string) (JobView, error)
 	Resume(ctx context.Context, id string) (JobView, error)
 	// ResumeForce resumes a Job here even if it is moving, which may leave two copies.
@@ -176,6 +181,9 @@ func newJobCmds(opts Options) []*cobra.Command {
 	ps := jobCmd(opts, "ps [--peer PEER]", "List the Jobs of every peer (or of one)", cobra.NoArgs,
 		func(cmd *cobra.Command, jobs Jobs, _ []string) error {
 			only, _ := cmd.Flags().GetString("peer")
+			if withUsage, _ := cmd.Flags().GetBool("usage"); withUsage {
+				return psUsage(cmd, jobs, only)
+			}
 			list, err := jobs.List(cmd.Context(), only)
 			if err != nil {
 				return err
@@ -190,6 +198,7 @@ func newJobCmds(opts Options) []*cobra.Command {
 		})
 
 	ps.Flags().String("peer", "", "only the Jobs of this peer")
+	ps.Flags().Bool("usage", false, "with --json, add to each Job the tokens its session spent, asked of its owner")
 
 	peers := jobCmd(opts, "peers", "List the peers, whether they answer, their harnesses and their Jobs", cobra.NoArgs,
 		func(cmd *cobra.Command, jobs Jobs, _ []string) error {
@@ -205,11 +214,11 @@ func newJobCmds(opts Options) []*cobra.Command {
 
 	show := jobCmd(opts, "show JOB", "Show a Job", cobra.ExactArgs(1),
 		func(cmd *cobra.Command, jobs Jobs, args []string) error {
-			v, err := jobs.Show(cmd.Context(), args[0])
+			v, err := jobs.ShowUsage(cmd.Context(), args[0])
 			if err != nil {
 				return err
 			}
-			return emitJob(cmd, v)
+			return emit(cmd, v, func(w io.Writer) error { return printJob(w, v.JobView, usageRows(v.Usage)...) })
 		})
 
 	stop := jobCmd(opts, "stop JOB", "Stop the agent of a Job; if a process survives the Job stays stopping", cobra.ExactArgs(1),
@@ -386,7 +395,26 @@ func printPeers(w io.Writer, peers []PeerView) error {
 	return t.Flush()
 }
 
-func printJob(w io.Writer, j JobView) error {
+// psUsage is `ps --json --usage`. The figures are for programs: a table with
+// them would need a column per figure, so the flag asks for --json.
+func psUsage(cmd *cobra.Command, jobs Jobs, only string) error {
+	if on, _ := cmd.Flags().GetBool(flagJSON); !on {
+		return domain.NewError(domain.CodeInvalidRequest, "--usage goes with --json: the figures are in the JSON; `cflk show JOB` prints them for one Job", nil)
+	}
+	list, err := jobs.ListUsage(cmd.Context(), only)
+	if err != nil {
+		return err
+	}
+	if list.Jobs == nil {
+		list.Jobs = []JobWithUsage{}
+	}
+	if list.Unreachable == nil {
+		list.Unreachable = []UnreachablePeer{}
+	}
+	return encodeJSON(cmd.OutOrStdout(), list)
+}
+
+func printJob(w io.Writer, j JobView, extra ...[2]string) error {
 	t := tabwriter.NewWriter(w, 0, 4, 2, ' ', 0)
 	state := j.State
 	if j.MovedTo != "" {
@@ -410,8 +438,8 @@ func printJob(w io.Writer, j JobView) error {
 	if j.Problem != "" {
 		rows = append(rows, [2]string{"problem", j.Problem})
 	}
-	for _, r := range rows {
-		fmt.Fprintf(t, "%s:\t%s\n", r[0], printable(r[1]))
+	for _, r := range append(rows, extra...) {
+		fmt.Fprintf(t, "%s:\t%s\n", printable(r[0]), printable(r[1]))
 	}
 	return t.Flush()
 }

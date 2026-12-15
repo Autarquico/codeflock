@@ -59,6 +59,11 @@ func (f *fakeJobs) Show(_ context.Context, id string) (cli.JobView, error) {
 	return f.job(id), nil
 }
 
+func (f *fakeJobs) ShowUsage(ctx context.Context, id string) (cli.JobWithUsage, error) {
+	v, err := f.Show(ctx, id)
+	return cli.JobWithUsage{JobView: v, Usage: cli.JobUsage{Status: cli.UsageNotObservable, Reason: "the Job has no session"}}, err
+}
+
 func (f *fakeJobs) Stop(_ context.Context, id string) (cli.JobView, error) {
 	f.state = "stopped"
 	return f.job(id), nil
@@ -195,8 +200,12 @@ func TestWriteProfileDrivesAJobFromRunToAnswer(t *testing.T) {
 	if resumed := structured(t, call(t, s, "jobs_resume", map[string]any{"job": "job-0000000001"})); resumed["state"] != "running" {
 		t.Errorf("jobs_resume = %v", resumed)
 	}
-	if got := structured(t, call(t, s, "jobs_get", map[string]any{"job": "job-0000000001"})); got["peer"] != "omarch01" {
+	if got := structured(t, call(t, s, "jobs_get", map[string]any{"job": "job-0000000001"})); got["peer"] != "omarch01" || got["usage"] != nil {
 		t.Errorf("jobs_get = %v", got)
+	}
+	withUsage := structured(t, call(t, s, "jobs_get", map[string]any{"job": "job-0000000001", "usage": true}))
+	if u, _ := withUsage["usage"].(map[string]any); withUsage["peer"] != "omarch01" || u["status"] != "not_observable" || u["reason"] != "the Job has no session" {
+		t.Errorf("jobs_get usage:true = %v", withUsage)
 	}
 }
 

@@ -282,3 +282,83 @@ func TestTheOrdersOfAFinishCarryOnlyWhatTheyNeedAndTheAnswerIsTheOneAsked(t *tes
 		t.Error("two results were accepted")
 	}
 }
+
+func usageResponse(u Usage) Response { return Response{Usage: &u} }
+
+func n64(v int64) *int64 { return &v }
+
+func TestAUsageRequestNeedsTheJobAndAGenerationAndNothingElse(t *testing.T) {
+	if err := (Request{Op: OpUsage, Job: testJob, Gen: 1}).Validate(); err != nil {
+		t.Fatal(err)
+	}
+	for name, req := range map[string]Request{
+		"without gen":   {Op: OpUsage, Job: testJob},
+		"gen zero":      {Op: OpUsage, Job: testJob, Gen: 0},
+		"negative gen":  {Op: OpUsage, Job: testJob, Gen: -1},
+		"without job":   {Op: OpUsage, Gen: 1},
+		"with a target": {Op: OpUsage, Job: testJob, Gen: 1, To: "mac-mini"},
+	} {
+		if err := req.Validate(); !errors.Is(err, ErrProtocol) {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+}
+
+func TestAUsageAnswerWithinTheBoundsIsTheOneUsageAsksFor(t *testing.T) {
+	req := Request{Op: OpUsage, Job: testJob, Gen: 1}
+	ok := usageResponse(Usage{Status: UsageOK, Models: []UsageModel{{Model: "claude-opus-5-5", Input: n64(0), Output: n64(7)}}})
+	if err := ok.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	if err := ok.Expect(req); err != nil {
+		t.Fatal(err)
+	}
+	not := usageResponse(Usage{Status: UsageNotObservable, Reason: "the Job has no session"})
+	if err := not.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	if err := not.Expect(req); err != nil {
+		t.Fatal(err)
+	}
+	if err := ok.Expect(Request{Op: OpShow, Job: testJob}); err == nil {
+		t.Error("a usage answers a show")
+	}
+	if err := (Response{Job: &JobView{ID: testJob}}).Expect(req); err == nil {
+		t.Error("a Job answers a usage")
+	}
+	if err := (Response{}).Expect(req); err == nil {
+		t.Error("nothing answers a usage")
+	}
+}
+
+func TestAUsageAnswerOutOfBoundsIsAProtocolError(t *testing.T) {
+	var many []UsageModel
+	for i := range MaxUsageModels + 1 {
+		many = append(many, UsageModel{Model: "model-" + string(rune('a'+i))})
+	}
+	bad := map[string]Usage{
+		"17 models":                {Status: UsageOK, Models: many},
+		"a negative figure":        {Status: UsageOK, Models: []UsageModel{{Model: "m", Output: n64(-1)}}},
+		"models when not observed": {Status: UsageNotObservable, Models: []UsageModel{{Model: "m"}}},
+		"an unknown status":        {Status: "maybe"},
+		"a model with a newline":   {Status: UsageOK, Models: []UsageModel{{Model: "m\nx"}}},
+		"a model too long":         {Status: UsageOK, Models: []UsageModel{{Model: strings.Repeat("a", 129)}}},
+		"a reason too long":        {Status: UsageNotObservable, Reason: strings.Repeat("a", 257)},
+	}
+	for name, u := range bad {
+		if err := usageResponse(u).Validate(); !errors.Is(err, ErrProtocol) {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	if err := usageResponse(Usage{Status: UsageOK, Models: many[:MaxUsageModels]}).Validate(); err != nil {
+		t.Errorf("16 models: %v", err)
+	}
+}
+
+func TestAUsageAnswerCannotCarryAnotherResult(t *testing.T) {
+	r := usageResponse(Usage{Status: UsageOK})
+	r.Job = &JobView{ID: testJob}
+	if err := r.Validate(); !errors.Is(err, ErrProtocol) {
+		t.Errorf("got %v", err)
+	}
+}

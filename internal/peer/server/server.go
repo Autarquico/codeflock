@@ -95,6 +95,8 @@ type Local interface {
 	Stop(ctx context.Context, id string, gen int) (wire.JobView, error)
 	Resume(ctx context.Context, id string, gen int, force bool) (wire.JobView, error)
 	Screen(ctx context.Context, id string) (string, error)
+	// Usage is what the session of the Job spent; it checks gen under the lock of the Job.
+	Usage(ctx context.Context, id string, gen int) (wire.Usage, error)
 	Send(ctx context.Context, id string, gen int, text string) (wire.JobView, error)
 	// RunFromMirror starts the Job of a delegation.
 	RunFromMirror(ctx context.Context, in RunInput) (wire.JobView, error)
@@ -173,6 +175,9 @@ func (s Server) dispatch(ctx context.Context, req wire.Request, body []byte) (wi
 		return wire.Response{Jobs: views}, nil, nil
 	case wire.OpShow:
 		return one(s.Local.Show(ctx, req.Job))
+	case wire.OpUsage:
+		u, err := s.Local.Usage(ctx, req.Job, req.Gen)
+		return wire.Response{Usage: &u}, nil, err
 	case wire.OpStop:
 		return one(s.Local.Stop(ctx, req.Job, req.Gen))
 	case wire.OpResume:

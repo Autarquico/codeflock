@@ -11,6 +11,7 @@ import (
 )
 
 type fakeJobs struct {
+	usage    JobUsage
 	list     JobList
 	ran      RunRequest
 	attached []string
@@ -35,6 +36,20 @@ func (f *fakeJobs) Peers(context.Context) ([]PeerView, error) {
 
 func (f *fakeJobs) Show(_ context.Context, id string) (JobView, error) {
 	return JobView{ID: id, State: "waiting", Repo: "h/o/r", Branch: "cflk/" + id}, f.err
+}
+
+func (f *fakeJobs) ShowUsage(ctx context.Context, id string) (JobWithUsage, error) {
+	v, err := f.Show(ctx, id)
+	return JobWithUsage{JobView: v, Usage: f.usage}, err
+}
+
+func (f *fakeJobs) ListUsage(_ context.Context, peer string) (UsageList, error) {
+	f.listed = peer
+	out := UsageList{Unreachable: f.list.Unreachable}
+	for _, v := range f.list.Jobs {
+		out.Jobs = append(out.Jobs, JobWithUsage{JobView: v, Usage: f.usage})
+	}
+	return out, f.err
 }
 
 func (f *fakeJobs) Stop(_ context.Context, id string) (JobView, error) {
@@ -274,5 +289,113 @@ func TestAForcedResumeWarnsOfTheOtherCopy(t *testing.T) {
 	_, _, errOut := runWith(Options{Jobs: &fakeJobs{}}, "resume", "--force", "job-aaaaaaaaaa")
 	if !strings.Contains(errOut, "a copy may be running on another peer") {
 		t.Errorf("stderr = %q", errOut)
+	}
+}
+
+func okUsage() JobUsage {
+	n := func(v int64) *int64 { return &v }
+	return JobUsage{Status: UsageOK, Models: []ModelUsage{
+		{Model: "claude-a", Tokens: Tokens{Input: n(10), Output: n(5), CacheRead: n(100)}},
+		{Model: "claude-b", Tokens: Tokens{Input: n(1), Output: n(2)}},
+	}}
+}
+
+func TestShowPrintsTheTokensTotalAndPerModel(t *testing.T) {
+	code, out, errOut := runWith(Options{Jobs: &fakeJobs{usage: okUsage()}}, "show", "job-aaaaaaaaaa")
+	if code != 0 {
+		t.Fatalf("exit %d: %s", code, errOut)
+	}
+	for _, want := range []string{"tokens:", "total  input 11  output 7  cache_read 100", "tokens claude-a:", "input 10  output 5  cache_read 100", "tokens claude-b:"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("show lacks %q:\n%s", want, out)
+		}
+	}
+	if strings.Contains(out, "cache_write") {
+		t.Errorf("a figure nobody wrote is printed:\n%s", out)
+	}
+}
+
+func TestShowSaysWhyThereAreNoTokensAndStillSucceeds(t *testing.T) {
+	for _, c := range []struct {
+		usage JobUsage
+		want  string
+	}{
+		{JobUsage{Status: UsageNotObservable, Reason: "the Job has no session"}, "no observable (the Job has no session)"},
+		{JobUsage{Status: UsageError, Reason: "peer mini: no answer"}, "error (peer mini: no answer)"},
+	} {
+		code, out, errOut := runWith(Options{Jobs: &fakeJobs{usage: c.usage}}, "show", "job-aaaaaaaaaa")
+		if code != 0 || !strings.Contains(out, c.want) || strings.Contains(out, "total") {
+			t.Errorf("%s: exit %d: %s%s", c.want, code, out, errOut)
+		}
+	}
+}
+
+func TestShowPrintsTheTokensWithoutControlCharacters(t *testing.T) {
+	_, out, _ := runWith(Options{Jobs: &fakeJobs{usage: JobUsage{Status: UsageNotObservable, Reason: "bad\x1b[2Jreason"}}}, "show", "job-aaaaaaaaaa")
+	if strings.ContainsRune(out, 0x1b) {
+		t.Errorf("an escape reached the terminal: %q", out)
+	}
+	_, out, _ = runWith(Options{Jobs: &fakeJobs{usage: JobUsage{Status: UsageOK, Models: []ModelUsage{{Model: "m\x1b[2J"}}}}}, "show", "job-aaaaaaaaaa")
+	if strings.ContainsRune(out, 0x1b) {
+		t.Errorf("an escape in a model name reached the terminal: %q", out)
+	}
+}
+
+func TestShowJSONCarriesTheUsageAndNoFigureThatIsNotThere(t *testing.T) {
+	code, out, errOut := runWith(Options{Jobs: &fakeJobs{usage: okUsage()}}, "show", "--json", "job-aaaaaaaaaa")
+	if code != 0 {
+		t.Fatalf("exit %d: %s", code, errOut)
+	}
+	var got struct {
+		ID    string `json:"id"`
+		Usage struct {
+			Status string `json:"status"`
+			Models []map[string]any
+		} `json:"usage"`
+	}
+	if err := json.Unmarshal([]byte(out), &got); err != nil || got.ID != "job-aaaaaaaaaa" || got.Usage.Status != "ok" || len(got.Usage.Models) != 2 {
+		t.Fatalf("%v: %s", err, out)
+	}
+	if _, has := got.Usage.Models[1]["cache_read"]; has {
+		t.Errorf("a missing figure is in the JSON: %v", got.Usage.Models[1])
+	}
+}
+
+func TestPsWithoutUsageDoesNotChange(t *testing.T) {
+	f := &fakeJobs{list: JobList{Jobs: []JobView{{ID: "job-aaaaaaaaaa", Peer: "laptop", State: "running"}}}, usage: okUsage()}
+	_, out, _ := runWith(Options{Jobs: f}, "ps", "--json")
+	if strings.Contains(out, "usage") {
+		t.Errorf("ps --json carries usage without being asked: %s", out)
+	}
+}
+
+func TestPsUsageJSONAddsTheUsageOfEachJobAndKeepsUnreachable(t *testing.T) {
+	f := &fakeJobs{
+		list:  JobList{Jobs: []JobView{{ID: "job-aaaaaaaaaa", Peer: "laptop", State: "running"}}, Unreachable: []UnreachablePeer{{Peer: "off", Problem: "offline"}}},
+		usage: JobUsage{Status: UsageNotObservable, Reason: "the Job has no session"},
+	}
+	code, out, errOut := runWith(Options{Jobs: f}, "ps", "--json", "--usage", "--peer", "laptop")
+	if code != 0 {
+		t.Fatalf("exit %d: %s", code, errOut)
+	}
+	var got UsageList
+	if err := json.Unmarshal([]byte(out), &got); err != nil {
+		t.Fatal(err)
+	}
+	if len(got.Jobs) != 1 || got.Jobs[0].ID != "job-aaaaaaaaaa" || got.Jobs[0].Usage.Status != UsageNotObservable || got.Jobs[0].Usage.Models != nil {
+		t.Errorf("jobs = %+v", got.Jobs)
+	}
+	if len(got.Unreachable) != 1 || f.listed != "laptop" {
+		t.Errorf("unreachable = %+v, listed %q", got.Unreachable, f.listed)
+	}
+	if !strings.Contains(out, `"usage":{"status":"not_observable","reason":"the Job has no session"}`) {
+		t.Errorf("a not observable usage carries figures: %s", out)
+	}
+}
+
+func TestPsUsageNeedsJSON(t *testing.T) {
+	code, _, errOut := runWith(Options{Jobs: &fakeJobs{}}, "ps", "--usage")
+	if code == 0 || !strings.Contains(errOut, "--json") {
+		t.Errorf("exit %d: %s", code, errOut)
 	}
 }

@@ -146,23 +146,29 @@ func (f *fleet) isThis(name string) (bool, error) {
 // List is the Jobs of this peer and the others. Discovery and the peers share
 // one budget; this peer's Jobs are read while the others answer.
 func (f *fleet) List(ctx context.Context, only string) (cli.JobList, error) {
+	list, _, err := f.list(ctx, only)
+	return list, err
+}
+
+// list is List and where each Job listed lives: nil is this peer.
+func (f *fleet) list(ctx context.Context, only string) (cli.JobList, map[jobKey]*discovery.Peer, error) {
 	budget, cancel := context.WithTimeout(ctx, cmp.Or(f.budget, listBudget))
 	defer cancel()
 	res, err := f.discover(budget)
 	if err != nil {
-		return cli.JobList{}, err
+		return cli.JobList{}, nil, err
 	}
 	wantLocal, peers := true, res.Peers
 	if only != "" {
 		this, err := f.isThis(only)
 		if err != nil {
-			return cli.JobList{}, err
+			return cli.JobList{}, nil, err
 		}
 		wantLocal, peers = this, nil
 		if !this {
 			p, err := findPeer(res, only)
 			if err != nil {
-				return cli.JobList{}, err
+				return cli.JobList{}, nil, err
 			}
 			peers = []discovery.Peer{p}
 		}
@@ -191,9 +197,13 @@ func (f *fleet) List(ctx context.Context, only string) (cli.JobList, error) {
 		}
 	}
 	if local.err != nil {
-		return cli.JobList{}, local.err
+		return cli.JobList{}, nil, local.err
 	}
 	list := cli.JobList{Jobs: local.views}
+	origin := map[jobKey]*discovery.Peer{}
+	for _, v := range local.views {
+		origin[keyOf(v)] = nil
+	}
 	for _, r := range replies {
 		if r.err != nil {
 			list.Unreachable = append(list.Unreachable, cli.UnreachablePeer{Peer: r.peer.Name, Problem: r.err.Error()})
@@ -201,6 +211,7 @@ func (f *fleet) List(ctx context.Context, only string) (cli.JobList, error) {
 		}
 		for _, v := range r.resp.Jobs {
 			list.Jobs = append(list.Jobs, cli.JobView(v))
+			origin[keyOf(cli.JobView(v))] = &r.peer
 		}
 	}
 	answered := map[string]bool{}
@@ -222,8 +233,16 @@ func (f *fleet) List(ctx context.Context, only string) (cli.JobList, error) {
 		}
 	}
 	list.Jobs = hideMoved(list.Jobs, answered, alias)
-	return list, nil
+	return list, origin, nil
 }
+
+// jobKey is a row of a listing: a Job as one peer says it holds it.
+type jobKey struct {
+	id, peer string
+	gen      int
+}
+
+func keyOf(v cli.JobView) jobKey { return jobKey{v.ID, v.Peer, v.Gen} }
 
 // hideMoved leaves out the record of a Job that moved when it adds nothing: the
 // peer that has the Job now is listed too (one row per Job), or the peer it

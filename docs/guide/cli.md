@@ -12,8 +12,8 @@ A `<job>` is an id like `job-abcde23456`. Commands on a remote Job carry the gen
 | Command | What it does |
 | --- | --- |
 | `cflk peers` | Peers, whether they answer, harnesses and number of Jobs |
-| `cflk ps [--peer p]` | Jobs of all peers, or one |
-| `cflk show <job>` | One Job |
+| `cflk ps [--peer p] [--json --usage]` | Jobs of all peers, or one. With `--json --usage` each Job also has `usage`, asked of its owner (at most 4 at once per peer); `--usage` without `--json` is refused |
+| `cflk show <job>` | One Job, with a `tokens` row: the total and one per model the session spent; `no observable (<reason>)` when the session cannot be read, `error (<reason>)` when its owner did not answer |
 | `cflk run [--on p\|any] [--harness h] [--branch b] -- "prompt"` | Start a Job on the current branch |
 | `cflk screen <job>` | What its terminal shows now |
 | `cflk send <job> "text"` | Type into the agent |

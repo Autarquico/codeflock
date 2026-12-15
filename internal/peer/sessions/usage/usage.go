@@ -294,16 +294,26 @@ func wentDown(prev, cur codexTokens) bool {
 
 // Read is the usage of the session id of the harness adapter on this machine.
 func Read(ctx context.Context, s *sessions.Local, id, adapter string) (Usage, error) {
-	if id == "" {
-		return Usage{}, notObservable("the Job has no session")
-	}
-	ref, files, err := s.Files(ctx, id, adapter)
-	if errors.Is(err, sessions.ErrNotFound) || errors.Is(err, harness.ErrSessionNotFound) {
-		return Usage{}, notObservable("the session %s is not on this peer", id)
-	}
+	found, files, err := locate(ctx, s, id, adapter)
 	if err != nil {
 		return Usage{}, err
 	}
+	return fromFiles(found, files)
+}
+
+// locate finds the files of the session, and the harness they are of.
+func locate(ctx context.Context, s *sessions.Local, id, adapter string) (string, harness.SessionFiles, error) {
+	if id == "" {
+		return "", harness.SessionFiles{}, notObservable("the Job has no session")
+	}
+	ref, files, err := s.Files(ctx, id, adapter)
+	if errors.Is(err, sessions.ErrNotFound) || errors.Is(err, harness.ErrSessionNotFound) {
+		return "", harness.SessionFiles{}, notObservable("the session %s is not on this peer", id)
+	}
+	return ref.Adapter, files, err
+}
+
+func fromFiles(adapter string, files harness.SessionFiles) (Usage, error) {
 	read := func(path string) ([]byte, error) {
 		return os.ReadFile(path) //nolint:gosec // a file of a session the harness located
 	}
@@ -311,7 +321,7 @@ func Read(ctx context.Context, s *sessions.Local, id, adapter string) (Usage, er
 	if err != nil {
 		return Usage{}, err
 	}
-	switch ref.Adapter {
+	switch adapter {
 	case claude.ID:
 		all := [][]byte{transcript}
 		for _, p := range files.Attachments {
@@ -328,5 +338,5 @@ func Read(ctx context.Context, s *sessions.Local, id, adapter string) (Usage, er
 	case codex.ID:
 		return Codex(transcript)
 	}
-	return Usage{}, notObservable("%s keeps no usage this peer reads", ref.Adapter)
+	return Usage{}, notObservable("%s keeps no usage this peer reads", adapter)
 }
