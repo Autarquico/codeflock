@@ -446,3 +446,37 @@ func TestAForkCutsTheConversationAtAToolCallWithoutItsResult(t *testing.T) {
 		t.Errorf("what follows the unanswered call came with the fork: %s", out)
 	}
 }
+
+// The owner undoes a fork of its own Job and cannot reach the peer it went
+// to: the fork stays recorded, and a later --abort finishes it.
+func TestAnAbortThatDoesNotReachTheForkIsRepeated(t *testing.T) {
+	n := newMoveNet(t, []fakeharness.Step{neverEnds}, "laptop", "omarch")
+	v := n.started(t, "laptop")
+	n.cutNext("omarch", wire.OpActivate, false)
+	if _, err := n.fleet("laptop").Fork(t.Context(), cli.ForkRequest{Job: v.ID, On: "omarch"}); err == nil {
+		t.Fatal("a fork cut before it was activated worked")
+	}
+	id := onlyForkRecord(t, n, "laptop")
+	n.cutNext("omarch", wire.OpForkAbort, false)
+	if _, err := n.fleet("laptop").Fork(t.Context(), cli.ForkRequest{Abort: id}); err == nil {
+		t.Fatal("an abort that did not reach the fork worked")
+	}
+	if onlyForkRecord(t, n, "laptop") != id {
+		t.Fatal("the record of the fork went with the failed abort")
+	}
+	if _, err := n.fleet("laptop").Fork(t.Context(), cli.ForkRequest{Abort: id}); err != nil {
+		t.Fatal(err)
+	}
+	forkLeftNothing(t, n, "omarch", id, v.Repo)
+	forkLeftNothing(t, n, "laptop", id, v.Repo)
+}
+
+func TestAnActivateOfAForkUndoneIsGivenUp(t *testing.T) {
+	n := newMoveNet(t, []fakeharness.Step{neverEnds}, "laptop", "omarch")
+	id := job.NewID()
+	if err := n.peers["omarch"].forkAbortHere(t.Context(), id, "github.com/o/r"); err != nil {
+		t.Fatal(err)
+	}
+	_, err := n.peers["omarch"].activate(t.Context(), server.TransferInput{Job: id, Gen: 1, Transfer: job.NewTransferID()})
+	requireCode(t, err, wire.CodeTransferAborted)
+}

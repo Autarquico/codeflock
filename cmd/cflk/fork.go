@@ -419,8 +419,7 @@ func (l *localJobs) forkAbortHere(ctx context.Context, id, repo string) error {
 		p.abandonFork(ctx, id, repo)
 	}
 	_ = os.Remove(p.forkSessionFile(id)) // what this peer kept of a fork it was sending, or asked for
-	_ = os.Remove(p.forkSentFile(id))
-	_ = os.Remove(p.forkFile(id))
+	_ = os.Remove(p.forkSentFile(id))    // the record of the peer that asked goes when every side is done
 	mirror := p.mirrorDir(repo)
 	if _, err := os.Stat(mirror); err != nil {
 		return nil //nolint:nilerr // no mirror: the fork left nothing here
@@ -446,10 +445,8 @@ func (p *peer) abandonFork(ctx context.Context, id, repo string) {
 	entries, _ := os.ReadDir(filepath.Join(p.store.Dir(id), "transfers"))
 	for _, e := range entries {
 		dir := p.store.TransferDir(id, e.Name())
-		rec, found, err := readPrepared(dir)
-		_, marked := os.Stat(filepath.Join(dir, forkMark))
-		if err != nil || (marked != nil && (!found || rec.ForkedFrom == "")) {
-			return // not a fork's
+		if !isForkTransfer(dir) {
+			return // a move under way, even of a Job that is a fork: not this abort's
 		}
 		_ = markAborted(dir)
 		if raw, err := os.ReadFile(filepath.Join(dir, importedFile)); err == nil { //nolint:gosec // a record of this peer
@@ -462,6 +459,16 @@ func (p *peer) abandonFork(ctx context.Context, id, repo string) {
 		_, _ = git(bg, mirror, "branch", "-D", "--", "cflk/"+id)
 	}
 	_ = os.RemoveAll(p.store.Dir(id)) // the tombstone of the fork outlives it
+}
+
+// isForkTransfer says whether the transfer in dir makes a fork: marked so from
+// its start, or recorded as the first generation of a Job forked from another.
+func isForkTransfer(dir string) bool {
+	if _, err := os.Stat(filepath.Join(dir, forkMark)); err == nil {
+		return true
+	}
+	rec, found, err := readPrepared(dir)
+	return err == nil && found && rec.Gen == 1 && rec.ForkedFrom != ""
 }
 
 // dropConversation removes the session of a Job from the home of its harness.

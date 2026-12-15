@@ -114,7 +114,7 @@ func (l *localJobs) prepare(ctx context.Context, in server.PrepareInput, archive
 	}
 	defer release()
 	dir := p.store.TransferDir(in.Job, in.Transfer)
-	if in.ForkedFrom != "" && p.forkAborted(in.Job) {
+	if in.ForkedFrom != "" && in.Gen == 1 && p.forkAborted(in.Job) {
 		if ref, err := wire.MirrorRef(in.Job, in.Gen); err == nil { // what the late sender pushed
 			_, _ = git(context.WithoutCancel(ctx), p.mirrorDir(in.Repo), "update-ref", "-d", ref)
 		}
@@ -289,7 +289,7 @@ func (l *localJobs) activate(ctx context.Context, in server.TransferInput) (wire
 	}
 	defer release()
 	dir := p.store.TransferDir(in.Job, in.Transfer)
-	if isAborted(dir) {
+	if isAborted(dir) || (in.Gen == 1 && p.forkAborted(in.Job)) {
 		return wire.JobView{}, transferAborted(in.Job, "it was given up before it was activated")
 	}
 	if j, err := p.store.Get(in.Job); err == nil && p.arrivedBy(j, in.Transfer, in.Gen) {
