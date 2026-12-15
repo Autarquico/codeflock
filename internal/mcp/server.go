@@ -111,7 +111,9 @@ func add[In any](t tools, s *sdk.Server, name, description string, out *jsonsche
 				if ctx.Err() != nil && errors.Is(err, ctx.Err()) {
 					return nil, nil, ctx.Err()
 				}
-				fmt.Fprintf(t.diag, "cflk mcp: %s: %v\n", name, err)
+				if !t.remote { // over HTTP the log has the code only: the text may carry what a peer said
+					fmt.Fprintf(t.diag, "cflk mcp: %s: %v\n", name, err)
+				}
 				return toolError(domain.NewError(domain.CodeInternal, "unexpected error; see the stderr of cflk mcp serve", nil)), nil, nil
 			}
 			return nil, res, nil

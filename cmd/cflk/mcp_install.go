@@ -265,13 +265,24 @@ func registration(out []byte) (s served, ok bool) {
 			} else if value != "-" {
 				s.otherBits = true
 			}
-		case "http_headers", "env_http_headers", "http_headers_helper", "headershelper", "oauth":
-			if value != "" && value != "-" {
-				s.otherBits = true
+		case "enabled":
+			if value != "true" {
+				s.otherBits = true // the user turned it off
+			}
+		default:
+			if !describing[lower] && value != "" && value != "-" {
+				s.otherBits = true // a setting install does not write: tools, timeouts, other headers
 			}
 		}
 	}
 	return s, s.command != "" || s.url != ""
+}
+
+// describing are the keys of `mcp get` that describe a registration without
+// setting anything in it; any other key with a value is a setting.
+var describing = map[string]bool{
+	"cflk": true, "scope": true, "status": true, "issue": true, "type": true, "transport": true,
+	"remove": true, "to remove this server, run": true, "environment": true, "env": true,
 }
 
 // ours says whether a registration is the one install writes:
@@ -451,7 +462,11 @@ func installMCP(ctx context.Context, run execCommand, c mcpClient, scope string,
 			res.Fallback = [][]string{c.removeArgs(scope)}
 		}
 	} else {
-		res.Note = strings.TrimSpace(codexProjectNote + ". " + res.Note)
+		note := codexProjectNote
+		if res.Note != "" {
+			note += ". " + res.Note
+		}
+		res.Note = note
 	}
 	if dryRun {
 		return res, nil

@@ -25,7 +25,7 @@ import (
 	"github.com/Autarquico/codeflock/internal/support/atomicfile"
 )
 
-// DefaultAddr is where `cflk mcp serve --http` listens when it is not told.
+// DefaultAddr is the address the help of `cflk mcp serve --http` suggests.
 const DefaultAddr = "127.0.0.1:7391"
 
 // TokenEnv is the variable a client reads the token from: never the token in a
@@ -150,7 +150,7 @@ func ServeHTTP(ctx context.Context, addr string, anyAddress bool, h http.Handler
 	if listening != nil {
 		listening(l.Addr())
 	}
-	srv := &http.Server{Handler: h, ReadHeaderTimeout: 10 * time.Second}
+	srv := &http.Server{Handler: h, ReadHeaderTimeout: 10 * time.Second, IdleTimeout: 2 * time.Minute}
 	stopped := make(chan struct{})
 	go func() {
 		defer close(stopped)

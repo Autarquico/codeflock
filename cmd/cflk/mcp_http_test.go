@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
@@ -69,6 +70,10 @@ func TestAnHTTPServerOfSomeoneElseIsNeitherReplacedNorRemoved(t *testing.T) {
 		"a literal token":     "cflk:\n  Type: http\n  URL: " + peerURL + "\n  Headers:\n    Authorization: Bearer abc\n",
 		"codex with a helper": "cflk\n  transport: streamable_http\n  url: " + peerURL + "\n  bearer_token_env_var: CFLK_MCP_TOKEN\n  http_headers_helper: /bin/x\n",
 		"codex, other var":    "cflk\n  transport: streamable_http\n  url: " + peerURL + "\n  bearer_token_env_var: OTHER\n",
+		// What codex 0.175 prints of a registration whose tools the user limited.
+		"codex with limited tools": "cflk\n  enabled: true\n  transport: streamable_http\n  url: " + peerURL + "\n  bearer_token_env_var: CFLK_MCP_TOKEN\n" +
+			"  http_headers: -\n  env_http_headers: -\n  http_headers_helper: -\n  enabled_tools: jobs_list\n  disabled_tools: -\n  tool_timeout_sec: 300\n  remove: codex mcp remove cflk\n",
+		"codex turned off": "cflk\n  enabled: false\n  transport: streamable_http\n  url: " + peerURL + "\n  bearer_token_env_var: CFLK_MCP_TOKEN\n",
 	}
 	for name, registered := range foreign {
 		withFakeClaude(t)
@@ -76,7 +81,7 @@ func TestAnHTTPServerOfSomeoneElseIsNeitherReplacedNorRemoved(t *testing.T) {
 		if _, err := installMCP(t.Context(), f.run, claudeClient, "user", mcp.Read, peerURL, false); err == nil || f.registered != registered {
 			t.Errorf("%s was replaced: %v", name, err)
 		}
-		if name == "an extra header" || name == "codex with a helper" {
+		if name == "an extra header" || name == "codex with a helper" || name == "codex with limited tools" || name == "codex turned off" {
 			continue // ours, with more: uninstall may remove it
 		}
 		if _, err := uninstallMCP(t.Context(), f.run, claudeClient, "user", "", false); err == nil || f.registered != registered {
@@ -126,10 +131,19 @@ func TestInstallHTTPNeverShowsTheToken(t *testing.T) {
 			t.Errorf("%v said %q", args, out.String())
 		}
 	}
-	f := &fakeTool{addFails: func(int) bool { return true }}
+	for _, c := range []mcpClient{claudeClient, codexClient} {
+		f := &fakeTool{}
+		res, err := installMCP(t.Context(), f.run, c, "user", mcp.Read, peerURL, false)
+		said, _ := json.Marshal(res)
+		if err != nil || strings.Contains(string(said)+f.registered+strings.Join(slicesFlat(f.calls), " "), sentinel) {
+			t.Errorf("%s install: %v, said %s", c.name, err, said)
+		}
+	}
+	// A failed add rolls the old registration back, without the token either.
+	f := &fakeTool{registered: ourRegistration("/old/bin/cflk", "read"), addFails: func(n int) bool { return n == 1 }}
 	_, err := installMCP(t.Context(), f.run, claudeClient, "user", mcp.Read, peerURL, false)
-	if err == nil || strings.Contains(err.Error(), sentinel) || strings.Contains(strings.Join(slicesFlat(f.calls), " "), sentinel) {
-		t.Errorf("a failed add: %v", err)
+	if err == nil || strings.Contains(err.Error(), sentinel) || strings.Contains(strings.Join(slicesFlat(f.calls), " "), sentinel) || !strings.Contains(f.registered, "/old/bin/cflk") {
+		t.Errorf("a failed add: %v, calls %v, now %q", err, verbs(f.calls), f.registered)
 	}
 }
 

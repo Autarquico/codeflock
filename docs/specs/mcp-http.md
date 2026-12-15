@@ -35,9 +35,9 @@ Por ssh, el control de acceso lo da ssh. Por HTTP no hay nada equivalente, así 
     - `serve` lo crea si no existe, con 32 bytes aleatorios, de forma atómica y con permisos 0600;
     - rechaza un fichero que no sea del usuario o tenga más permisos que 0600.
   - `cflk mcp token` dice dónde está, sin imprimirlo. `cflk mcp token --rotate` lo cambia de forma atómica.
-  - El servidor lee el token en cada petición, así que una rotación corta al instante las sesiones abiertas con el viejo.
+  - El servidor lee el token en cada petición, así que tras una rotación la siguiente petición con el viejo se rechaza. Un stream ya abierto no se corta. (Decisión 2026-12-15.)
 - **Dirección:**
-  - `<addr>` por defecto es `127.0.0.1:7391`.
+  - `--http` exige la dirección (`127.0.0.1:7391` es la sugerida): sin valor por defecto, para que `--http 127.0.0.1:7391` separado por un espacio funcione. (Decisión 2026-12-15.) Una dirección vacía se rechaza.
   - Una dirección que no es de loopback ni de la tailnet (100.64.0.0/10, fd7a:115c:a1e0::/48) se rechaza salvo con `--any-address`.
   - Se comprueba la dirección con la que se escucha de verdad, no solo la pedida.
   - Una petición con cabecera `Origin` (un navegador) se rechaza.

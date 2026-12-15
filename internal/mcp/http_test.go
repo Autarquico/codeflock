@@ -10,6 +10,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"sync"
@@ -130,8 +131,10 @@ func TestOverHTTPTheToolsAreThoseOfStdioWithoutAttach(t *testing.T) {
 	if !slices.Equal(remote, stdio) {
 		t.Errorf("over HTTP %v, over stdio without attach %v", remote, stdio)
 	}
-	if got := structured(t, call(t, s, "jobs_get", map[string]any{"job": "job-aaaaaaaaaa"})); got["state"] != "running" {
-		t.Errorf("jobs_show = %v", got)
+	args := map[string]any{"job": "job-aaaaaaaaaa"}
+	overHTTP, overStdio := structured(t, call(t, s, "jobs_get", args)), structured(t, call(t, connect(t, mcp.Write, &fakeJobs{state: "running"}), "jobs_get", args))
+	if overHTTP["state"] != "running" || !reflect.DeepEqual(overHTTP, overStdio) {
+		t.Errorf("jobs_get over HTTP %v, over stdio %v", overHTTP, overStdio)
 	}
 	if !strings.Contains(log.String(), "cflk mcp: jobs_get ok") || strings.Contains(log.String(), "job-aaaaaaaaaa") {
 		t.Errorf("log = %q", log.String())
@@ -221,7 +224,22 @@ func TestAFailingToolOverHTTPLeaksNoTokenAndNoErrorText(t *testing.T) {
 	}
 }
 
-// erroringShow is a network whose jobs_show fails with err.
+// An error without a code is logged as CF_INTERNAL, without its text.
+func TestAnUncodedErrorOverHTTPLogsNoText(t *testing.T) {
+	tok := newToken(t)
+	const sentinel = "ssh said: something private"
+	url, log := serveHTTP(t, mcp.Write, &erroringShow{fakeJobs: &fakeJobs{}, err: errors.New(sentinel)}, tok)
+	s, err := connectHTTP(t, url, mustRead(t, tok))
+	if err != nil {
+		t.Fatal(err)
+	}
+	call(t, s, "jobs_get", map[string]any{"job": "job-aaaaaaaaaa"})
+	if got := log.String(); strings.Contains(got, sentinel) || !strings.Contains(got, "jobs_get "+string(domain.CodeInternal)) {
+		t.Errorf("log = %q", got)
+	}
+}
+
+// erroringShow is a network whose Show fails with err.
 type erroringShow struct {
 	*fakeJobs
 	err error

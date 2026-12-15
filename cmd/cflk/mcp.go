@@ -36,6 +36,9 @@ func newMCPCommand(jobs cli.Jobs) *cobra.Command {
 				return domain.NewError(domain.CodeInvalidRequest, "cflk mcp serve speaks JSON-RPC: --json does not apply", nil)
 			}
 			overHTTP := cmd.Flags().Changed("http")
+			if overHTTP && addr == "" {
+				return domain.NewError(domain.CodeInvalidRequest, "--http needs the address to listen on, such as "+mcp.DefaultAddr, nil)
+			}
 			if !overHTTP && anyAddress {
 				return domain.NewError(domain.CodeInvalidRequest, "--any-address is for --http", nil)
 			}

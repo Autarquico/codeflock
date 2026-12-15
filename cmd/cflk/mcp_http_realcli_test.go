@@ -38,17 +38,25 @@ func TestRealHTTPRegistrationReadsTheTokenFromTheEnvironment(t *testing.T) {
 	}
 	ctx, cancel := context.WithCancel(t.Context())
 	t.Cleanup(cancel)
-	addr := make(chan net.Addr, 1)
+	addr, failed := make(chan net.Addr, 1), make(chan error, 1)
 	go func() {
-		_ = mcp.ServeHTTP(ctx, "127.0.0.1:0", false, mcp.Handler(mcp.NewRemoteServer(mcp.Read, nil, os.Stderr), tok), func(a net.Addr) { addr <- a })
+		failed <- mcp.ServeHTTP(ctx, "127.0.0.1:0", false, mcp.Handler(mcp.NewRemoteServer(mcp.Read, nil, os.Stderr), tok), func(a net.Addr) { addr <- a })
 	}()
-	url := "http://" + (<-addr).String() + "/"
+	var url string
+	select {
+	case a := <-addr:
+		url = "http://" + a.String() + "/"
+	case err := <-failed:
+		t.Fatalf("the server did not start: %v", err)
+	}
 
+	tried := 0
 	for _, c := range []mcpClient{claudeClient, codexClient} {
 		if _, err := exec.LookPath(c.name); err != nil {
 			t.Logf("%s is not installed", c.name)
 			continue
 		}
+		tried++
 		if _, err := installMCP(t.Context(), realExec, c, "user", mcp.Read, url, false); err != nil {
 			t.Fatalf("%s: %v", c.name, err)
 		}
@@ -61,6 +69,14 @@ func TestRealHTTPRegistrationReadsTheTokenFromTheEnvironment(t *testing.T) {
 		out := got(token)
 		if strings.Contains(out, token) || !strings.Contains(out, url) {
 			t.Errorf("%s mcp get: %s", c.name, out)
+		}
+		if c.name == "codex" {
+			if !strings.Contains(out, "bearer_token_env_var: "+mcp.TokenEnv) {
+				t.Errorf("codex does not read the token from %s: %s", mcp.TokenEnv, out)
+			}
+			if _, err := os.Stat(filepath.Join(home, ".agents", "skills")); err != nil {
+				t.Errorf("codex skills: %v", err)
+			}
 		}
 		if c.name == "claude" {
 			if !strings.Contains(out, "Connected") {
@@ -78,5 +94,8 @@ func TestRealHTTPRegistrationReadsTheTokenFromTheEnvironment(t *testing.T) {
 		if _, err := uninstallMCP(t.Context(), realExec, c, "user", url, false); err != nil {
 			t.Errorf("%s uninstall: %v", c.name, err)
 		}
+	}
+	if tried == 0 {
+		t.Skip("neither claude nor codex is installed")
 	}
 }
