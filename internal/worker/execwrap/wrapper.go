@@ -138,8 +138,11 @@ func (w *wrapper) grace() time.Duration {
 // fail leaves an exit.json that says why nothing ran, and returns the same cause.
 func (w *wrapper) fail(format string, args ...any) error {
 	msg := fmt.Sprintf(format, args...)
-	return errors.Join(errors.New("execwrap: "+msg),
-		Write(w.o.RunDir, ExitFile, Exit{ExitedAt: w.clock.Now(), Cause: CauseExit, Error: msg}))
+	err := Write(w.o.RunDir, ExitFile, Exit{ExitedAt: w.clock.Now(), Cause: CauseExit, Error: msg})
+	if err == nil {
+		w.exited()
+	}
+	return errors.Join(errors.New("execwrap: "+msg), err)
 }
 
 func (w *wrapper) run() error {

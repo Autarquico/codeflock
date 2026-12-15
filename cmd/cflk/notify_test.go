@@ -357,15 +357,16 @@ func TestTheEndIsToldByWhatEndedTheLaunch(t *testing.T) {
 		key, want string
 		exitCode  *int
 	}{
-		"exit 0":                      {job.Job{State: job.Running}, &execwrap.Exit{ExitCode: code(0)}, endKey, notify.Done, nil},
-		"exit 3":                      {job.Job{State: job.Running}, &execwrap.Exit{ExitCode: code(3)}, endKey, notify.Failed, code(3)},
-		"a signal":                    {job.Job{State: job.Running}, &execwrap.Exit{Signal: "SIGKILL"}, endKey, notify.Failed, nil},
-		"no exit record":              {job.Job{State: job.Running}, nil, endKey, "", nil},
-		"stopped on purpose":          {job.Job{State: job.Stopping, StoppingFrom: job.Running}, &execwrap.Exit{Signal: "SIGTERM"}, endKey, "", nil},
-		"moving":                      {job.Job{State: job.Moving}, &execwrap.Exit{Signal: "SIGTERM"}, endKey, "", nil},
-		"the exit of a finished pull": {job.Job{State: job.Done, Finish: &job.Finish{ID: "f"}}, &execwrap.Exit{ExitCode: code(0)}, endKey, "", nil},
-		"the finish of a pull":        {job.Job{State: job.Done, Finish: &job.Finish{ID: "f"}}, nil, finishKey, notify.Done, nil},
-		"a finish not yet done":       {job.Job{State: job.Finishing, Finish: &job.Finish{ID: "f"}}, nil, finishKey, "", nil},
+		"exit 0":                       {job.Job{State: job.Running}, &execwrap.Exit{ExitCode: code(0)}, endKey, notify.Done, nil},
+		"exit 3":                       {job.Job{State: job.Running}, &execwrap.Exit{ExitCode: code(3)}, endKey, notify.Failed, code(3)},
+		"a signal":                     {job.Job{State: job.Running}, &execwrap.Exit{Signal: "SIGKILL"}, endKey, notify.Failed, nil},
+		"the wrapper could not run it": {job.Job{State: job.Running}, &execwrap.Exit{Error: "the gate timed out"}, endKey, notify.Failed, nil},
+		"no exit record":               {job.Job{State: job.Running}, nil, endKey, "", nil},
+		"stopped on purpose":           {job.Job{State: job.Stopping, StoppingFrom: job.Running}, &execwrap.Exit{Signal: "SIGTERM"}, endKey, "", nil},
+		"moving":                       {job.Job{State: job.Moving}, &execwrap.Exit{Signal: "SIGTERM"}, endKey, "", nil},
+		"the exit of a finished pull":  {job.Job{State: job.Done, Finish: &job.Finish{ID: "f"}}, &execwrap.Exit{ExitCode: code(0)}, endKey, "", nil},
+		"the finish of a pull":         {job.Job{State: job.Done, Finish: &job.Finish{ID: "f"}}, nil, finishKey, notify.Done, nil},
+		"a finish not yet done":        {job.Job{State: job.Finishing, Finish: &job.Finish{ID: "f"}}, nil, finishKey, "", nil},
 	} {
 		dir := t.TempDir()
 		if tt.exit != nil {

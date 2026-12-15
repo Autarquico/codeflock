@@ -77,7 +77,7 @@ const FirstTurn = "first"
 // turnKey names a turn safely as a file name: Codex's turn id, or the digest
 // of the notification when it has none.
 func turnKey(turnID, payload string) string {
-	if turnPattern.MatchString(turnID) {
+	if ValidTurn(turnID) {
 		return turnID
 	}
 	sum := sha256.Sum256([]byte(payload))
@@ -85,6 +85,9 @@ func turnKey(turnID, payload string) string {
 }
 
 var turnPattern = regexp.MustCompile(`^[A-Za-z0-9-]{1,64}$`)
+
+// ValidTurn says whether key can be the key of a turn: it names a file.
+func ValidTurn(key string) bool { return turnPattern.MatchString(key) }
 
 // MarkWaiting writes the waiting marker if it is not there, and says whether it
 // wrote it: the one of two hooks that fire at once that did is the start of a turn.

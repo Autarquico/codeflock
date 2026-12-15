@@ -37,9 +37,6 @@ const (
 	launchWaiting = "waiting-at-launch"
 )
 
-// turnPattern is what a key of a turn may be: it names a file.
-var turnPattern = regexp.MustCompile(`^[A-Za-z0-9-]{1,64}$`)
-
 // noticeConfig is the [notify] table of this peer.
 func noticeConfig() (notify.Config, error) {
 	path, err := discovery.DefaultConfigPath()
@@ -50,8 +47,9 @@ func noticeConfig() (notify.Config, error) {
 }
 
 // spawnNotice tells the person, from a process of its own, about the launch in
-// launchDir: event is notify.Waiting or endKey (done or failed, which the
-// notice decides from the Job), key the claim that makes it one notice. It
+// launchDir: event is notify.Waiting, launchWaiting or endKey (done or failed,
+// which the notice decides from the Job), key the claim that makes it one
+// notice: a turn, or endKey or finishKey. It
 // returns at once, whatever the channels do; without [notify] it does nothing.
 func spawnNotice(launchDir, event, key string) {
 	c, err := noticeConfig()
@@ -127,7 +125,7 @@ func runNotice(launchDir, event, key string) error {
 	}
 	var claim string
 	switch {
-	case (event == notify.Waiting || event == launchWaiting) && turnPattern.MatchString(key):
+	case (event == notify.Waiting || event == launchWaiting) && runner.ValidTurn(key):
 		claim = "waiting-" + key
 	case event == endKey && (key == endKey || key == finishKey):
 		claim = key
@@ -201,10 +199,8 @@ func noticeOf(p *peer, j job.Job, launchDir, event, key string) (notify.Notice, 
 	if exit.ExitCode != nil && *exit.ExitCode == 0 {
 		return done()
 	}
-	if exit.ExitCode == nil && exit.Signal == "" {
-		return n, false
-	}
-	n.Event, n.State, n.Exit = notify.Failed, string(job.Failed), exit.ExitCode // no code: it died of a signal
+	// Without a code it died of a signal, or the wrapper could not run it (Error).
+	n.Event, n.State, n.Exit = notify.Failed, string(job.Failed), exit.ExitCode
 	return n, true
 }
 
@@ -219,6 +215,9 @@ var credentialVars = []string{
 // escape is what a terminal reads as a control sequence (CSI, OSC and the rest).
 var escape = regexp.MustCompile(`\x1b(\[[0-9:;<=>?]*[ -/]*[@-~]|\][^\x07\x1b]*(\x07|\x1b\\)|[@-Z\\-_])`)
 
+// frame are the borders a TUI draws around text, which may cut a value in two.
+var frame = strings.NewReplacer("│", "", "┃", "", "║", "", "|", "", "…", "")
+
 // preview is the last line of the Job's screen that is not empty, in plain
 // text. It is empty when it cannot be had, and when a credential of the Job
 // (from the environment of this process, which a hook of the Job inherits) is
@@ -230,9 +229,14 @@ func preview(ctx context.Context, p *peer, id string) string {
 		return ""
 	}
 	plain := escape.ReplaceAllString(string(screen), "")
-	joined := strings.Join(strings.Fields(plain), "")
+	joined := strings.Join(strings.Fields(frame.Replace(plain)), "")
 	for _, name := range credentialVars {
-		if v := strings.Join(strings.Fields(os.Getenv(name)), ""); len(v) >= 8 && strings.Contains(joined, v) {
+		v := strings.Join(strings.Fields(os.Getenv(name)), "")
+		if len(v) < 8 {
+			continue
+		}
+		// The whole value, or a start of it that a TUI cut with an ellipsis.
+		if strings.Contains(joined, v) || strings.Contains(joined, v[:min(len(v), 12)]) {
 			return ""
 		}
 	}
