@@ -1,8 +1,9 @@
 // Package transcript normalizes the native session files of a harness (the
 // transcript of Claude Code, the rollout of Codex) into one flat list of
 // entries, one per content block. Calls and their results are paired by id; an
-// outcome the harness did not write is unknown, never deduced. Text is cut and
-// then redacted, so what leaves this package is bounded and scrubbed.
+// outcome the harness did not write is unknown, never deduced. Text is redacted
+// whole and then cut, so that no cut can leave half of a secret the redaction
+// would no longer see; what leaves this package is bounded and scrubbed.
 package transcript
 
 import (
@@ -63,7 +64,7 @@ func parse(raw []byte, read func(line []byte) []Entry) ([]Entry, error) {
 	}
 	pair(entries)
 	for i := range entries {
-		entries[i].Text = scrub(entries[i])
+		entries[i] = scrub(entries[i])
 	}
 	return entries, nil
 }
@@ -94,20 +95,25 @@ func pair(entries []Entry) {
 	}
 }
 
-// scrub cuts the text of an entry to its limits, then redacts what is left; the
-// mark of the cut goes on after, so that redacting a word that was cut in half
-// does not take the mark with it.
-func scrub(e Entry) string {
-	text, cut := e.Text, false
+// NameLimit bounds the names an entry carries: its tool, call id and kind.
+const NameLimit = 256
+
+// scrub redacts the text of an entry whole and then cuts it to the limit of its
+// role; its names are redacted and cut too.
+func scrub(e Entry) Entry {
+	limit := EntryLimit
 	if e.Role == RoleToolCall || e.Role == RoleToolResult {
-		text, cut = clip(text, ToolLimit)
+		limit = ToolLimit
 	}
-	text, cutAgain := clip(text, EntryLimit)
-	text = redact.Text(text)
-	if cut || cutAgain {
-		text += Cut
+	if text, cut := clip(redact.Text(e.Text), limit); cut {
+		e.Text = text + Cut
+	} else {
+		e.Text = text
 	}
-	return text
+	e.Tool, _ = clip(redact.Text(e.Tool), NameLimit)
+	e.CallID, _ = clip(e.CallID, NameLimit)
+	e.Kind, _ = clip(e.Kind, NameLimit)
+	return e
 }
 
 // clip keeps at most limit bytes of s, never splitting a rune, and says whether

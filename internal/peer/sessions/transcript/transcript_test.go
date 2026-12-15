@@ -1,6 +1,7 @@
 package transcript_test
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
@@ -187,23 +188,42 @@ func TestTruncationIsOnRunesAndMarked(t *testing.T) {
 	}
 }
 
-func TestRedactionRunsAfterTruncation(t *testing.T) {
-	// The address sits across the cut: truncated first, the word is whole
-	// "aaaa…@" up to the limit and is redacted as a word; redacted first, it would
-	// vanish from the count and the cut would fall elsewhere.
-	text := strings.Repeat("a", transcript.EntryLimit-3) + "@b.co " + strings.Repeat("c", 100)
-	raw := `{"type":"user","message":{"content":"` + text + ` mail me@host.dev"}}` + "\n"
-	entries, err := transcript.Claude([]byte(raw))
-	if err != nil {
-		t.Fatal(err)
-	}
-	got := entries[0].Text
-	if got != "<redacted>"+transcript.Cut {
-		t.Errorf("got %q", got)
+// A secret across the cut is redacted whole before the text is cut: no half of
+// it is left for the redaction not to see.
+func TestASecretAcrossTheCutIsRedactedWhole(t *testing.T) {
+	for _, secret := range []string{"https://oauth2:ghp_SECRETTOKEN123456789@github.com/o/r.git", "someone@host.dev"} {
+		text := strings.Repeat("a ", (transcript.EntryLimit-10)/2) + secret + " tail"
+		raw, _ := json.Marshal(map[string]any{"type": "user", "message": map[string]any{"content": text}})
+		entries, err := transcript.Claude(append(raw, '\n'))
+		if err != nil {
+			t.Fatal(err)
+		}
+		got := entries[0].Text
+		if len(got) > transcript.EntryLimit+len(transcript.Cut) || !strings.HasSuffix(got, transcript.Cut) {
+			t.Errorf("the text was not cut: %d bytes", len(got))
+		}
+		for _, part := range []string{"SECRETTOKEN", "ghp_", "someone"} {
+			if strings.Contains(got, part) {
+				t.Errorf("%q is left after the cut", part)
+			}
+		}
 	}
 	short, _ := transcript.Claude([]byte(`{"type":"user","message":{"content":"mail me@host.dev now"}}` + "\n"))
 	if short[0].Text != "mail <redacted> now" {
 		t.Errorf("got %q", short[0].Text)
+	}
+}
+
+// The names an entry carries are bounded and redacted like its text.
+func TestTheNamesOfAnEntryAreBoundedAndRedacted(t *testing.T) {
+	raw := `{"type":"assistant","message":{"id":"m","content":[{"type":"tool_use","id":"` + strings.Repeat("i", 2000) + `","name":"to someone@host.dev ` + strings.Repeat("n", 2000) + `","input":{}}]}}` + "\n"
+	entries, err := transcript.Claude([]byte(raw))
+	if err != nil {
+		t.Fatal(err)
+	}
+	e := entries[0]
+	if len(e.Tool) > transcript.NameLimit || len(e.CallID) > transcript.NameLimit || strings.Contains(e.Tool, "someone") {
+		t.Errorf("tool %d bytes %q…, call id %d bytes", len(e.Tool), e.Tool[:min(40, len(e.Tool))], len(e.CallID))
 	}
 }
 

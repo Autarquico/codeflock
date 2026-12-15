@@ -42,7 +42,7 @@ La conversación puede llevar secretos que el agente leyó o escribió. La redac
   - Las llamadas y sus resultados se emparejan por id: en Claude, `tool_use.id` con `tool_result.tool_use_id`; en Codex, el `call_id` de `function_call` y `custom_tool_call` con el de su salida (`internal/adapters/harness/codex/session.go:39-48`).
   - `outcome` es `ok`, `error` o `unknown`: `unknown` cuando el harness no lo dice o la llamada no tiene resultado todavía. Nunca se deduce.
   - Lo que no se sabe interpretar va como `other` con su tipo, sin texto inventado. Solo el transcript principal: un subagente de Claude aparece como la llamada que lo lanzó.
-  - Los argumentos y resultados de tools se recortan a 2 KiB cada uno y cada entrada a 16 KiB, con la marca `…[recortado]`; después se redactan con `redact.Text`.
+  - El texto de cada entrada se redacta entero con `redact.Text` y después se recorta: 2 KiB los argumentos y resultados de tools y 16 KiB el resto, con la marca `…[recortado]`. En el orden inverso, un corte en mitad de una palabra deja medio secreto que la redacción ya no reconoce (lo encontró la revisión de seguridad de 8.4a). El nombre de la tool, el id de llamada y el tipo se acotan a 256 bytes, y el nombre se redacta.
 - **Op `transcript {job, gen, after}` (8.4b)** en el peer dueño:
   - `gen` es obligatoria (`genRequired`; con 0, `ExpectGen` no comprueba nada, `internal/peer/job/job.go:116-121`). Sin `share`, responde `CF_TRANSCRIPT_NOT_SHARED`.
   - **Cursor opaco** `{session_id, offset, tail}`: el desplazamiento tras la última línea completa servida y un hash de esa línea. El dueño comprueba que la sesión es la misma, que `offset` cae justo tras un `\n` y que la línea que acaba ahí tiene ese hash. Si no, responde `CF_TRANSCRIPT_RESET`.
