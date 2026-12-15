@@ -179,6 +179,7 @@ func newMoveNet(t *testing.T, steps []fakeharness.Step, names ...string) *moveNe
 			installed: func(string) bool { return mp.have },
 			agents:    map[string]runner.Agent{claude.ID: moveAgent{script: script, home: mp.home, peer: name, log: n.log, seq: seq, broken: &mp.broken}},
 			wrapper:   func(dir string) []string { return []string{"/usr/bin/env", asWrapper + "=" + dir, os.Args[0]} },
+			evaluator: func(dir string) []string { return []string{"/usr/bin/env", asEvaluator + "=" + dir, os.Args[0]} },
 			stopper:   runner.Stopper{Grace: 200 * time.Millisecond, KillWait: 2 * time.Second, Poll: 10 * time.Millisecond},
 		})
 		p, err := mp.open()

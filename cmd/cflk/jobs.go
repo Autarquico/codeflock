@@ -76,6 +76,8 @@ type overrides struct {
 	name, root, share string
 	agents            map[string]runner.Agent
 	wrapper           func(launchDir string) []string
+	// evaluator is the argv of the process of an eval (`cflk internal eval DIR`).
+	evaluator func(evalDir string) []string
 	// sessions, installed, faults and stopper stand in for the conversations of the
 	// machine, its harness binaries, the failures of a movement and the end of a process group.
 	sessions  *sessions.Local

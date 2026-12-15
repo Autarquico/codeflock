@@ -55,6 +55,8 @@ type Jobs interface {
 	Move(ctx context.Context, req cli.MoveRequest) (cli.JobView, error)
 	Pull(ctx context.Context, req cli.PullRequest) (cli.JobView, error)
 	Clean(ctx context.Context, id string, force bool) (cli.JobView, error)
+	Eval(ctx context.Context, req cli.EvalRequest) (cli.EvalView, error)
+	EvalShow(ctx context.Context, id, eid string) (cli.EvalView, error)
 	// Attach opens a window attached to the Job: the server has no terminal.
 	Attach(ctx context.Context, id string, readOnly bool) error
 }

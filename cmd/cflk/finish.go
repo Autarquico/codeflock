@@ -66,6 +66,9 @@ func (l *localJobs) finish(ctx context.Context, in server.FinishInput) (wire.Fin
 	case job.Moving:
 		return wire.Finish{}, movingError(j)
 	default:
+		if err := p.refuseDuringEval(j.ID, "finish"); err != nil {
+			return wire.Finish{}, err
+		}
 		if err := cleanSubmodules(ctx, p.store.WorktreeDir(j.ID, j.Gen)); err != nil {
 			return wire.Finish{}, err
 		}
@@ -95,6 +98,11 @@ func (p *peer) sealFinish(ctx context.Context, in server.FinishInput) (job.Job, 
 	err := p.store.WithLockSave(in.Job, func(j *job.Job, save func() error) error {
 		if err := j.ExpectGen(in.Gen); err != nil {
 			return err
+		}
+		if j.State != job.Finishing && j.State != job.Done {
+			if err := p.refuseDuringEval(j.ID, "finish"); err != nil {
+				return err
+			}
 		}
 		switch {
 		case j.Finish != nil && (j.State == job.Finishing || j.State == job.Done):

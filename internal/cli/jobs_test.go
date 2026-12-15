@@ -8,9 +8,11 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+	"time"
 )
 
 type fakeJobs struct {
+	evals    []string // the statuses EvalShow answers, in turn
 	list     JobList
 	ran      RunRequest
 	attached []string
@@ -290,5 +292,48 @@ func TestDiffShowsTheJobsAndTheirChanges(t *testing.T) {
 	}
 	if code, _, _ := runWith(Options{Jobs: f}, "diff"); code == 0 {
 		t.Error("a diff of nothing")
+	}
+}
+
+func (f *fakeJobs) Eval(_ context.Context, r EvalRequest) (EvalView, error) {
+	f.called = append(f.called, fmt.Sprintf("eval %s %q %s", r.ID, r.Argv, r.Timeout))
+	return EvalView{Job: r.ID, Peer: "mini", ID: "ev-0000000000001", Status: "running", Commit: strings.Repeat("a", 40), Argv: r.Argv}, f.err
+}
+
+func (f *fakeJobs) EvalShow(_ context.Context, id, eid string) (EvalView, error) {
+	f.called = append(f.called, fmt.Sprintf("eval-show %s %s", id, eid))
+	status := "running"
+	if len(f.evals) > 0 {
+		status, f.evals = f.evals[0], f.evals[1:]
+	}
+	return EvalView{Job: id, Peer: "mini", ID: "ev-0000000000001", Status: status, Log: "ok\n"}, f.err
+}
+
+func TestAnEvalRunsItsArgvAfterTheDashes(t *testing.T) {
+	f := &fakeJobs{}
+	code, out, errOut := runWith(Options{Jobs: f}, "eval", "job-aaaaaaaaaa", "--timeout", "5m", "--", "go", "test", "./...")
+	if code != 0 || f.called[0] != `eval job-aaaaaaaaaa ["go" "test" "./..."] 5m0s` || !strings.Contains(out, "cflk eval job-aaaaaaaaaa --show ev-0000000000001") {
+		t.Errorf("exit %d, called %v, out %q, stderr %q", code, f.called, out, errOut)
+	}
+	for _, args := range [][]string{{"eval", "job-aaaaaaaaaa"}, {"eval", "job-aaaaaaaaaa", "go", "test"}, {"eval", "job-aaaaaaaaaa", "--show", "--", "x"}} {
+		if code, _, _ := runWith(Options{Jobs: &fakeJobs{}}, args...); code == 0 {
+			t.Errorf("%q was taken", args)
+		}
+	}
+}
+
+func TestWaitingForAnEvalExitsWithItsResult(t *testing.T) {
+	evalPoll = time.Millisecond
+	t.Cleanup(func() { evalPoll = 2 * time.Second })
+	for status, want := range map[string]int{"passed": 0, "failed": 1, "timeout": 124, "error": 125} {
+		f := &fakeJobs{evals: []string{"running", status}}
+		code, out, _ := runWith(Options{Jobs: f}, "eval", "job-aaaaaaaaaa", "--wait", "--", "make")
+		if code != want || !strings.Contains(out, status) || !strings.Contains(out, "ok\n") {
+			t.Errorf("%s: exit %d, out %q", status, code, out)
+		}
+	}
+	f := &fakeJobs{evals: []string{"timeout"}}
+	if code, _, _ := runWith(Options{Jobs: f}, "eval", "job-aaaaaaaaaa", "--show"); code != 124 || f.called[0] != "eval-show job-aaaaaaaaaa " {
+		t.Errorf("show: exit %d, %v", code, f.called)
 	}
 }

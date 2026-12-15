@@ -121,6 +121,9 @@ func (p *peer) stopAndReserve(ctx context.Context, in server.MoveInput, to strin
 		return job.Job{}, nil, err
 	}
 	defer release()
+	if err := p.refuseDuringEval(in.Job, "move"); err != nil {
+		return job.Job{}, nil, err
+	}
 	if err := p.runner.Stop(ctx, in.Job, runner.Expect(in.Gen)); err != nil {
 		return job.Job{}, nil, mapErr(err)
 	}

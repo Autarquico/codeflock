@@ -39,6 +39,7 @@ func run() int {
 		Commands:   []*cobra.Command{newMCPCommand(jobs), newTUICommand()},
 		Wrapper:    runWrapper,
 		Notify:     runner.HandleNotify,
+		EvalRunner: runEval,
 		PeerServe:  local.servePeer,
 		PeerAttach: local.attachPeer,
 	})

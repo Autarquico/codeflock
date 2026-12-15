@@ -14,6 +14,7 @@ import (
 	"io"
 	"reflect"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 
@@ -91,6 +92,11 @@ const (
 	// The owner captures a Job's worktree, without stopping it, into the mirror
 	// of the peer that asks.
 	OpSnapshot Op = "snapshot"
+
+	// The owner runs a command over a snapshot of a Job (the argv and the
+	// timeout are the body, EvalOrder), and says how one went.
+	OpEval     Op = "eval"
+	OpEvalShow Op = "eval-show"
 )
 
 // Request is the header of what a peer asks. Fields an op does not use must be
@@ -125,6 +131,8 @@ type Request struct {
 	Force     bool   `json:"force,omitempty"`
 	// Finish identifies a `pull --finish` the owner has under way.
 	Finish string `json:"finish,omitempty"`
+	// Eval names an eval of the Job.
+	Eval string `json:"eval,omitempty"`
 	// Size is the length of the body that follows: the prompt of a run, the text
 	// of a send, the session archive of a prepare.
 	Size int64 `json:"size,omitempty"`
@@ -148,6 +156,8 @@ type shape struct {
 	archive bool
 	// finish: the id of a finish is allowed, and required if finishRequired.
 	finish, finishRequired bool
+	// eval: the id of an eval is allowed (none is the last one).
+	eval bool
 }
 
 var shapes = map[Op]shape{
@@ -176,9 +186,12 @@ var shapes = map[Op]shape{
 	OpFinishAbort: {job: true, gen: true, genRequired: true, finish: true, finishRequired: true},
 
 	OpSnapshot: {job: true, gen: true, genRequired: true, to: true},
+	OpEval:     {job: true, gen: true, genRequired: true, body: true},
+	OpEvalShow: {job: true, gen: true, eval: true},
 }
 
 var (
+	evalPattern    = regexp.MustCompile(`^ev-[0-9a-z]{6,32}$`)
 	commitPattern  = regexp.MustCompile(`^([0-9a-f]{40}|[0-9a-f]{64})$`)
 	harnessPattern = regexp.MustCompile(`^[a-z][a-z0-9-]{0,31}$`)
 	repoPattern    = regexp.MustCompile(`^[a-z0-9.-]+(:[0-9]{1,5})?(/[A-Za-z0-9._-]+){2,}$`)
@@ -284,6 +297,8 @@ func (r Request) validateTransfer(sh shape) error {
 		return protocolf("%q is not an RFC 3339 time", r.CreatedAt)
 	case r.Force && !sh.force:
 		return protocolf("op %s cannot be forced", r.Op)
+	case r.Eval != "" && (!sh.eval || !evalPattern.MatchString(r.Eval)):
+		return protocolf("op %s: eval %q is not valid here", r.Op, r.Eval)
 	}
 	for _, e := range r.History {
 		if e.Gen < 1 || !ValidName(e.Peer) || (e.Commit != "" && !ValidCommit(e.Commit)) {
@@ -344,6 +359,40 @@ type Snapshot struct {
 func (s Snapshot) Validate() error {
 	if !ValidCommit(s.Commit) || !ValidCommit(s.Base) || !strings.HasPrefix(s.Ref, "refs/cflk/") || len(s.Ref) > 128 {
 		return protocolf("snapshot %q is not valid", s.Ref)
+	}
+	return nil
+}
+
+// EvalOrder is the body of an eval: what to run, without a shell, and for how
+// long at most (seconds; zero is the default of the owner).
+type EvalOrder struct {
+	Argv    []string `json:"argv"`
+	Timeout int      `json:"timeout_sec,omitempty"`
+}
+
+// Eval is what a peer says of an eval of one of its Jobs.
+type Eval struct {
+	ID        string   `json:"id"`
+	Status    string   `json:"status"`
+	Commit    string   `json:"commit,omitempty"`
+	Argv      []string `json:"argv,omitempty"`
+	ExitCode  *int     `json:"exit_code,omitempty"`
+	StartedAt string   `json:"started_at,omitempty"`
+	EndedAt   string   `json:"ended_at,omitempty"`
+	Survivors bool     `json:"survivors,omitempty"`
+	Problem   string   `json:"problem,omitempty"`
+}
+
+var evalStatuses = []string{"running", "passed", "failed", "timeout", "error"}
+
+// Validate checks the identity of an eval and bounds its text, which is only printed.
+func (e Eval) Validate() error {
+	text := len(e.Problem) + len(e.StartedAt) + len(e.EndedAt)
+	for _, a := range e.Argv {
+		text += len(a)
+	}
+	if !evalPattern.MatchString(e.ID) || !slices.Contains(evalStatuses, e.Status) || (e.Commit != "" && !ValidCommit(e.Commit)) || text > MaxBody {
+		return protocolf("eval %q is not valid", e.ID)
 	}
 	return nil
 }
@@ -486,6 +535,9 @@ type Response struct {
 	Finish *Finish `json:"finish,omitempty"`
 	// Snapshot is the answer of snapshot.
 	Snapshot *Snapshot `json:"snapshot,omitempty"`
+	// Eval is the answer of eval and eval-show; the body of an eval-show is
+	// the end of its log.
+	Eval *Eval `json:"eval,omitempty"`
 	// Listing says the body is the list of Jobs (a ps), which WriteResponse
 	// writes from Jobs and ReadResponse reads into it. An empty list is a
 	// non-nil empty Jobs.
@@ -520,7 +572,7 @@ func (r Response) Validate() error {
 		return protocolf("%d Jobs in one listing", len(r.Jobs))
 	}
 	results := 0
-	for _, present := range []bool{r.Hello != nil, r.Job != nil, r.Listing || r.Jobs != nil, r.Mirror != "", r.Transfer != nil, r.Finish != nil, r.Snapshot != nil} {
+	for _, present := range []bool{r.Hello != nil, r.Job != nil, r.Listing || r.Jobs != nil, r.Mirror != "", r.Transfer != nil, r.Finish != nil, r.Snapshot != nil, r.Eval != nil} {
 		if present {
 			results++
 		}
@@ -564,6 +616,11 @@ func (r Response) Validate() error {
 			return err
 		}
 	}
+	if r.Eval != nil {
+		if err := r.Eval.Validate(); err != nil {
+			return err
+		}
+	}
 	for _, v := range r.Jobs {
 		if err := v.Validate(); err != nil {
 			return err
@@ -576,7 +633,7 @@ func (r Response) Validate() error {
 // gives, about the Job that was asked, and nothing else.
 func (r Response) Expect(req Request) error {
 	var ok bool
-	bare := r.Transfer == nil && r.Finish == nil && r.Snapshot == nil
+	bare := r.Transfer == nil && r.Finish == nil && r.Snapshot == nil && r.Eval == nil
 	switch req.Op {
 	case OpHello:
 		ok = r.Hello != nil && r.Job == nil && !r.Listing && r.Mirror == "" && r.Size == 0 && bare
@@ -590,6 +647,10 @@ func (r Response) Expect(req Request) error {
 		ok = r.Mirror != "" && r.Hello == nil && r.Job == nil && !r.Listing && r.Size == 0 && bare
 	case OpFinish:
 		ok = r.Finish != nil && r.Hello == nil && r.Job == nil && !r.Listing && r.Mirror == "" && r.Size == 0 && r.Transfer == nil && r.Snapshot == nil
+	case OpEval:
+		ok = r.Eval != nil && r.Size == 0 && r.Snapshot == nil && r.Finish == nil && r.Hello == nil && r.Job == nil && !r.Listing && r.Mirror == "" && r.Transfer == nil
+	case OpEvalShow:
+		ok = r.Eval != nil && (req.Eval == "" || r.Eval.ID == req.Eval) && r.Snapshot == nil && r.Finish == nil && r.Hello == nil && r.Job == nil && !r.Listing && r.Mirror == "" && r.Transfer == nil
 	case OpSnapshot:
 		ok = r.Snapshot != nil && strings.HasPrefix(r.Snapshot.Ref, "refs/cflk/"+req.Job+"/snap/") && r.Finish == nil && r.Hello == nil && r.Job == nil && !r.Listing && r.Mirror == "" && r.Size == 0 && r.Transfer == nil
 	case OpPrepare, OpAbortTransfer:
