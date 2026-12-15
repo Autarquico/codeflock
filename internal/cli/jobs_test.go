@@ -292,3 +292,29 @@ func TestDiffShowsTheJobsAndTheirChanges(t *testing.T) {
 		t.Error("a diff of nothing")
 	}
 }
+
+func (f *fakeJobs) Fork(_ context.Context, r ForkRequest) (JobView, error) {
+	f.called = append(f.called, fmt.Sprintf("fork %s harness=%s on=%s prompt=%q retry=%s abort=%s", r.Job, r.Harness, r.On, r.Prompt, r.Retry, r.Abort))
+	return JobView{ID: "job-bbbbbbbbbb", State: "running", ForkedFrom: r.Job}, f.err
+}
+
+func TestAForkNamesItsJobHarnessAndPrompt(t *testing.T) {
+	f := &fakeJobs{}
+	code, _, errOut := runWith(Options{Jobs: f}, "fork", "job-aaaaaaaaaa", "--harness", "codex", "--on", "mini", "--", "finish the tests")
+	if code != 0 || f.called[0] != `fork job-aaaaaaaaaa harness=codex on=mini prompt="finish the tests" retry= abort=` {
+		t.Errorf("exit %d, called %v, stderr %q", code, f.called, errOut)
+	}
+	f = &fakeJobs{}
+	if code, _, _ := runWith(Options{Jobs: f}, "fork", "--retry", "job-bbbbbbbbbb"); code != 0 || f.called[0] != "fork  harness= on= prompt=\"\" retry=job-bbbbbbbbbb abort=" {
+		t.Errorf("retry: exit %d, %v", code, f.called)
+	}
+	for _, args := range [][]string{
+		{"fork", "--retry", "--abort", "job-bbbbbbbbbb"},
+		{"fork", "--abort", "job-bbbbbbbbbb", "--harness", "codex"},
+		{"fork", "job-aaaaaaaaaa", "prompt without dashes"},
+	} {
+		if code, _, _ := runWith(Options{Jobs: &fakeJobs{}}, args...); code == 0 {
+			t.Errorf("%q was taken", args)
+		}
+	}
+}

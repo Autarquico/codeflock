@@ -230,7 +230,7 @@ func TestReadProfileExposesOnlyReadTools(t *testing.T) {
 }
 
 func TestWriteProfileExposesEveryTool(t *testing.T) {
-	want := []string{"jobs_attach", "jobs_clean", "jobs_diff", "jobs_get", "jobs_list", "jobs_move", "jobs_pull", "jobs_resume", "jobs_run", "jobs_screen", "jobs_send", "jobs_stop", "peers_list"}
+	want := []string{"jobs_attach", "jobs_clean", "jobs_diff", "jobs_fork", "jobs_get", "jobs_list", "jobs_move", "jobs_pull", "jobs_resume", "jobs_run", "jobs_screen", "jobs_send", "jobs_stop", "peers_list"}
 	if got := toolNames(t, connect(t, mcp.Write, &fakeJobs{})); !slices.Equal(got, want) {
 		t.Errorf("tools = %v, want %v", got, want)
 	}
@@ -361,4 +361,8 @@ func TestErrorTextReachesTheModelWithoutBidiOrZeroWidthCharacters(t *testing.T) 
 
 func (f *fakeJobs) Diff(_ context.Context, r cli.DiffRequest) (cli.DiffResult, error) {
 	return cli.DiffResult{Jobs: []cli.JobView{{ID: r.A, State: f.state}}, Diff: " notes.txt | 1 +"}, nil
+}
+
+func (f *fakeJobs) Fork(_ context.Context, r cli.ForkRequest) (cli.JobView, error) {
+	return cli.JobView{ID: "job-0000000002", State: "running", ForkedFrom: r.Job}, nil
 }

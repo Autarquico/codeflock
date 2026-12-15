@@ -24,6 +24,8 @@ type RunInput struct {
 	Commit    string
 	CreatedBy string
 	Prompt    string
+	// ForkedFrom is the Job the new one is a fork of.
+	ForkedFrom string
 }
 
 // MoveMode is which of the three movement commands a move op is.
@@ -49,16 +51,17 @@ type MoveInput struct {
 // PrepareInput is a movement to receive: the code is in the local mirror under
 // refs/cflk/<Job>/g<Gen> at Commit, and the session comes as the archive.
 type PrepareInput struct {
-	Job       string
-	Gen       int
-	Transfer  string
-	Harness   string
-	Repo      string
-	Commit    string
-	CreatedBy string
-	History   []wire.HistoryEntry
-	Base      string
-	CreatedAt string
+	Job        string
+	Gen        int
+	Transfer   string
+	Harness    string
+	Repo       string
+	Commit     string
+	CreatedBy  string
+	History    []wire.HistoryEntry
+	Base       string
+	CreatedAt  string
+	ForkedFrom string
 }
 
 // TransferInput names a movement the destination was told about.
@@ -197,7 +200,7 @@ func (s Server) dispatch(ctx context.Context, req wire.Request, body []byte) (wi
 		return wire.Response{}, []byte(screen), err
 	case wire.OpRun:
 		return one(s.Local.RunFromMirror(ctx, RunInput{
-			Job: req.Job, Harness: req.Harness, Repo: req.Repo, Commit: req.Commit, CreatedBy: req.CreatedBy, Prompt: string(body),
+			Job: req.Job, Harness: req.Harness, Repo: req.Repo, Commit: req.Commit, CreatedBy: req.CreatedBy, Prompt: string(body), ForkedFrom: req.ForkedFrom,
 		}))
 	case wire.OpMirror:
 		path, err := s.Local.Mirror(ctx, req.Repo)
@@ -211,7 +214,7 @@ func (s Server) dispatch(ctx context.Context, req wire.Request, body []byte) (wi
 	case wire.OpPrepare:
 		t, err := s.Local.Prepare(ctx, PrepareInput{
 			Job: req.Job, Gen: req.Gen, Transfer: req.Transfer, Harness: req.Harness, Repo: req.Repo,
-			Commit: req.Commit, CreatedBy: req.CreatedBy, History: req.History, Base: req.Base, CreatedAt: req.CreatedAt,
+			Commit: req.Commit, CreatedBy: req.CreatedBy, History: req.History, Base: req.Base, CreatedAt: req.CreatedAt, ForkedFrom: req.ForkedFrom,
 		}, body)
 		return wire.Response{Transfer: &t}, nil, err
 	case wire.OpActivate:

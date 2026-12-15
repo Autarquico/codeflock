@@ -270,7 +270,7 @@ func (l *localJobs) deliver(ctx context.Context, p *peer, target discovery.Peer,
 	}
 	if _, _, err := l.order(ctx, target, prepareTimeout, wire.Request{
 		Op: wire.OpPrepare, Job: j.ID, Gen: mv.Gen, Transfer: mv.Transfer, Harness: harness, Repo: j.Repo, Commit: mv.Commit,
-		CreatedBy: j.CreatedBy, History: wireHistory(j.History), Base: j.BaseCommit, CreatedAt: timeText(j.CreatedAt),
+		CreatedBy: j.CreatedBy, History: wireHistory(j.History), Base: j.BaseCommit, CreatedAt: timeText(j.CreatedAt), ForkedFrom: j.ForkedFrom,
 	}, archive); err != nil {
 		return cli.JobView{}, stuck(j, target, err)
 	}

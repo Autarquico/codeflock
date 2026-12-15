@@ -41,15 +41,16 @@ const (
 
 // prepared is what the destination records, last, when it has received a movement.
 type prepared struct {
-	Transfer  string              `json:"transfer"`
-	Gen       int                 `json:"gen"`
-	Commit    string              `json:"commit"`
-	Repo      string              `json:"repo"`
-	Harness   string              `json:"harness"` // the name on the wire
-	CreatedBy string              `json:"created_by"`
-	History   []wire.HistoryEntry `json:"history,omitempty"`
-	Base      string              `json:"base,omitempty"`
-	CreatedAt string              `json:"created_at,omitempty"`
+	Transfer   string              `json:"transfer"`
+	Gen        int                 `json:"gen"`
+	Commit     string              `json:"commit"`
+	Repo       string              `json:"repo"`
+	Harness    string              `json:"harness"` // the name on the wire
+	CreatedBy  string              `json:"created_by"`
+	History    []wire.HistoryEntry `json:"history,omitempty"`
+	Base       string              `json:"base,omitempty"`
+	CreatedAt  string              `json:"created_at,omitempty"`
+	ForkedFrom string              `json:"forked_from,omitempty"`
 }
 
 func readPrepared(dir string) (prepared, bool, error) {
@@ -134,7 +135,7 @@ func (l *localJobs) prepare(ctx context.Context, in server.PrepareInput, archive
 	if oid, err := git(ctx, mirror, "rev-parse", "--verify", "--end-of-options", ref+"^{commit}"); err != nil || oid != in.Commit {
 		return out, invalid("%s is not at %s in the mirror of %s: push the code first", ref, in.Commit, in.Repo)
 	}
-	want := prepared{Transfer: in.Transfer, Gen: in.Gen, Commit: in.Commit, Repo: in.Repo, Harness: in.Harness, CreatedBy: in.CreatedBy, History: in.History, Base: in.Base, CreatedAt: in.CreatedAt}
+	want := prepared{Transfer: in.Transfer, Gen: in.Gen, Commit: in.Commit, Repo: in.Repo, Harness: in.Harness, CreatedBy: in.CreatedBy, History: in.History, Base: in.Base, CreatedAt: in.CreatedAt, ForkedFrom: in.ForkedFrom}
 	wt := p.store.WorktreeDir(in.Job, in.Gen)
 	switch have, found, err := readPrepared(dir); {
 	case err != nil:
@@ -185,7 +186,7 @@ func (l *localJobs) prepare(ctx context.Context, in server.PrepareInput, archive
 func equalPrepared(a, b prepared) bool {
 	return a.Transfer == b.Transfer && a.Gen == b.Gen && a.Commit == b.Commit && a.Repo == b.Repo &&
 		a.Harness == b.Harness && a.CreatedBy == b.CreatedBy && slices.Equal(a.History, b.History) &&
-		a.Base == b.Base && a.CreatedAt == b.CreatedAt
+		a.Base == b.Base && a.CreatedAt == b.CreatedAt && a.ForkedFrom == b.ForkedFrom
 }
 
 // supersede gives up the transfers of the Job that were prepared for this
@@ -326,7 +327,7 @@ func (l *localJobs) activate(ctx context.Context, in server.TransferInput) (wire
 		} else {
 			j.Repo, j.Harness, j.CreatedBy = rec.Repo, harnessID, rec.CreatedBy
 		}
-		j.BaseCommit, j.CreatedAt = rec.Base, parseTime(rec.CreatedAt)
+		j.BaseCommit, j.CreatedAt, j.ForkedFrom = rec.Base, parseTime(rec.CreatedAt), rec.ForkedFrom
 		j.Peer, j.Gen, j.State, j.SessionID = p.name, in.Gen, job.Stopped, imported.SessionID
 		j.Launch, j.Move, j.MovedTo, j.Finish, j.StoppingFrom, j.ArrivedBy = nil, nil, nil, nil, "", in.Transfer
 		j.History = append(historyOf(rec.History), job.Entry{Gen: in.Gen, Peer: p.name, Commit: rec.Commit})

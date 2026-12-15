@@ -47,6 +47,9 @@ type Job struct {
 	// CreatedAt is when it was created. A Job of 0.6 has neither.
 	BaseCommit string    `json:"base_commit,omitempty"`
 	CreatedAt  time.Time `json:"created_at,omitzero"`
+	// ForkedFrom is the Job this one is a fork of; it started from a snapshot
+	// of that Job's work, its BaseCommit.
+	ForkedFrom string `json:"forked_from,omitempty"`
 
 	// StoppingFrom is the state the Job was in when the Stop that is under way
 	// began, so that a retry of it knows what it was cutting short.

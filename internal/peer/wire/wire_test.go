@@ -321,3 +321,21 @@ func TestASnapshotAnswerNamesARefOfTheJobAsked(t *testing.T) {
 		t.Error("a branch was taken as a snapshot")
 	}
 }
+
+func TestOnlyARunOrAMovementSaysWhatItIsAForkOf(t *testing.T) {
+	run := Request{Op: OpRun, Job: "job-aaaaaaaaaa", Harness: "codex", Repo: "github.com/o/r", Commit: strings.Repeat("a", 40), CreatedBy: "laptop", ForkedFrom: "job-bbbbbbbbbb", Size: 1}
+	if err := run.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	bad := run
+	bad.ForkedFrom = "../x"
+	if bad.Validate() == nil {
+		t.Error("a fork of something that is not a Job")
+	}
+	if (Request{Op: OpStop, Job: "job-aaaaaaaaaa", ForkedFrom: "job-bbbbbbbbbb"}).Validate() == nil {
+		t.Error("a stop that is a fork")
+	}
+	if (JobView{ID: "job-aaaaaaaaaa", State: "running", ForkedFrom: "nope"}).Validate() == nil {
+		t.Error("a view forked from what is not a Job")
+	}
+}

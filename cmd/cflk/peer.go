@@ -227,7 +227,7 @@ func (p *peer) startFromMirror(ctx context.Context, mirror, harnessID string, in
 	}
 	return p.start(ctx, startSpec{
 		repoDir: mirror, repo: in.Repo, harness: harnessID, commit: in.Commit,
-		prompt: in.Prompt, createdBy: in.CreatedBy, id: in.Job,
+		prompt: in.Prompt, createdBy: in.CreatedBy, id: in.Job, forkedFrom: in.ForkedFrom,
 	})
 }
 

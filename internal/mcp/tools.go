@@ -25,6 +25,14 @@ type (
 		Other string `json:"other,omitempty" jsonschema:"another Job of the same repository to compare with; without it, the Job against the commit it started from"`
 		Patch bool   `json:"patch,omitempty" jsonschema:"the changes themselves, not only the summary per file"`
 	}
+	jobsForkInput struct {
+		Job     string `json:"job,omitempty" jsonschema:"the Job to fork"`
+		Harness string `json:"harness,omitempty" jsonschema:"claude or codex: not the harness of the Job (its conversation does not travel yet)"`
+		On      string `json:"on,omitempty" jsonschema:"the peer that runs the fork: its name, or any; empty is this machine"`
+		Prompt  string `json:"prompt,omitempty" jsonschema:"what the agent of the fork should do; empty asks it to continue the work"`
+		Retry   string `json:"retry,omitempty" jsonschema:"instead, find by its id a fork whose answer was lost"`
+		Abort   string `json:"abort,omitempty" jsonschema:"instead, undo a fork by its id: stop and clean it"`
+	}
 	jobInput struct {
 		Job string `json:"job" jsonschema:"the Job id (job-xxxxxxxxxx)"`
 	}
@@ -141,6 +149,11 @@ func (t tools) write(s *sdk.Server) {
 				return nil, domain.NewError(domain.CodeInvalidRequest, "say where the Job goes: to", nil)
 			}
 			return t.jobs.Move(ctx, cli.MoveRequest{ID: in.Job, To: in.To, Retry: in.Retry, Abort: in.Abort})
+		})
+	add(t, s, "jobs_fork", "Start a Job from a snapshot of the work of another (job), with another harness, here or on another peer; the Job forked goes on as it was. "+
+		"With retry or abort (and no job) it finds or undoes a fork by its id. Returns the new Job, with forked_from.", job,
+		func(ctx context.Context, in jobsForkInput) (any, error) {
+			return t.jobs.Fork(ctx, cli.ForkRequest{Job: in.Job, Harness: in.Harness, On: in.On, Prompt: in.Prompt, Retry: in.Retry, Abort: in.Abort})
 		})
 	add(t, s, "jobs_pull", "Bring a Job to this peer: move it here, or with finish stop it and take its branch cflk/<id> into the repo of this session (the checkout does not change; the Job's branch field names the branch). Returns the Job.", job,
 		func(ctx context.Context, in jobsPullInput) (any, error) {

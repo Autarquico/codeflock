@@ -122,7 +122,9 @@ type Request struct {
 	// MaxHistory, cannot keep.
 	Base      string `json:"base,omitempty"`
 	CreatedAt string `json:"created_at,omitempty"`
-	Force     bool   `json:"force,omitempty"`
+	// ForkedFrom is the Job a run, or the movement of a Job, is a fork of.
+	ForkedFrom string `json:"forked_from,omitempty"`
+	Force      bool   `json:"force,omitempty"`
 	// Finish identifies a `pull --finish` the owner has under way.
 	Finish string `json:"finish,omitempty"`
 	// Size is the length of the body that follows: the prompt of a run, the text
@@ -148,6 +150,8 @@ type shape struct {
 	archive bool
 	// finish: the id of a finish is allowed, and required if finishRequired.
 	finish, finishRequired bool
+	// fork: the Job a new one is a fork of is allowed.
+	fork bool
 }
 
 var shapes = map[Op]shape{
@@ -158,7 +162,7 @@ var shapes = map[Op]shape{
 	OpResume: {job: true, gen: true, force: true},
 	OpScreen: {job: true, gen: true},
 	OpSend:   {job: true, gen: true, body: true},
-	OpRun:    {job: true, run: true, repo: true, body: true},
+	OpRun:    {job: true, run: true, repo: true, body: true, fork: true},
 	OpMirror: {repo: true},
 
 	OpMove:      {job: true, gen: true, genRequired: true, to: true},
@@ -166,7 +170,7 @@ var shapes = map[Op]shape{
 	OpMoveAbort: {job: true, gen: true, genRequired: true},
 	OpPrepare: {
 		job: true, gen: true, genRequired: true, run: true, repo: true, body: true, archive: true,
-		transfer: true, history: true,
+		transfer: true, history: true, fork: true,
 	},
 	OpActivate:      {job: true, gen: true, genRequired: true, transfer: true},
 	OpAbortTransfer: {job: true, gen: true, genRequired: true, transfer: true},
@@ -284,6 +288,8 @@ func (r Request) validateTransfer(sh shape) error {
 		return protocolf("%q is not an RFC 3339 time", r.CreatedAt)
 	case r.Force && !sh.force:
 		return protocolf("op %s cannot be forced", r.Op)
+	case r.ForkedFrom != "" && (!sh.fork || !job.ValidID(r.ForkedFrom)):
+		return protocolf("op %s: forked_from %q is not valid here", r.Op, r.ForkedFrom)
 	}
 	for _, e := range r.History {
 		if e.Gen < 1 || !ValidName(e.Peer) || (e.Commit != "" && !ValidCommit(e.Commit)) {
@@ -385,6 +391,8 @@ type JobView struct {
 	// Base is the commit the Job started from; CreatedAt, when (RFC 3339).
 	Base      string `json:"base,omitempty"`
 	CreatedAt string `json:"created_at,omitempty"`
+	// ForkedFrom is the Job this one is a fork of.
+	ForkedFrom string `json:"forked_from,omitempty"`
 }
 
 // maxViewText bounds each text field of a view.
@@ -408,7 +416,7 @@ func (v JobView) Clamp() JobView {
 // or whose text is longer than the bound: the rest is text that is only ever printed.
 func (v JobView) Validate() error {
 	if !job.ValidID(v.ID) || !job.State(v.State).Valid() || v.Gen < 0 || v.MovedGen < 0 ||
-		(v.Base != "" && !ValidCommit(v.Base)) || (v.CreatedAt != "" && !validTime(v.CreatedAt)) {
+		(v.Base != "" && !ValidCommit(v.Base)) || (v.CreatedAt != "" && !validTime(v.CreatedAt)) || (v.ForkedFrom != "" && !job.ValidID(v.ForkedFrom)) {
 		return protocolf("job view %q is not valid", v.ID)
 	}
 	for _, f := range v.texts() {

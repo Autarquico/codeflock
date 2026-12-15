@@ -23,6 +23,8 @@ A `<job>` is an id like `job-abcde23456`. Commands on a remote Job carry the gen
 | `cflk move <job> --to p` | Move it and resume it on another peer |
 | `cflk pull <job> [--finish [--push]]` | Bring it to this peer |
 | `cflk diff <job> [<job>] [--patch]` | Compare its work with where it started, or with another Job, without stopping them |
+| `cflk fork <job> --harness claude\|codex [--on <peer>\|any] [-- <prompt>]` | Start a Job from a snapshot of its work with the other harness (without its conversation); the Job forked goes on |
+| `cflk fork --retry\|--abort <fork>` | Find a fork whose answer was lost, or undo it (stop and clean) |
 | `cflk pull <job> --finish --abort` | Give up a `finishing` pull, the Job returns to `stopped` |
 | `cflk doctor [--fix]` | Check this machine |
 | `cflk mcp serve\|install\|uninstall` | The MCP server, see [Use cflk from Claude Code](../mcp/) |
