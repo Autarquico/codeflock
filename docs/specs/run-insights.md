@@ -121,7 +121,7 @@ La conversación puede llevar secretos que el agente leyó o escribió. La redac
 ## Notas técnicas / riesgos
 
 - **Protocolo:** `transcript` es de la 0.8, y la regla de «misma minor» separa la 0.7.
-- Los ids de llamada ya están en las fixtures de hoy (`tool_use_id` en `internal/adapters/harness/claude/testdata/session/config/projects/`, `call_id` en `internal/adapters/harness/codex/testdata/session/config/sessions/`). Cómo marca cada harness un resultado con error no está en ellas: se fija con fixtures capturadas en 8.4a, y lo que no se pueda leer es `unknown`.
+- Los ids de llamada ya están en las fixtures de hoy (`tool_use_id` en `internal/adapters/harness/claude/testdata/session/config/projects/`, `call_id` en `internal/adapters/harness/codex/testdata/session/config/sessions/`). Cómo marca cada harness un resultado con error se fijó en 8.4a con fixtures de estructura (`internal/peer/sessions/transcript/testdata/`): en Claude, `tool_result.is_error` es `true` (error), `false` (ok) o falta (`unknown`, hasta un 20 % de los resultados); Codex no escribe marca en la salida de la llamada y su `outcome` es siempre `unknown`: los `item_completed` de tipo `CommandExecution` traen `exit_code`, pero su `id` nunca coincide con el `call_id` (0 de 238), así que no se emparejan.
 - Los formatos de sesión no son públicos. La normalización vive junto al lector de [usage-attribution](usage-attribution.md) y comparte sus fixtures.
 
 ## Referencias

@@ -63,10 +63,10 @@ func IsNotObservable(err error) bool {
 	return errors.As(err, &e)
 }
 
-// lines are the lines of a session file: a last one that is not whole (no
+// Lines are the lines of a session file: a last one that is not whole (no
 // newline, not JSON) is left out, as a session being written has it; any other
 // line that is not JSON makes the session not observable.
-func lines(raw []byte) ([][]byte, error) {
+func Lines(raw []byte) ([][]byte, error) {
 	var out [][]byte
 	for len(raw) > 0 {
 		line, rest, whole := bytes.Cut(raw, []byte("\n"))
@@ -129,7 +129,7 @@ func Claude(files ...[]byte) (Usage, error) {
 	seen := map[string]bool{}
 	answers := 0
 	for _, raw := range files {
-		ls, err := lines(raw)
+		ls, err := Lines(raw)
 		if err != nil {
 			return Usage{}, err
 		}
@@ -206,7 +206,7 @@ func (c codexTokens) tokens() Tokens {
 // the turn it is in, the ones before any turn to Unknown, and a total that goes
 // down counted again from 0.
 func Codex(raw []byte) (Usage, error) {
-	ls, err := lines(raw)
+	ls, err := Lines(raw)
 	if err != nil {
 		return Usage{}, err
 	}
