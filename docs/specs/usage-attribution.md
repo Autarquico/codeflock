@@ -72,9 +72,10 @@ v0.8 lee los tokens de ahí, en el peer dueño, y los enseña en `show` y en `ps
 - **Then** cada respuesta cuenta una vez, el subagente suma y el total por modelo coincide con el calculado a mano
 
 ### Scenario: Codex con cambio de modelo
-- **Given** un rollout real que cambia de modelo a mitad y tiene un `token_count` antes del primer `turn_context`
+- **Given** un rollout que apunta cada respuesta con su modelo, con dos modelos y una respuesta escrita dos veces; y un rollout antiguo, solo con totales, que cambia de modelo, tiene un `token_count` antes del primer `turn_context` y reinicia el total
 - **When** se lee su uso
-- **Then** cada modelo tiene las diferencias de sus turnos, la primera va a `desconocido`, y la suma es el último total
+- **Then** en el primero cada respuesta cuenta una vez, para su modelo; en el segundo cada modelo tiene las diferencias de sus turnos, la primera va a `desconocido` y el reinicio cuenta desde 0
+- Los dos rollouts están escritos a mano: ninguno real de los disponibles cambia de modelo.
 
 ### Scenario: Sesión a medio escribir
 - **Given** una sesión cuya última línea está cortada

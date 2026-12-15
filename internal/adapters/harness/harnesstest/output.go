@@ -143,14 +143,12 @@ func checkEvents(t *testing.T, f Fixture) {
 	if !reflect.DeepEqual(evs, f.ExpectEvents) {
 		t.Errorf("Events =\n%s\nwant\n%s", describe(evs), describe(f.ExpectEvents))
 	}
-	for kind, declared := range map[harness.EventKind]bool{harness.EventInputRequired: e.caps.NeedsInputSignal} {
-		has := slices.ContainsFunc(evs, func(ev harness.Event) bool { return ev.Kind == kind })
-		switch {
-		case declared && !has:
-			t.Errorf("the capability of %s events is declared but the recording gave none", kind)
-		case !declared && has:
-			t.Errorf("the capability of %s events is not declared but Events gave one", kind)
-		}
+	asks := slices.ContainsFunc(evs, func(ev harness.Event) bool { return ev.Kind == harness.EventInputRequired })
+	switch {
+	case e.caps.NeedsInputSignal && !asks:
+		t.Errorf("the capability of %s events is declared but the recording gave none", harness.EventInputRequired)
+	case !e.caps.NeedsInputSignal && asks:
+		t.Errorf("the capability of %s events is not declared but Events gave one", harness.EventInputRequired)
 	}
 	garbage := "not json\n{\n[]\n{}\nnull\n\"usage\"\n{\"type\":\"harnesstest\"}\n\x00\x01\x02\n"
 	ch, err = e.a.Events(t.Context(), h, &readCloser{Reader: strings.NewReader(garbage)})

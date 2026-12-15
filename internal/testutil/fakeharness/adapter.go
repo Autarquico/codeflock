@@ -261,11 +261,7 @@ func (a Adapter) Events(ctx context.Context, _ harness.Handle, src io.ReadCloser
 
 // reports tells whether the capabilities let an event of kind through.
 func (a Adapter) reports(kind harness.EventKind) bool {
-	switch kind {
-	case harness.EventInputRequired:
-		return a.Caps.NeedsInputSignal
-	}
-	return true
+	return kind != harness.EventInputRequired || a.Caps.NeedsInputSignal
 }
 
 // eventsPath is where the events of h are: its EventsPath, or its output.

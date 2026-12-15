@@ -123,14 +123,21 @@ func (t tally) usage() Usage {
 func Claude(files ...[]byte) (Usage, error) {
 	t := tally{}
 	seen := map[string]bool{}
+	answers := 0
 	for _, raw := range files {
 		ls, err := lines(raw)
 		if err != nil {
 			return Usage{}, err
 		}
 		for _, line := range ls {
+			var kind struct {
+				Type string `json:"type"`
+			}
+			if json.Unmarshal(line, &kind) != nil || kind.Type != "assistant" {
+				continue
+			}
+			answers++
 			var l struct {
-				Type    string `json:"type"`
 				Message struct {
 					ID    string `json:"id"`
 					Model string `json:"model"`
@@ -142,7 +149,10 @@ func Claude(files ...[]byte) (Usage, error) {
 					} `json:"usage"`
 				} `json:"message"`
 			}
-			if json.Unmarshal(line, &l) != nil || l.Type != "assistant" || l.Message.Usage == nil {
+			if err := json.Unmarshal(line, &l); err != nil {
+				return Usage{}, unknownFormat()
+			}
+			if l.Message.Usage == nil {
 				continue
 			}
 			if id := l.Message.ID; id != "" {
@@ -155,7 +165,14 @@ func Claude(files ...[]byte) (Usage, error) {
 			t.add(cmp.Or(l.Message.Model, Unknown), Tokens{Input: u.Input, Output: u.Output, CacheRead: u.CacheRead, CacheWrite: u.CacheWrite})
 		}
 	}
+	if answers > 0 && len(t) == 0 {
+		return Usage{}, unknownFormat() // answers, none with a usage this reader knows
+	}
 	return t.usage(), nil
+}
+
+func unknownFormat() error {
+	return notObservable("the format of the session is not one this peer knows")
 }
 
 // codexTokens are the figures of Codex, whose input counts the cache read.
@@ -193,6 +210,7 @@ func Codex(raw []byte) (Usage, error) {
 	responses := map[string]bool{}
 	model := Unknown
 	var last *codexTokens
+	turns, counts := 0, 0
 	for _, line := range ls {
 		var e entry
 		if json.Unmarshal(line, &e) != nil {
@@ -205,7 +223,10 @@ func Codex(raw []byte) (Usage, error) {
 				Model      string      `json:"model"`
 				Usage      codexTokens `json:"usage"`
 			}
-			if json.Unmarshal(e.Payload, &p) != nil || p.ResponseID == "" || responses[p.ResponseID] {
+			if json.Unmarshal(e.Payload, &p) != nil || p.ResponseID == "" {
+				return Usage{}, unknownFormat()
+			}
+			if responses[p.ResponseID] {
 				continue
 			}
 			responses[p.ResponseID] = true
@@ -217,6 +238,7 @@ func Codex(raw []byte) (Usage, error) {
 			if json.Unmarshal(e.Payload, &p) == nil && p.Model != "" {
 				model = p.Model
 			}
+			turns++
 		case "event_msg":
 			var p struct {
 				Type string `json:"type"`
@@ -229,18 +251,22 @@ func Codex(raw []byte) (Usage, error) {
 			}
 			byTotals.add(model, delta(last, p.Info.Total).tokens())
 			last = &p.Info.Total
+			counts++
 		}
 	}
-	if len(responses) > 0 {
+	switch {
+	case len(responses) > 0:
 		return perResponse.usage(), nil
+	case turns > 0 && counts == 0:
+		return Usage{}, unknownFormat() // turns, and no usage this reader knows
 	}
 	return byTotals.usage(), nil
 }
 
-// delta is what a running total grew since the one before; a total that went
-// down started again from 0.
+// delta is what a running total grew since the one before; a total any of
+// whose figures went down started again from 0.
 func delta(prev *codexTokens, cur codexTokens) codexTokens {
-	if prev == nil || total(cur) < total(*prev) {
+	if prev == nil || wentDown(*prev, cur) {
 		return cur
 	}
 	sub := func(a, b *int64) *int64 {
@@ -256,14 +282,14 @@ func delta(prev *codexTokens, cur codexTokens) codexTokens {
 	return codexTokens{Input: sub(cur.Input, prev.Input), CachedIn: sub(cur.CachedIn, prev.CachedIn), CacheWrite: sub(cur.CacheWrite, prev.CacheWrite), Output: sub(cur.Output, prev.Output)}
 }
 
-func total(c codexTokens) int64 {
-	var n int64
-	for _, v := range []*int64{c.Input, c.Output} {
-		if v != nil {
-			n += *v
+func wentDown(prev, cur codexTokens) bool {
+	pairs := [][2]*int64{{prev.Input, cur.Input}, {prev.CachedIn, cur.CachedIn}, {prev.CacheWrite, cur.CacheWrite}, {prev.Output, cur.Output}}
+	for _, p := range pairs {
+		if p[0] != nil && p[1] != nil && *p[1] < *p[0] {
+			return true
 		}
 	}
-	return n
+	return false
 }
 
 // Read is the usage of the session id of the harness adapter on this machine.
@@ -271,7 +297,7 @@ func Read(ctx context.Context, s *sessions.Local, id, adapter string) (Usage, er
 	if id == "" {
 		return Usage{}, notObservable("the Job has no session")
 	}
-	_, files, err := s.Files(ctx, id, adapter)
+	ref, files, err := s.Files(ctx, id, adapter)
 	if errors.Is(err, sessions.ErrNotFound) || errors.Is(err, harness.ErrSessionNotFound) {
 		return Usage{}, notObservable("the session %s is not on this peer", id)
 	}
@@ -285,7 +311,7 @@ func Read(ctx context.Context, s *sessions.Local, id, adapter string) (Usage, er
 	if err != nil {
 		return Usage{}, err
 	}
-	switch adapter {
+	switch ref.Adapter {
 	case claude.ID:
 		all := [][]byte{transcript}
 		for _, p := range files.Attachments {

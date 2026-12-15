@@ -3,6 +3,7 @@ package usage_test
 import (
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -45,15 +46,18 @@ func deref(p *int64) any {
 	return *p
 }
 
-// The fixture is a real session of Claude Code, its text left out: 18 of its
-// responses take more than one line. The totals were summed apart, by hand.
+// The fixture is a real session of Claude Code, its text left out: 15 of the
+// responses of the session and 4 of its subagent take more than one line. The totals were summed apart, by hand.
 func TestTheTokensOfAClaudeSessionCountEachResponseOnceWithItsSubagents(t *testing.T) {
 	got, err := usage.Claude(read(t, "testdata/claude-session.jsonl"), read(t, "testdata/claude-subagent/agent-0001.jsonl"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	requireModels(t, got, usage.Model{Model: "claude-opus-5-5", Tokens: usage.Tokens{Input: i64(68), Output: i64(19909), CacheRead: i64(2141362), CacheWrite: i64(254169)}})
-	alone, _ := usage.Claude(read(t, "testdata/claude-session.jsonl"))
+	alone, err := usage.Claude(read(t, "testdata/claude-session.jsonl"))
+	if err != nil {
+		t.Fatal(err)
+	}
 	if *alone.Models[0].Output >= *got.Models[0].Output {
 		t.Error("the subagent adds nothing")
 	}
@@ -73,7 +77,7 @@ func TestTheTokensOfACodexRolloutAreItsResponses(t *testing.T) {
 func TestAnOlderCodexRolloutIsSplitByTheModelOfEachTurn(t *testing.T) {
 	count := func(in, cached, out int) string {
 		return `{"type":"event_msg","payload":{"type":"token_count","info":{"total_token_usage":{"input_tokens":` +
-			itoa(in) + `,"cached_input_tokens":` + itoa(cached) + `,"output_tokens":` + itoa(out) + `}}}}`
+			strconv.Itoa(in) + `,"cached_input_tokens":` + strconv.Itoa(cached) + `,"output_tokens":` + strconv.Itoa(out) + `}}}}`
 	}
 	turn := func(model string) string { return `{"type":"turn_context","payload":{"model":"` + model + `"}}` }
 	rollout := strings.Join([]string{
@@ -91,17 +95,6 @@ func TestAnOlderCodexRolloutIsSplitByTheModelOfEachTurn(t *testing.T) {
 		usage.Model{Model: "gpt-a", Tokens: usage.Tokens{Input: i64(120), Output: i64(20), CacheRead: i64(80)}},
 		usage.Model{Model: "gpt-b", Tokens: usage.Tokens{Input: i64(70), Output: i64(10), CacheRead: i64(30)}},
 	)
-}
-
-func itoa(n int) string {
-	var b []byte
-	if n == 0 {
-		return "0"
-	}
-	for ; n > 0; n /= 10 {
-		b = append([]byte{byte('0' + n%10)}, b...)
-	}
-	return string(b)
 }
 
 func TestASessionBeingWrittenLeavesItsLastLineOut(t *testing.T) {
@@ -152,6 +145,85 @@ func TestReadFindsTheSessionAndItsSubagentsOnThisMachine(t *testing.T) {
 	for _, missing := range []string{"", "0b6b2f0e-9999-4222-8333-444455556666"} {
 		if _, err := usage.Read(t.Context(), s, missing, claude.ID); !usage.IsNotObservable(err) {
 			t.Errorf("session %q: %v", missing, err)
+		}
+	}
+}
+
+// A rollout that records its responses is summed by response, once each, per
+// the model each names; its running totals are then not counted again.
+func TestACodexRolloutSumsEachResponseOnceByItsModel(t *testing.T) {
+	record := func(id, model string, in, cached, out int) string {
+		return `{"type":"token_usage_record","payload":{"response_id":"` + id + `","model":"` + model + `","usage":{"input_tokens":` +
+			strconv.Itoa(in) + `,"cached_input_tokens":` + strconv.Itoa(cached) + `,"output_tokens":` + strconv.Itoa(out) + `}}}`
+	}
+	rollout := strings.Join([]string{
+		`{"type":"turn_context","payload":{"model":"gpt-a"}}`,
+		record("r1", "gpt-a", 100, 40, 10),
+		`{"type":"event_msg","payload":{"type":"token_count","info":{"total_token_usage":{"input_tokens":100,"output_tokens":10}}}}`,
+		record("r1", "gpt-a", 100, 40, 10), // the same response, written again
+		`{"type":"turn_context","payload":{"model":"gpt-b"}}`,
+		record("r2", "gpt-b", 50, 0, 5),
+		record("r3", "gpt-a", 30, 10, 3),
+	}, "\n") + "\n"
+	got, err := usage.Codex([]byte(rollout))
+	if err != nil {
+		t.Fatal(err)
+	}
+	requireModels(t, got,
+		usage.Model{Model: "gpt-a", Tokens: usage.Tokens{Input: i64(80), Output: i64(13), CacheRead: i64(50)}},
+		usage.Model{Model: "gpt-b", Tokens: usage.Tokens{Input: i64(50), Output: i64(5), CacheRead: i64(0)}},
+	)
+}
+
+// A running total one of whose figures goes down started again, even if the
+// sum grew: no model is left with a negative figure.
+func TestARunningTotalWithAFigureThatWentDownStartsAgain(t *testing.T) {
+	rollout := `{"type":"turn_context","payload":{"model":"gpt-a"}}
+{"type":"event_msg","payload":{"type":"token_count","info":{"total_token_usage":{"input_tokens":100,"cached_input_tokens":50,"output_tokens":10}}}}
+{"type":"turn_context","payload":{"model":"gpt-b"}}
+{"type":"event_msg","payload":{"type":"token_count","info":{"total_token_usage":{"input_tokens":20,"cached_input_tokens":0,"output_tokens":500}}}}
+`
+	got, err := usage.Codex([]byte(rollout))
+	if err != nil {
+		t.Fatal(err)
+	}
+	requireModels(t, got,
+		usage.Model{Model: "gpt-a", Tokens: usage.Tokens{Input: i64(50), Output: i64(10), CacheRead: i64(50)}},
+		usage.Model{Model: "gpt-b", Tokens: usage.Tokens{Input: i64(20), Output: i64(500), CacheRead: i64(0)}},
+	)
+}
+
+// A session whose answers carry no usage this reader knows is not observable,
+// never an empty usage; a session with no answer yet has none.
+func TestASessionInAFormatThisPeerDoesNotKnowIsNotObservable(t *testing.T) {
+	for name, run := range map[string]func() (usage.Usage, error){
+		"claude with tokens, not usage": func() (usage.Usage, error) {
+			return usage.Claude([]byte(`{"type":"assistant","message":{"id":"m1","model":"x","tokens":{"output":3}}}` + "\n"))
+		},
+		"claude with a figure that is not a number": func() (usage.Usage, error) {
+			return usage.Claude([]byte(`{"type":"assistant","message":{"id":"m1","model":"x","usage":{"output_tokens":"3"}}}` + "\n"))
+		},
+		"codex with turns and no usage": func() (usage.Usage, error) {
+			return usage.Codex([]byte(`{"type":"turn_context","payload":{"model":"gpt-a"}}` + "\n" + `{"type":"event_msg","payload":{"type":"agent_message"}}` + "\n"))
+		},
+		"codex with a record it cannot read": func() (usage.Usage, error) {
+			return usage.Codex([]byte(`{"type":"token_usage_record","payload":{"response_id":"r1","usage":{"output_tokens":"3"}}}` + "\n"))
+		},
+	} {
+		if got, err := run(); !usage.IsNotObservable(err) {
+			t.Errorf("%s: %+v, %v", name, got, err)
+		}
+	}
+	for name, raw := range map[string]string{
+		"claude": `{"type":"user","message":{"content":"..."}}` + "\n",
+		"codex":  `{"type":"session_meta","payload":{}}` + "\n",
+	} {
+		read := usage.Claude
+		if name == "codex" {
+			read = func(files ...[]byte) (usage.Usage, error) { return usage.Codex(files[0]) }
+		}
+		if got, err := read([]byte(raw)); err != nil || len(got.Models) != 0 {
+			t.Errorf("%s before any answer: %+v, %v", name, got, err)
 		}
 	}
 }
