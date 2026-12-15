@@ -69,7 +69,7 @@ Shows the status as `cflk models status` does and, in its own section, the usage
 
 The usage needs an organization admin key in the environment: `ANTHROPIC_ADMIN_KEY` (Usage and Cost Analytics API) and `OPENAI_ADMIN_KEY`. A provider without its key is `unsupported (sin admin key)`, never 0; one that fails is `unknown` with the HTTP code and a message of cflk, never the body of the answer. The keys are read only from the environment: cflk does not store them, does not send them to other peers and sends them only to `api.anthropic.com` and `api.openai.com`, without following redirects. They never reach the agents: every harness is launched without them, even if you export them in the shell that starts the Job.
 
-Each source has 5 seconds and one never hides another. `--since` beyond 31 days is refused (`CF_INVALID_REQUEST`): it is the most Anthropic answers per request. The command fails (exit 8) only if no provider's status could be read. Use `--json` for `{"status": ..., "usage": ...}`. MCP offers the status (`models_status`) but not the usage of the organization.
+Each source has 5 seconds and one never hides another. `--since` beyond 31 days is refused (`CF_INVALID_REQUEST`): it is the most Anthropic answers per request. The command fails (exit 8) only if no provider's status could be read; with `--json` the error then carries the whole result in `error.details.result`, usage included. Use `--json` for `{"status": ..., "usage": ...}`. MCP offers the status (`models_status`) but not the usage of the organization.
 
 ## `cflk doctor`
 
