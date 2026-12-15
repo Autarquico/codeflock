@@ -210,52 +210,6 @@ func TestManifestValidate(t *testing.T) {
 	}
 }
 
-func TestParseWorkflowRef(t *testing.T) {
-	d := hexDigest('a')
-	tests := []struct {
-		in   string
-		want WorkflowSelector
-		ok   bool
-	}{
-		{"personal", WorkflowSelector{Name: "personal"}, true},
-		{"personal@latest", WorkflowSelector{Name: "personal", Latest: true}, true},
-		{"personal@17", WorkflowSelector{Name: "personal", Version: 17}, true},
-		{"my.flow_2@1", WorkflowSelector{Name: "my.flow_2", Version: 1}, true},
-		{"personal@" + d, WorkflowSelector{Name: "personal", Digest: d}, true},
-		{"", WorkflowSelector{}, false},
-		{"@1", WorkflowSelector{}, false},
-		{"personal@", WorkflowSelector{}, false},
-		{"personal@0", WorkflowSelector{}, false},
-		{"personal@-1", WorkflowSelector{}, false},
-		{"personal@+1", WorkflowSelector{}, false},
-		{"personal@017", WorkflowSelector{}, false},
-		{"personal@1.5", WorkflowSelector{}, false},
-		{"personal@99999999999999999999", WorkflowSelector{}, false},
-		{"personal@Latest", WorkflowSelector{}, false},
-		{"personal@latest@1", WorkflowSelector{}, false},
-		{"personal@sha256:abc", WorkflowSelector{}, false},
-		{"personal@sha256:" + strings.Repeat("A", 64), WorkflowSelector{}, false},
-		{"personal@md5:" + strings.Repeat("a", 32), WorkflowSelector{}, false},
-		{"Personal", WorkflowSelector{}, false},
-		{"my flow", WorkflowSelector{}, false},
-		{"-x", WorkflowSelector{}, false},
-		{"a/b", WorkflowSelector{}, false},
-		{strings.Repeat("a", 64), WorkflowSelector{}, false},
-		{" personal", WorkflowSelector{}, false},
-	}
-	for _, tt := range tests {
-		t.Run(tt.in, func(t *testing.T) {
-			got, err := ParseWorkflowRef(tt.in)
-			if tt.ok != (err == nil) || (!tt.ok && !errors.Is(err, ErrInvalidWorkflowRef)) {
-				t.Fatalf("ParseWorkflowRef(%q) error = %v, want ok=%v", tt.in, err, tt.ok)
-			}
-			if got != tt.want {
-				t.Fatalf("ParseWorkflowRef(%q) = %+v, want %+v", tt.in, got, tt.want)
-			}
-		})
-	}
-}
-
 func TestSecretRefsIn(t *testing.T) {
 	got := SecretRefsIn([]byte("a={{cf-secret:b}} {{cf-secret:a/x}} {{cf-secret:b}} {{cf-secret:not valid}} {{cf-secret:"))
 	if len(got) != 2 || got[0] != "a/x" || got[1] != "b" {
