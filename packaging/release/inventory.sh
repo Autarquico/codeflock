@@ -45,6 +45,7 @@ verify)
 	[ "$n" -eq "$TARBALLS" ] || fail "SHA256SUMS lists $n files, want $TARBALLS"
 	while read -r sum name; do
 		case $name in cflk_*.tar.gz) ;; *) fail "SHA256SUMS lists $name" ;; esac
+		[ ! -L "$dist/$name" ] || fail "$name is a symlink"
 		[ -f "$dist/$name" ] || fail "$name is missing"
 		[ "$(sha256_of "$dist/$name")" = "$sum" ] || fail "$name does not match SHA256SUMS"
 	done <"$dist/SHA256SUMS"

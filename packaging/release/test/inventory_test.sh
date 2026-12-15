@@ -64,6 +64,16 @@ TestScenario_Inventory_verifyRejectsADirectory() {
 	assert_rc 1
 }
 
+TestScenario_Inventory_verifyRejectsASymlinkedTarball() {
+	recorded_dist
+	name="cflk_${BARE_VERSION}_linux_amd64.tar.gz"
+	mv "$T/dist/$name" "$T/$name"
+	ln -s "$T/$name" "$T/dist/$name"
+	inventory verify "$T/dist" "$(cat "$T/digest")"
+	assert_rc 1
+	assert_out_contains "is a symlink"
+}
+
 TestScenario_Inventory_badUsageExits2() {
 	inventory list "$T"
 	assert_rc 2
