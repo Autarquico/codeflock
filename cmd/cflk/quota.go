@@ -41,11 +41,11 @@ func quotaWithout(harness, status, reason string) wire.HarnessQuota {
 func (p *peer) codexQuota() wire.HarnessQuota {
 	dir, err := p.sessions.ConfigDir(codex.ID)
 	if err != nil {
-		return quotaWithout("codex", wire.QuotaUnknown, err.Error())
+		return quotaWithout("codex", wire.QuotaUnknown, "no se encuentra la configuración de Codex en este peer")
 	}
 	jobs, err := p.store.List()
 	if err != nil {
-		return quotaWithout("codex", wire.QuotaUnknown, "no se pueden leer los Jobs de este peer: "+err.Error())
+		return quotaWithout("codex", wire.QuotaUnknown, "no se pueden leer los Jobs de este peer")
 	}
 	imported := map[string]int64{}
 	for _, j := range jobs {
@@ -58,8 +58,8 @@ func (p *peer) codexQuota() wire.HarnessQuota {
 	if errors.As(err, &unseen) {
 		return quotaWithout("codex", wire.QuotaUnknown, unseen.Reason)
 	}
-	if err != nil {
-		return quotaWithout("codex", wire.QuotaUnknown, err.Error())
+	if err != nil { // its text may name files of this peer: it stays here
+		return quotaWithout("codex", wire.QuotaUnknown, "no se pueden leer las sesiones de Codex de este peer")
 	}
 	return wireQuota("codex", q)
 }
