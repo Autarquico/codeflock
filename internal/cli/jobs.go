@@ -524,6 +524,9 @@ func prOptions(cmd *cobra.Command, opts Options, id string) (*PROptions, error) 
 	if !o.Merge && (f.Changed("strategy") || o.Now) {
 		return nil, domain.NewError(domain.CodeInvalidRequest, "--strategy and --now go with --merge", nil)
 	}
+	if o.Merge && o.Draft {
+		return nil, domain.NewError(domain.CodeInvalidRequest, "a draft cannot be merged: --draft goes with --pr", nil)
+	}
 	switch o.Strategy {
 	case "squash", "merge", "rebase":
 	default:
@@ -533,7 +536,11 @@ func prOptions(cmd *cobra.Command, opts Options, id string) (*PROptions, error) 
 		if opts.Interactive == nil || !opts.Interactive() {
 			return nil, domain.NewError(domain.CodeConfirmationRequired, "--merge asks first, on a terminal: run it there", nil)
 		}
-		fmt.Fprintf(cmd.ErrOrStderr(), "this stops job %s, pushes cflk/%s to origin, opens its pull request and merges it (%s) into the default branch once its checks pass.\nType merge to go on: ", id, id, o.Strategy)
+		when := "once its checks pass"
+		if o.Now {
+			when = "now, without waiting for its checks"
+		}
+		fmt.Fprintf(cmd.ErrOrStderr(), "this stops job %s, pushes cflk/%s to origin, opens its pull request (or takes the open one) and merges it (%s) into its base %s.\nType merge to go on: ", id, id, o.Strategy, when)
 		answer, _ := bufio.NewReader(cmd.InOrStdin()).ReadString('\n')
 		if strings.TrimSpace(answer) != "merge" {
 			return nil, domain.NewError(domain.CodeConfirmationRequired, "nothing was done: the merge was not confirmed", nil)

@@ -43,6 +43,7 @@ type pullRequest struct {
 	Number int    `json:"number"`
 	URL    string `json:"url"`
 	Head   string `json:"headRefOid"`
+	State  string `json:"state"` // OPEN, MERGED or CLOSED
 }
 
 // finished is what a finish left: the branch with the sealed commit, in the
@@ -67,6 +68,9 @@ func publish(ctx context.Context, fin finished, o cli.PROptions) (string, error)
 	}
 	if pr.Head != fin.commit {
 		return pr.URL, domain.NewError(domain.CodeConfirmationStale, fmt.Sprintf("%s was not merged: its head is %s and the finish sealed %s", pr.URL, pr.Head, fin.commit), nil)
+	}
+	if pr.State == "MERGED" {
+		return pr.URL, nil // a repeat of a merge whose answer was lost
 	}
 	args := []string{"pr", "merge", fmt.Sprint(pr.Number), "--repo", fin.repo, "--" + strategy(o.Strategy), "--match-head-commit", fin.commit}
 	if !o.Now {
@@ -125,8 +129,11 @@ func openPR(ctx context.Context, fin finished, o cli.PROptions) (pullRequest, er
 	return pr, err
 }
 
+// findPR finds the PR of the branch: the open one, or one merged with the
+// sealed commit (a finish repeated after its merge answered nothing). A closed
+// one, or one merged with other work, is not this finish's.
 func findPR(ctx context.Context, fin finished) (pullRequest, bool, error) {
-	out, err := ghRun(ctx, fin.dir, "pr", "list", "--repo", fin.repo, "--head", fin.branch, "--state", "open", "--json", "number,url,headRefOid", "--limit", "1")
+	out, err := ghRun(ctx, fin.dir, "pr", "list", "--repo", fin.repo, "--head", fin.branch, "--state", "all", "--json", "number,url,headRefOid,state", "--limit", "20")
 	if err != nil {
 		return pullRequest{}, false, err
 	}
@@ -134,10 +141,12 @@ func findPR(ctx context.Context, fin finished) (pullRequest, bool, error) {
 	if err := json.Unmarshal(out, &prs); err != nil {
 		return pullRequest{}, false, fmt.Errorf("reading gh pr list: %w", err)
 	}
-	if len(prs) == 0 {
-		return pullRequest{}, false, nil
+	for _, pr := range prs {
+		if pr.State == "OPEN" || (pr.State == "MERGED" && pr.Head == fin.commit) {
+			return pr, true, nil
+		}
 	}
-	return prs[0], true, nil
+	return pullRequest{}, false, nil
 }
 
 // prBody says where the work comes from; never the prompt, which may hold what

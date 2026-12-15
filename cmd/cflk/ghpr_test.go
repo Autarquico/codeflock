@@ -53,7 +53,7 @@ func (g *fakeGH) run(_ context.Context, _ string, args ...string) ([]byte, error
 		}
 		g.body = string(body)
 		head := strings.TrimSpace(gitOut(args[slices.Index(args, "--head")+1], g.origin))
-		g.open = append(g.open, pullRequest{Number: 7, URL: "https://example.com/o/r/pull/7", Head: head})
+		g.open = append(g.open, pullRequest{Number: 7, URL: "https://example.com/o/r/pull/7", Head: head, State: "OPEN"})
 		return []byte("https://example.com/o/r/pull/7\n"), nil
 	case "pr merge":
 		return nil, nil
@@ -130,7 +130,7 @@ func TestFinishMergeIsBoundToTheSealedCommit(t *testing.T) {
 
 func TestFinishMergeRefusesAPullRequestWhoseHeadIsNotTheSealedCommit(t *testing.T) {
 	n, v, bare := finishingNet(t)
-	g := &fakeGH{origin: bare, open: []pullRequest{{Number: 3, URL: "https://example.com/o/r/pull/3", Head: strings.Repeat("d", 40)}}}
+	g := &fakeGH{origin: bare, open: []pullRequest{{Number: 3, URL: "https://example.com/o/r/pull/3", Head: strings.Repeat("d", 40), State: "OPEN"}}}
 	g.install(t)
 
 	_, err := n.fleet("laptop").Pull(t.Context(), cli.PullRequest{ID: v.ID, Finish: true, PR: &cli.PROptions{Merge: true, Strategy: "squash"}})
@@ -148,5 +148,45 @@ func TestFinishPRWithoutGhLeavesTheBranchPushedAndTheJobDone(t *testing.T) {
 	requireCode(t, err, domain.CodeGHUnavailable)
 	if !strings.Contains(err.Error(), "gh pr create --repo example.com/o/r --head cflk/"+v.ID) || gitOut("cflk/"+v.ID, bare) == "" || n.record(t, "mini", v.ID).State != job.Done {
 		t.Errorf("err %v, origin %q, job %s", err, gitOut("cflk/"+v.ID, bare), n.record(t, "mini", v.ID).State)
+	}
+}
+
+func TestFinishMergeRepeatedAfterItsMergeAnsweredNothingOpensNoSecondPR(t *testing.T) {
+	n, v, bare := finishingNet(t)
+	g := &fakeGH{origin: bare}
+	g.install(t)
+	mustPull(t, n.fleet("laptop"), cli.PullRequest{ID: v.ID, Finish: true, PR: &cli.PROptions{Merge: true, Strategy: "squash", Now: true}})
+	g.open[0].State = "MERGED" // the merge went through; its answer was lost
+
+	g.calls = nil
+	again := mustPull(t, n.fleet("laptop"), cli.PullRequest{ID: v.ID, Finish: true, PR: &cli.PROptions{Merge: true, Strategy: "squash", Now: true}})
+	if again.PR != "https://example.com/o/r/pull/7" || g.verbs() != "pr list" {
+		t.Errorf("again: %+v, calls %s", again, g.verbs())
+	}
+}
+
+// The real gh is run without a shell: whatever the title, it is one argument.
+func TestGhGetsTheTitleAsOneArgumentAndIsMissedWhenNotInstalled(t *testing.T) {
+	bin := t.TempDir()
+	t.Setenv("PATH", bin)
+	if _, err := ghRun(t.Context(), t.TempDir(), "pr", "list"); !errors.Is(err, errGHMissing) {
+		t.Fatalf("without gh: %v", err)
+	}
+	log := filepath.Join(t.TempDir(), "args")
+	script := "#!/bin/sh\nfor a in \"$@\"; do printf '%s\\0' \"$a\"; done > " + log + "\n"
+	if err := os.WriteFile(filepath.Join(bin, "gh"), []byte(script), 0o755); err != nil { //nolint:gosec // a fake program for the test
+		t.Fatal(err)
+	}
+	for _, title := range []string{"", "--draft", "dos\nlíneas ñ ✓", "-x; rm -rf ~"} {
+		if _, err := ghRun(t.Context(), t.TempDir(), "pr", "create", "--title="+title); err != nil {
+			t.Fatal(err)
+		}
+		raw, err := os.ReadFile(log) //nolint:gosec // a file of the test
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := strings.Split(strings.TrimSuffix(string(raw), "\x00"), "\x00"); !slices.Equal(got, []string{"pr", "create", "--title=" + title}) {
+			t.Errorf("title %q reached gh as %q", title, got)
+		}
 	}
 }

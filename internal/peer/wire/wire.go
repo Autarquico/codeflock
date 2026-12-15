@@ -331,7 +331,8 @@ type JobView struct {
 	MovedGen int    `json:"moved_gen,omitempty"`
 	// FinishID is the finish in progress of a Job that is finishing.
 	FinishID string `json:"finish_id,omitempty"`
-	// PR is never sent: it is the pull request this peer opened for the user.
+	// PR is the pull request this peer opened for the user: a view that a peer
+	// sends with it is refused, so that only this peer's gh names it.
 	PR string `json:"pr,omitempty"`
 }
 
@@ -355,7 +356,7 @@ func (v JobView) Clamp() JobView {
 // Validate refuses a view whose identity fields a peer could use to mislead,
 // or whose text is longer than the bound: the rest is text that is only ever printed.
 func (v JobView) Validate() error {
-	if !job.ValidID(v.ID) || !job.State(v.State).Valid() || v.Gen < 0 || v.MovedGen < 0 {
+	if !job.ValidID(v.ID) || !job.State(v.State).Valid() || v.Gen < 0 || v.MovedGen < 0 || v.PR != "" {
 		return protocolf("job view %q is not valid", v.ID)
 	}
 	for _, f := range v.texts() {
