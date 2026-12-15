@@ -419,7 +419,7 @@ func (l *localJobs) forkAbortHere(ctx context.Context, id, repo string) error {
 		p.abandonFork(ctx, id, repo)
 	}
 	_ = os.Remove(p.forkSessionFile(id)) // what this peer kept of a fork it was sending, or asked for
-	_ = os.Remove(p.forkSentFile(id))    // the record of the peer that asked goes when every side is done
+	_ = os.Remove(p.forkSentFile(id))    // the record of who asked is theirs to drop, once every side is done
 	mirror := p.mirrorDir(repo)
 	if _, err := os.Stat(mirror); err != nil {
 		return nil //nolint:nilerr // no mirror: the fork left nothing here

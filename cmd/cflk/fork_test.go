@@ -480,3 +480,23 @@ func TestAnActivateOfAForkUndoneIsGivenUp(t *testing.T) {
 	_, err := n.peers["omarch"].activate(t.Context(), server.TransferInput{Job: id, Gen: 1, Transfer: job.NewTransferID()})
 	requireCode(t, err, wire.CodeTransferAborted)
 }
+
+// A peer that undid a fork it never had still takes that fork when it moves
+// there: the tombstone stops only the fork's first generation.
+func TestAForkUndoneSomewhereStillMovesThere(t *testing.T) {
+	n := newMoveNet(t, []fakeharness.Step{neverEnds}, "laptop", "mini", "omarch")
+	v := n.delegated(t, "mini")
+	fork, err := n.fleet("laptop").Fork(t.Context(), cli.ForkRequest{Job: v.ID, On: "omarch"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := n.peers["mini"].forkAbortHere(t.Context(), fork.ID, v.Repo); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := n.fleet("laptop").Move(t.Context(), cli.MoveRequest{ID: fork.ID, To: "mini"}); err != nil {
+		t.Fatalf("a tombstone stopped a move of a live fork: %v", err)
+	}
+	if _, err := n.peers["mini"].store().Get(fork.ID); err != nil {
+		t.Fatalf("the fork did not arrive: %v", err)
+	}
+}
