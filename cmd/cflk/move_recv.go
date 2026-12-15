@@ -183,7 +183,7 @@ func (l *localJobs) prepare(ctx context.Context, in server.PrepareInput, archive
 
 func equalPrepared(a, b prepared) bool {
 	return a.Transfer == b.Transfer && a.Gen == b.Gen && a.Commit == b.Commit && a.Repo == b.Repo &&
-		a.Harness == b.Harness && a.CreatedBy == b.CreatedBy && slices.Equal(a.History, b.History)
+		a.Harness == b.Harness && a.CreatedBy == b.CreatedBy && a.CreatedAt == b.CreatedAt && slices.Equal(a.History, b.History)
 }
 
 // supersede gives up the transfers of the Job that were prepared for this

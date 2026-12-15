@@ -25,14 +25,23 @@ var firstWithUpgrade = wire.MinorVersion{Major: 0, Minor: 6}
 // CF_VERSION_INCOMPATIBLE if it is of another minor version: for an order that
 // must not start (stop an agent, say) when the peer it ends at would refuse it.
 func CheckVersion(ctx context.Context, d Dialer, peer discovery.Peer) error {
-	resp, _, err := Call(ctx, d, peer, wire.Request{Op: wire.OpHello}, nil)
+	theirs, err := versionOf(ctx, d, peer)
 	if err != nil {
 		return err
 	}
-	if theirs := cleanText(resp.Hello.Version); !wire.Compatible(theirs, Version) {
-		return domain.NewError(domain.CodeVersionIncompatible, IncompatibleMessage(peer.Name, theirs), map[string]any{"version": theirs})
+	if !wire.Compatible(theirs, Version) {
+		return incompatibleError(peer.Name, theirs, false)
 	}
 	return nil
+}
+
+// versionOf is the version peer says in a hello.
+func versionOf(ctx context.Context, d Dialer, peer discovery.Peer) (string, error) {
+	resp, _, err := Call(ctx, d, peer, wire.Request{Op: wire.OpHello}, nil)
+	if err != nil {
+		return "", err
+	}
+	return cleanText(resp.Hello.Version), nil
 }
 
 // stamp puts this peer's version on a request that carries one.
@@ -43,34 +52,37 @@ func stamp(req wire.Request) wire.Request {
 	return req
 }
 
-// refusedVersion reports whether a peer's error is the refusal of our version:
-// CF_VERSION_INCOMPATIBLE, or the complaint of a 0.5, which knows no version field.
-func refusedVersion(e *wire.Error) bool {
-	return e.Code == string(domain.CodeVersionIncompatible) ||
-		e.Code == string(domain.CodeInvalidRequest) && strings.Contains(e.Message, `unknown field "version"`)
+// refusedVersion reports whether a peer's error is the refusal of our version,
+// and whether it is the complaint of a 0.5, which knows no version field.
+func refusedVersion(e *wire.Error) (refused, legacy bool) {
+	legacy = e.Code == string(domain.CodeInvalidRequest) && strings.Contains(e.Message, `unknown field "version"`)
+	return legacy || e.Code == string(domain.CodeVersionIncompatible), legacy
 }
 
 // incompatible is the error for a peer that refused our version. A hello, which
 // every version answers, says which one it runs; the error carries it in
 // Details["version"] (empty if the hello failed too) and says how to put both
 // peers on the same minor version.
-func incompatible(ctx context.Context, d Dialer, peer discovery.Peer) error {
-	theirs := ""
-	if resp, _, err := Call(ctx, d, peer, wire.Request{Op: wire.OpHello}, nil); err == nil && resp.Hello != nil {
-		theirs = cleanText(resp.Hello.Version)
-	}
-	return domain.NewError(domain.CodeVersionIncompatible, IncompatibleMessage(peer.Name, theirs), map[string]any{"version": theirs})
+func incompatible(ctx context.Context, d Dialer, peer discovery.Peer, legacy bool) error {
+	theirs, _ := versionOf(ctx, d, peer)
+	return incompatibleError(peer.Name, theirs, legacy)
 }
 
-// IncompatibleMessage says that peer runs another minor version and how to
-// fix it: the peer that is behind is the one to update.
-func IncompatibleMessage(peer, theirs string) string {
+func incompatibleError(peer, theirs string, legacy bool) error {
 	shown := theirs
-	if shown == "" {
-		shown = "an older version"
+	switch {
+	case shown != "":
+	case legacy:
+		shown = "0.5 or older"
+	default:
+		shown = "another version"
 	}
 	msg := fmt.Sprintf("peer %s runs cflk %s and this one %s: peers talk only within the same minor version; ", peer, shown, Version)
-	return msg + UpdateHint(peer, theirs)
+	hint := UpdateHint(peer, theirs)
+	if theirs == "" && !legacy {
+		hint = "see `cflk peers` for its version, and update the one that is behind"
+	}
+	return domain.NewError(domain.CodeVersionIncompatible, msg+hint, map[string]any{"version": theirs})
 }
 
 // UpdateHint is how to bring peer, which runs theirs, to the minor version of
@@ -79,7 +91,7 @@ func UpdateHint(peer, theirs string) string {
 	t, theirsOK := wire.MinorOf(theirs)
 	o, oursOK := wire.MinorOf(Version)
 	if theirsOK && oursOK && o.Before(t) {
-		return fmt.Sprintf("update this peer to %s", theirs)
+		return fmt.Sprintf("update this peer to %[1]s (`cflk peers upgrade <this peer> --version v%[1]s`, or install.sh)", strings.TrimPrefix(theirs, "v"))
 	}
 	if theirsOK && !t.Before(firstWithUpgrade) {
 		return fmt.Sprintf("update it with `cflk peers upgrade %s`", peer)

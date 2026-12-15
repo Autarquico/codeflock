@@ -320,11 +320,11 @@ func TestCflkPeerAnswersOnlyItsOwnMinorVersion(t *testing.T) {
 	if _, _, code := serveCommand(t, l, `{"op":"hello"}`+"\n", "peer"); code != 0 {
 		t.Errorf("hello without a version: exit %d", code)
 	}
+	remoteVersion(t, "0.6.0")
 	for name, stdin := range map[string]string{
 		"no version (0.5)": `{"op":"ps"}` + "\n",
 		"an op of a later version with a field this one does not know": `{"op":"eval","version":"0.7.0","argv":["make"],"size":3}` + "\nabc",
 	} {
-		remoteVersion(t, "0.6.0")
 		out, _, code := serveCommand(t, l, stdin, "peer")
 		resp, _, err := wire.ReadResponse(strings.NewReader(out))
 		if code == 0 || err != nil || resp.Error == nil || resp.Error.Code != string(domain.CodeVersionIncompatible) {

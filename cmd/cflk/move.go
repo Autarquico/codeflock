@@ -111,7 +111,7 @@ func (l *localJobs) moveStart(ctx context.Context, p *peer, in server.MoveInput)
 	if err := cleanSubmodules(ctx, p.store.WorktreeDir(j.ID, j.Gen)); err != nil {
 		return cli.JobView{}, err
 	}
-	if err := remote.CheckVersion(ctx, l.net.transport, target); err != nil {
+	if err := checkVersion(ctx, l.net.transport, target); err != nil {
 		return cli.JobView{}, err
 	}
 	sealed, archive, err := p.stopAndReserve(ctx, in, target.Name)
@@ -469,4 +469,12 @@ func (l *localJobs) moveAbort(ctx context.Context, p *peer, in server.MoveInput)
 		return cli.JobView{}, err
 	}
 	return view(stopped, ""), nil
+}
+
+// checkVersion is remote.CheckVersion bounded as a question to a peer is: a
+// peer that takes the connection and never answers does not hold the move.
+func checkVersion(ctx context.Context, d remote.Dialer, target discovery.Peer) error {
+	ctx, cancel := context.WithTimeout(ctx, findTimeout)
+	defer cancel()
+	return remote.CheckVersion(ctx, d, target)
 }

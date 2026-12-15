@@ -68,8 +68,8 @@ func Call(ctx context.Context, d Dialer, peer discovery.Peer, req wire.Request, 
 		return wire.Response{}, nil, fmt.Errorf("peer %s: %w", peer.Name, err)
 	}
 	if resp.Error != nil {
-		if req.Op != wire.OpHello && refusedVersion(resp.Error) {
-			return wire.Response{}, nil, incompatible(ctx, d, peer)
+		if refused, legacy := refusedVersion(resp.Error); refused && req.Op != wire.OpHello {
+			return wire.Response{}, nil, incompatible(ctx, d, peer, legacy)
 		}
 		return wire.Response{}, nil, peerError(resp.Error)
 	}

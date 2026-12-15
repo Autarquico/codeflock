@@ -193,6 +193,9 @@ func (f *fleet) List(ctx context.Context, only string) (cli.JobList, error) {
 	if local.err != nil {
 		return cli.JobList{}, local.err
 	}
+	for i := range local.views {
+		local.views[i].History = nil // a listing is many Jobs: their history is in show, as for the other peers
+	}
 	list := cli.JobList{Jobs: local.views}
 	for _, r := range replies {
 		if r.err != nil {
@@ -384,12 +387,13 @@ func (f *fleet) showEverywhere(ctx context.Context, id string) ([]reply, error) 
 // one that has it with the highest generation and not moved.
 func ownerAmong(id, movedTo string, replies []reply) (owner, error) {
 	var found *owner
-	var silent, outdated []string
+	var silent, outdated, refusals []string
 	for _, r := range replies {
 		switch {
 		case codeOf(r.err) == domain.CodeNotFound:
 		case codeOf(r.err) == domain.CodeVersionIncompatible:
 			outdated = append(outdated, r.peer.Name)
+			refusals = append(refusals, messageOf(r.err))
 		case r.err != nil || r.resp.Job == nil || r.resp.Job.ID != id:
 			silent = append(silent, r.peer.Name)
 		case r.resp.Job.State == string(job.Moved):
@@ -402,8 +406,7 @@ func ownerAmong(id, movedTo string, replies []reply) (owner, error) {
 	}
 	if len(outdated) > 0 && len(silent) == 0 {
 		return owner{}, domain.NewError(domain.CodeVersionIncompatible,
-			fmt.Sprintf("job %s is not on a peer of this minor version, and %s %s another: update %s first",
-				id, strings.Join(outdated, ", "), plural(len(outdated), "runs", "run"), strings.Join(outdated, ", ")), nil)
+			fmt.Sprintf("job %s is not on a peer of this minor version; %s", id, strings.Join(refusals, "; ")), nil)
 	}
 	for _, name := range outdated {
 		silent = append(silent, name+" (another minor version)")
@@ -789,9 +792,11 @@ func outdatedVersion(err error) (string, bool) {
 	return version, true
 }
 
-func plural(n int, one, many string) string {
-	if n == 1 {
-		return one
+// messageOf is the message of a domain error, or its text.
+func messageOf(err error) string {
+	var e *domain.Error
+	if errors.As(err, &e) {
+		return e.Message
 	}
-	return many
+	return err.Error()
 }

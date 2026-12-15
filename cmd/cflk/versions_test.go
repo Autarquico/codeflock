@@ -190,3 +190,14 @@ func TestAJobOf05HasNoDatesAndShowsAllTheSame(t *testing.T) {
 		t.Fatalf("show = %+v, %v", got, err)
 	}
 }
+
+func TestAJobOnlyAnOutdatedPeerCouldHoldSaysHowToUpdateIt(t *testing.T) {
+	remoteVersion(t, "0.6.0")
+	n := newMoveNet(t, []fakeharness.Step{neverEnds}, "laptop", "old")
+	n.dialer.Peers["old"] = peerOf("old", "0.5.0")
+
+	_, err := n.fleet("laptop").Show(t.Context(), "job-aaaaaaaaaa")
+	if codeOf(err) != domain.CodeVersionIncompatible || !strings.Contains(err.Error(), "install.sh | CFLK_VERSION=v0.6.0 sh") {
+		t.Errorf("show: %v", err)
+	}
+}
