@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"strings"
 
 	"github.com/Autarquico/codeflock/internal/cli"
 	"github.com/Autarquico/codeflock/internal/domain"
@@ -272,7 +271,18 @@ func (l *localJobs) forkAbortHere(ctx context.Context, id, repo string) error {
 	if !job.ValidID(id) {
 		return invalid("%q is not a Job id", id)
 	}
+	// A run of the fork that is starting finishes first; stop and clean take
+	// the lock themselves, so it is held only where there is no Job.
+	release, err := p.store.LockStart(id)
+	if err != nil {
+		return err
+	}
 	j, err := p.store.Get(id)
+	if err == nil {
+		release()
+	} else {
+		defer release()
+	}
 	switch {
 	case err == nil && j.ForkedFrom == "":
 		return invalid("%s is not a fork: it is not undone that way", id)
@@ -293,11 +303,11 @@ func (l *localJobs) forkAbortHere(ctx context.Context, id, repo string) error {
 	if _, err := os.Stat(mirror); err != nil {
 		return nil //nolint:nilerr // no mirror: the fork left nothing here
 	}
-	refs, err := git(ctx, mirror, "for-each-ref", "--format=%(refname)", "refs/cflk/"+id+"/")
+	g1, err := wire.MirrorRef(id, 1)
 	if err != nil {
 		return err
 	}
-	for _, ref := range strings.Fields(refs) {
+	for _, ref := range []string{g1, forkRef(id)} { // what a fork pushes, and what it keeps on the peer that asked
 		if _, err := git(ctx, mirror, "update-ref", "-d", ref); err != nil {
 			return err
 		}
