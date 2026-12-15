@@ -184,6 +184,7 @@ func (l *localJobs) endFinish(_ context.Context, in server.FinishNotice, to job.
 		return cli.JobView{}, invalid("%q is not a Job id (job-xxxxxxxxxx)", in.Job)
 	}
 	var out job.Job
+	finished := false
 	err = p.store.WithLock(in.Job, func(j *job.Job) error {
 		defer func() { out = *j }()
 		if err := j.ExpectGen(in.Gen); err != nil {
@@ -201,8 +202,12 @@ func (l *localJobs) endFinish(_ context.Context, in server.FinishNotice, to job.
 		if to == job.Stopped {
 			j.Finish = nil
 		}
+		finished = to == job.Done
 		return nil
 	})
+	if err == nil && finished {
+		endedOnFinish(p, out) // once saved: the notice reads the Job
+	}
 	return view(out, ""), mapErr(err)
 }
 

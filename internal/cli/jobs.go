@@ -438,8 +438,26 @@ func newInternalCmd(opts Options) *cobra.Command {
 			return opts.Notify(args[0], args[1], args[2])
 		},
 	}
+	hook := &cobra.Command{
+		Use: "hook EVENT LAUNCH_DIR", Args: cobra.ExactArgs(2),
+		RunE: func(_ *cobra.Command, args []string) error {
+			if opts.Hook == nil {
+				return domain.NewError(domain.CodeNotImplemented, "this build has no hooks", nil)
+			}
+			return opts.Hook(args[0], args[1])
+		},
+	}
+	notice := &cobra.Command{
+		Use: "notice LAUNCH_DIR EVENT KEY", Args: cobra.ExactArgs(3),
+		RunE: func(_ *cobra.Command, args []string) error {
+			if opts.Notice == nil {
+				return domain.NewError(domain.CodeNotImplemented, "this build has no notices", nil)
+			}
+			return opts.Notice(args[0], args[1], args[2])
+		},
+	}
 	internal := &cobra.Command{Use: "internal", Hidden: true}
-	internal.AddCommand(wrapper, notify)
+	internal.AddCommand(wrapper, notify, hook, notice)
 	return internal
 }
 

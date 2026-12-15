@@ -24,6 +24,7 @@ A `<job>` is an id like `job-abcde23456`. Commands on a remote Job carry the gen
 | `cflk pull <job> [--finish [--push]]` | Bring it to this peer |
 | `cflk pull <job> --finish --abort` | Give up a `finishing` pull, the Job returns to `stopped` |
 | `cflk doctor [--fix]` | Check this machine |
+| `cflk notify test` | Send a test notice on each channel of `[notify]` |
 | `cflk mcp serve\|install\|uninstall` | The MCP server, see [Use cflk from Claude Code](../mcp/) |
 | `cflk tui`, or `cflk` alone in a terminal | The terminal UI over the Jobs of every peer |
 | `cflk version` | The version |
@@ -62,6 +63,20 @@ A Job with a dirty submodule is not moved. After a move the origin keeps its wor
 Checks the runtime, `git`, the free disk and, for each harness installed here, its configuration and login, and lists what the Controller and the Worker of 0.4 left on this machine. Each failing check says what to do about it; the command only fails when it cannot run. With `--fix` it stops and removes the Controller and Worker services and the `cf` and `cf.prev` binaries. It never deletes data or credentials: it prints the command. `cflk peers` and `cflk doctor` also ask each peer for a hello.
 
 Upgrading from 0.4: see the [retire runbook](https://github.com/Autarquico/codeflock/blob/main/docs/runbooks/retire-controller.md).
+
+## Notices
+
+A peer tells you when one of its Jobs waits for an answer or ends, if its `~/.config/cflk/config.toml` has a `[notify]` table:
+
+```toml
+[notify]
+ntfy = "https://ntfy.sh/my-topic"    # POST to an ntfy topic
+hook = ["/usr/local/bin/my-notice"]  # a program of yours: the notice comes as JSON in its stdin
+on   = ["waiting", "done", "failed"] # what notifies; all three by default
+preview = false                      # add the last line of the Job's screen
+```
+
+There is one notice per turn the agent waits, and one when it ends: `done`, or `failed` with its exit code. Stopping, moving or `pull --finish` are not an end that fails; `pull --finish` sends one `done`. Each channel has 10 seconds and fails on its own; a failure goes to `events.jsonl` of the launch and never holds the Job. The hook runs without a shell and with only `PATH`, `HOME` and `LANG`. The preview has the credentials of the Job removed. Each peer notifies about its own Jobs, so every peer that runs Jobs needs the table. `cflk notify test` sends a test notice on each channel and says which failed.
 
 ## `cflk tui`
 

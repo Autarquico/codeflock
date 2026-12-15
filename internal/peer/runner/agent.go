@@ -21,6 +21,10 @@ type Input struct {
 	SessionFile string
 	// NotifyCmd is the program a harness without hooks runs when a turn ends.
 	NotifyCmd []string
+	// HookCmd is the program Claude's Stop hook runs, with the launch directory appended.
+	HookCmd []string
+	// OnWaiting is told of a turn the launch marks itself.
+	OnWaiting func(launchDir, turn string)
 	// SessionID is the session to resume; empty on the first launch.
 	SessionID string
 	Prompt    string
