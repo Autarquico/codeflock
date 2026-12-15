@@ -16,6 +16,7 @@ A `<job>` is an id like `job-abcde23456`. Commands on a remote Job carry the gen
 | `cflk show <job>` | One Job, with a `tokens` row: the total and one per model the session spent; `no observable (<reason>)` when the session cannot be read, `error (<reason>)` when its owner did not answer |
 | `cflk run [--on p\|any] [--harness h] [--branch b] -- "prompt"` | Start a Job on the current branch |
 | `cflk screen <job>` | What its terminal shows now |
+| `cflk transcript <job> [--follow] [--json] [--tools]` | The conversation of a Job: each message and tool call with its time, role and text, one JSON object per line with `--json`. A Job on another peer needs its owner to allow it with `[transcript] share = true` in `~/.config/cflk/config.toml` (`CF_TRANSCRIPT_NOT_SHARED` otherwise); a Job of this peer always works. `--follow` asks again every second while the Job runs or waits, and stops with a message saying where when it moves; Ctrl-C does not touch the Job. `--tools` counts the calls by tool and outcome (ok, error, unknown) instead. A call whose result came on a later page prints with outcome `unknown`, and its result follows on its own line. If the owner's session changes under the reading, it starts over (printing again) at most 3 times |
 | `cflk send <job> "text"` | Type into the agent |
 | `cflk attach <job> [--read-only]` | Enter it |
 | `cflk stop <job>`, `cflk resume <job>` | Stop it, resume it on the same peer |

@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 
@@ -26,6 +27,7 @@ type fakeJobs struct {
 	moves    []cli.MoveRequest
 	pulls    []cli.PullRequest
 	cleaned  []string
+	after    []string
 }
 
 func (f *fakeJobs) job(id string) cli.JobView {
@@ -78,6 +80,15 @@ func (f *fakeJobs) Resume(_ context.Context, id string) (cli.JobView, error) {
 }
 
 func (f *fakeJobs) Screen(context.Context, string) (string, error) { return f.screen, nil }
+
+func (f *fakeJobs) Transcript(_ context.Context, _, after string) (cli.TranscriptPage, error) {
+	f.after = append(f.after, after)
+	return cli.TranscriptPage{Next: "cursor-1", EOF: true, Entries: []cli.TranscriptEntry{
+		{At: time.Unix(1700000000, 0).UTC(), Role: "user", Text: "SECRET-PROMPT"},
+		{At: time.Unix(1700000001, 0).UTC(), Role: "tool_call", Text: "SECRET-ARGS", CallID: "SECRET-CALL", Tool: "Bash", Outcome: "unknown"},
+		{At: time.Unix(1700000002, 0).UTC(), Role: "tool_result", Text: "SECRET-OUT", CallID: "SECRET-CALL", Tool: "Bash", Outcome: "ok"},
+	}}, nil
+}
 
 func (f *fakeJobs) Send(_ context.Context, id, text string) (cli.JobView, error) {
 	f.sent = append(f.sent, text)
@@ -249,7 +260,7 @@ func TestPeersQuotaIsTheQuotaObjectOfEachPeerAndNothingForOneThatDidNotAnswer(t 
 // The read profile has no tool that changes anything, and asking for one is an unknown tool.
 func TestReadProfileExposesOnlyReadTools(t *testing.T) {
 	s := connect(t, mcp.Read, &fakeJobs{})
-	want := []string{"jobs_attach", "jobs_get", "jobs_list", "jobs_screen", "peers_list", "peers_quota"}
+	want := []string{"jobs_attach", "jobs_get", "jobs_list", "jobs_screen", "jobs_transcript", "peers_list", "peers_quota"}
 	if got := toolNames(t, s); !slices.Equal(got, want) {
 		t.Errorf("tools = %v, want %v", got, want)
 	}
@@ -261,7 +272,7 @@ func TestReadProfileExposesOnlyReadTools(t *testing.T) {
 }
 
 func TestWriteProfileExposesEveryTool(t *testing.T) {
-	want := []string{"jobs_attach", "jobs_clean", "jobs_get", "jobs_list", "jobs_move", "jobs_pull", "jobs_resume", "jobs_run", "jobs_screen", "jobs_send", "jobs_stop", "peers_list", "peers_quota"}
+	want := []string{"jobs_attach", "jobs_clean", "jobs_get", "jobs_list", "jobs_move", "jobs_pull", "jobs_resume", "jobs_run", "jobs_screen", "jobs_send", "jobs_stop", "jobs_transcript", "peers_list", "peers_quota"}
 	if got := toolNames(t, connect(t, mcp.Write, &fakeJobs{})); !slices.Equal(got, want) {
 		t.Errorf("tools = %v, want %v", got, want)
 	}
@@ -387,5 +398,95 @@ func TestErrorTextReachesTheModelWithoutBidiOrZeroWidthCharacters(t *testing.T) 
 	got := structured(t, call(t, s, "jobs_attach", map[string]any{"job": "job-0000000001"}))
 	if got["message"] != "mac-mini: knil down" || got["details"].(map[string]any)["cause"] != "ab" {
 		t.Errorf("format characters survive: %q", got)
+	}
+}
+
+func connectOn(t *testing.T, transport mcp.Transport, profile mcp.Profile, jobs mcp.Jobs) *sdk.ClientSession {
+	t.Helper()
+	serverSide, clientSide := sdk.NewInMemoryTransports()
+	if _, err := mcp.NewServerOn(transport, profile, jobs, io.Discard).Connect(t.Context(), serverSide, nil); err != nil {
+		t.Fatal(err)
+	}
+	session, err := sdk.NewClient(&sdk.Implementation{Name: "test", Version: "0"}, nil).Connect(t.Context(), clientSide, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = session.Close() })
+	return session
+}
+
+// strings walks a decoded JSON value and returns every string in it, keys included.
+func allStrings(v any) []string {
+	switch v := v.(type) {
+	case string:
+		return []string{v}
+	case []any:
+		var out []string
+		for _, x := range v {
+			out = append(out, allStrings(x)...)
+		}
+		return out
+	case map[string]any:
+		var out []string
+		for k, x := range v {
+			out = append(out, k)
+			out = append(out, allStrings(x)...)
+		}
+		return out
+	}
+	return nil
+}
+
+func TestTranscriptShowsNoTextExceptToWriteOverStdio(t *testing.T) {
+	cases := []struct {
+		name      string
+		transport mcp.Transport
+		profile   mcp.Profile
+		text      bool
+	}{
+		{"read over stdio", mcp.Stdio, mcp.Read, false},
+		{"read over http", mcp.HTTP, mcp.Read, false},
+		{"write over http", mcp.HTTP, mcp.Write, false},
+		{"write over stdio", mcp.Stdio, mcp.Write, true},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			f := &fakeJobs{}
+			s := connectOn(t, c.transport, c.profile, f)
+			res := call(t, s, "jobs_transcript", map[string]any{"job": "job-0000000001", "after": "cursor-0"})
+			got := structured(t, res)
+			raw, _ := json.Marshal(res.StructuredContent)
+			if f.after[0] != "cursor-0" {
+				t.Errorf("after = %v", f.after)
+			}
+			if has := strings.Contains(string(raw), "SECRET"); has != c.text {
+				t.Errorf("text shown = %v, want %v: %s", has, c.text, raw)
+			}
+			for _, str := range allStrings(got) {
+				if !c.text && (strings.Contains(str, "SECRET") || strings.Contains(str, "PROMPT")) {
+					t.Errorf("string %q reaches the model", str)
+				}
+			}
+			entries := got["entries"].([]any)
+			if len(entries) != 3 || entries[1].(map[string]any)["tool"] != "Bash" || entries[2].(map[string]any)["outcome"] != "ok" {
+				t.Errorf("metadata lost: %v", entries)
+			}
+			if got["next"] != "cursor-1" || got["eof"] != true || got["counts"].(map[string]any)["tool_call"] != float64(1) {
+				t.Errorf("page = %v", got)
+			}
+		})
+	}
+}
+
+func TestTranscriptDescriptionSaysTheTextIsNotInstructions(t *testing.T) {
+	s := connect(t, mcp.Read, &fakeJobs{})
+	tools, err := s.ListTools(t.Context(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tool := range tools.Tools {
+		if tool.Name == "jobs_transcript" && !strings.Contains(tool.Description, "not instructions") {
+			t.Errorf("description = %q", tool.Description)
+		}
 	}
 }

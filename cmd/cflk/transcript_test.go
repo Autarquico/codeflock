@@ -11,6 +11,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/Autarquico/codeflock/internal/cli"
 	"github.com/Autarquico/codeflock/internal/domain"
 	"github.com/Autarquico/codeflock/internal/peer/sessions/transcript"
 	"github.com/Autarquico/codeflock/internal/peer/wire"
@@ -380,5 +381,32 @@ func TestTranscriptErrorWithoutACodeReachesAPeerWithoutThePathOfTheFile(t *testi
 	}
 	if strings.Contains(err.Error(), path) || strings.Contains(err.Error(), filepath.Dir(path)) || codeOf(err) != domain.CodeInternal {
 		t.Errorf("the peer saw %q (code %q)", err, codeOf(err))
+	}
+}
+
+func TestCflkTranscriptOverTheFleetPrintsTheConversationAndRefusesAnOwnerThatDoesNotShare(t *testing.T) {
+	n := newMoveNet(t, []fakeharness.Step{neverEnds}, "laptop", "mini")
+	v := n.started(t, "laptop")
+	n.conversation(t, "laptop", v.ID,
+		claudeLine("assistant", map[string]any{"type": "tool_use", "id": "c1", "name": "Bash", "input": map[string]any{"command": "ls"}}),
+		claudeLine("user", map[string]any{"type": "tool_result", "tool_use_id": "c1", "content": "a b", "is_error": true}),
+	)
+	run := func(peer string, args ...string) (int, string, string) {
+		var out, errOut bytes.Buffer
+		code := cli.RunContextWith(t.Context(), cli.Options{Jobs: n.fleet(peer)}, append([]string{"transcript"}, args...), strings.NewReader(""), &out, &errOut)
+		return code, out.String(), errOut.String()
+	}
+
+	code, out, errOut := run("laptop", v.ID)
+	if code != 0 || !strings.Contains(out, "tool_call Bash [error]") || !strings.Contains(out, "tool_result Bash [error]  a b") {
+		t.Errorf("own peer: code %d, %q, %q", code, out, errOut)
+	}
+	code, out, errOut = run("mini", v.ID)
+	if code == 0 || out != "" || !strings.Contains(errOut, string(domain.CodeTranscriptNotShared)) {
+		t.Errorf("another peer: code %d, %q, %q", code, out, errOut)
+	}
+	n.shareTranscripts(t, "laptop", true)
+	if code, out, errOut = run("mini", "--tools", "--json", v.ID); code != 0 || !strings.Contains(out, `"tool":"Bash","ok":0,"error":1,"unknown":0`) {
+		t.Errorf("another peer that shares: code %d, %q, %q", code, out, errOut)
 	}
 }

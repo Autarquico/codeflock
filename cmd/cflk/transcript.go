@@ -5,6 +5,7 @@ import (
 	"errors"
 
 	"github.com/Autarquico/codeflock/internal/adapters/harness"
+	"github.com/Autarquico/codeflock/internal/cli"
 	"github.com/Autarquico/codeflock/internal/domain"
 	"github.com/Autarquico/codeflock/internal/peer/discovery"
 	"github.com/Autarquico/codeflock/internal/peer/job"
@@ -116,4 +117,17 @@ func (f *fleet) TranscriptPage(ctx context.Context, id, after string) (wire.Tran
 		return wire.Transcript{}, err
 	}
 	return *resp.Transcript, nil
+}
+
+// Transcript is TranscriptPage as the CLI and the MCP tools see it.
+func (f *fleet) Transcript(ctx context.Context, id, after string) (cli.TranscriptPage, error) {
+	t, err := f.TranscriptPage(ctx, id, after)
+	if err != nil {
+		return cli.TranscriptPage{}, err
+	}
+	entries := make([]cli.TranscriptEntry, len(t.Entries))
+	for i, e := range t.Entries {
+		entries[i] = cli.TranscriptEntry(e)
+	}
+	return cli.TranscriptPage{Entries: entries, Next: t.Next, EOF: t.EOF}, nil
 }

@@ -52,6 +52,10 @@ func (f *fakeJobs) ListUsage(_ context.Context, peer string) (UsageList, error) 
 	return out, f.err
 }
 
+func (f *fakeJobs) Transcript(context.Context, string, string) (TranscriptPage, error) {
+	return TranscriptPage{EOF: true}, f.err
+}
+
 func (f *fakeJobs) Stop(_ context.Context, id string) (JobView, error) {
 	return JobView{ID: id, State: "stopped"}, f.err
 }

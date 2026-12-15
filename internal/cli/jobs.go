@@ -127,6 +127,9 @@ type Jobs interface {
 	// Clean refuses a Job whose work nothing retrieved, unless force.
 	Clean(ctx context.Context, id string, force bool) (JobView, error)
 	Screen(ctx context.Context, id string) (string, error)
+	// Transcript is the page of the conversation of the Job after the cursor (empty
+	// is the start), whether the Job is here or on a peer that shares it.
+	Transcript(ctx context.Context, id, after string) (TranscriptPage, error)
 	Send(ctx context.Context, id, text string) (JobView, error)
 	// Attach enters the terminal of the Job and returns when the person leaves it.
 	// Without a terminal it opens a window for it.
@@ -351,7 +354,7 @@ Work that moved to another peer, or was fetched by a finish, is theirs.`
 		})
 	attach.Flags().Bool("read-only", false, "what you type does not reach the agent")
 
-	return []*cobra.Command{run, ps, peers, show, stop, resume, move, pull, clean, screen, send, attach, newPeerCmd(opts), newInternalCmd(opts)}
+	return []*cobra.Command{run, ps, peers, show, stop, resume, move, pull, clean, screen, newTranscriptCmd(opts), send, attach, newPeerCmd(opts), newInternalCmd(opts)}
 }
 
 func printJobs(w io.Writer, list JobList) error {

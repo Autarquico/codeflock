@@ -40,6 +40,16 @@ func ParseProfile(s string) (Profile, error) {
 		fmt.Sprintf("unknown profile %q: use read or write", s), nil)
 }
 
+// Transport is how the model reaches the server. What a conversation shows
+// depends on it: only a model on this machine's stdio may read its text.
+type Transport string
+
+// The transports of the server.
+const (
+	Stdio Transport = "stdio"
+	HTTP  Transport = "http"
+)
+
 // Jobs is what the tools use of a peer: the use cases of the CLI, which
 // cli.Jobs implements.
 type Jobs interface {
@@ -51,6 +61,7 @@ type Jobs interface {
 	Stop(ctx context.Context, id string) (cli.JobView, error)
 	Resume(ctx context.Context, id string) (cli.JobView, error)
 	Screen(ctx context.Context, id string) (string, error)
+	Transcript(ctx context.Context, id, after string) (cli.TranscriptPage, error)
 	Send(ctx context.Context, id, text string) (cli.JobView, error)
 	Move(ctx context.Context, req cli.MoveRequest) (cli.JobView, error)
 	Pull(ctx context.Context, req cli.PullRequest) (cli.JobView, error)
@@ -65,8 +76,14 @@ var _ Jobs = cli.Jobs(nil)
 // allows are registered, so asking for another is an unknown tool. diag
 // receives the text of the errors the model is not shown.
 func NewServer(profile Profile, jobs Jobs, diag io.Writer) *sdk.Server {
+	return NewServerOn(Stdio, profile, jobs, diag)
+}
+
+// NewServerOn is NewServer for a model that arrives over transport: jobs_transcript
+// shows the text of a conversation only to the write profile over stdio.
+func NewServerOn(transport Transport, profile Profile, jobs Jobs, diag io.Writer) *sdk.Server {
 	s := sdk.NewServer(&sdk.Implementation{Name: "codeflock", Version: buildinfo.Get().Version}, nil)
-	t := tools{jobs: jobs, profile: profile, diag: diag}
+	t := tools{jobs: jobs, profile: profile, diag: diag, transcriptText: profile == Write && transport == Stdio}
 	t.read(s)
 	if profile == Write {
 		t.write(s)
