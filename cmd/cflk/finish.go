@@ -241,20 +241,20 @@ func (f *fleet) Pull(ctx context.Context, req cli.PullRequest) (cli.JobView, err
 	if !wire.ValidName(self) {
 		return cli.JobView{}, invalid("the name of this machine, %q, cannot travel to a peer: use letters, digits, '.', '_' and '-'", self)
 	}
+	if len(req.Eval) > 0 || req.EvalTimeout != 0 { // before anything stops: an order the owner refuses would cost the finish
+		if !req.Finish || req.Abort || len(req.Eval) == 0 || req.Eval[0] == "" {
+			return cli.JobView{}, invalid("--eval goes with --finish (not --abort), and a command after --")
+		}
+		if _, err := eval.CheckTimeout(req.EvalTimeout); err != nil {
+			return cli.JobView{}, invalid("%v", err)
+		}
+	}
 	o, err := f.locate(ctx, req.ID)
 	if err != nil {
 		return cli.JobView{}, err
 	}
 	if req.Abort {
 		return f.abortFinish(ctx, o)
-	}
-	if len(req.Eval) > 0 { // before anything stops: an order the owner refuses would cost the finish
-		if !req.Finish || req.Eval[0] == "" {
-			return cli.JobView{}, invalid("--eval goes with --finish, and a command after --")
-		}
-		if _, err := eval.CheckTimeout(req.EvalTimeout); err != nil {
-			return cli.JobView{}, invalid("%v", err)
-		}
 	}
 	if o.peer == nil && !req.Finish {
 		return cli.JobView{}, invalid("job %s is on this peer already", req.ID)

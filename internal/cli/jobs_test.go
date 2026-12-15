@@ -365,7 +365,7 @@ func TestAFinishCanBeGatedByAnEval(t *testing.T) {
 	for _, args := range [][]string{
 		{"pull", "--finish", "job-aaaaaaaaaa", "--eval"},
 		{"pull", "--finish", "job-aaaaaaaaaa", "--", "go", "test"},
-		{"pull", "--finish", "job-aaaaaaaaaa", "--eval", "--eval-timeout", "10ms", "--", "make"},
+		{"pull", "--finish", "job-aaaaaaaaaa", "--eval-timeout", "5m"},
 	} {
 		if code, _, _ := runWith(Options{Jobs: &fakeJobs{}}, args...); code == 0 {
 			t.Errorf("%q was taken", args)

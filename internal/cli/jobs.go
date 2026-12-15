@@ -336,12 +336,11 @@ func newJobCmds(opts Options) []*cobra.Command {
 				return domain.NewError(domain.CodeInvalidRequest, "say what to run after --: cflk pull --finish JOB --eval -- COMMAND [ARGS]", nil)
 			case !withEval && len(args) > 1:
 				return domain.NewError(domain.CodeInvalidRequest, "pull takes one Job; a command after -- goes with --eval", nil)
+			case !withEval && f.Changed("eval-timeout"):
+				return domain.NewError(domain.CodeInvalidRequest, "--eval-timeout goes with --eval", nil)
 			case withEval:
 				req.Eval = args[1:]
-				req.EvalTimeout, _ = f.GetDuration("eval-timeout")
-				if f.Changed("eval-timeout") && req.EvalTimeout < time.Second {
-					return domain.NewError(domain.CodeInvalidRequest, "--eval-timeout is at least 1s", nil)
-				}
+				req.EvalTimeout, _ = f.GetDuration("eval-timeout") // bounded where the eval is ordered
 			}
 			req.Finish, _ = f.GetBool("finish")
 			req.Push, _ = f.GetBool("push")

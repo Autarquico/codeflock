@@ -4,10 +4,13 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -295,10 +298,22 @@ func TestAFinishIsNotBroughtPastItsEvalUnderWay(t *testing.T) {
 	t.Cleanup(func() { evalFinishPoll = time.Second })
 	n := newMoveNet(t, []fakeharness.Step{neverEnds}, "laptop", "mini")
 	v := n.delegated(t, "mini")
-	ctx, cancel := context.WithTimeout(t.Context(), 500*time.Millisecond)
+	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
-	_, err := n.fleet("laptop").Pull(ctx, cli.PullRequest{ID: v.ID, Finish: true, Eval: []string{"sleep", "3"}})
-	if err == nil || !strings.Contains(err.Error(), "stays finishing") {
+	done := make(chan error, 1)
+	go func() {
+		_, err := n.fleet("laptop").Pull(ctx, cli.PullRequest{ID: v.ID, Finish: true, Eval: []string{"sleep", "30"}})
+		done <- err
+	}()
+	var eid string
+	eventually(t, "the eval runs", func() bool {
+		var running bool
+		eid, running = minePeer(t, n, "mini").runningEval(v.ID)
+		return running
+	})
+	cancel() // whoever waited for it goes away
+	err := <-done
+	if !errors.Is(err, context.Canceled) || !strings.Contains(err.Error(), "cflk eval "+v.ID+" --show "+eid) {
 		t.Fatalf("a finish whose eval was not seen to its end: %v", err)
 	}
 	if r := n.record(t, "mini", v.ID); r.State != job.Finishing {
@@ -309,14 +324,25 @@ func TestAFinishIsNotBroughtPastItsEvalUnderWay(t *testing.T) {
 	if refs := runGit(t, ".", "for-each-ref", "refs/heads/cflk/"+v.ID); refs != "" {
 		t.Fatalf("the branch came past the eval: %s", refs)
 	}
-	eventually(t, "the eval ends", func() bool { _, running := minePeer(t, n, "mini").runningEval(v.ID); return !running })
+	raw, _ := os.ReadFile(filepath.Join(minePeer(t, n, "mini").evalsDir(v.ID), eid, evalPIDFile)) //nolint:gosec // a test
+	pidText, _, _ := strings.Cut(string(raw), " ")
+	if pid, err := strconv.Atoi(pidText); err == nil && pid > 0 {
+		_ = syscall.Kill(-pid, syscall.SIGKILL) // the eval's group: not left to run out its 30s
+	}
 }
 
 func TestAFinishWithAnEvalItCannotRunStopsNothing(t *testing.T) {
 	n := newMoveNet(t, []fakeharness.Step{neverEnds}, "laptop", "mini")
 	v := n.delegated(t, "mini")
-	_, err := n.fleet("laptop").Pull(t.Context(), cli.PullRequest{ID: v.ID, Finish: true, Eval: []string{"make"}, EvalTimeout: 3 * time.Hour})
-	requireCode(t, err, domain.CodeInvalidRequest)
+	for _, req := range []cli.PullRequest{
+		{ID: v.ID, Finish: true, Eval: []string{"make"}, EvalTimeout: 3 * time.Hour},
+		{ID: v.ID, Finish: true, Eval: []string{"make"}, EvalTimeout: 10 * time.Millisecond},
+		{ID: v.ID, Finish: true, Abort: true, Eval: []string{"make"}},
+		{ID: v.ID, Finish: true, Eval: []string{""}},
+	} {
+		_, err := n.fleet("laptop").Pull(t.Context(), req)
+		requireCode(t, err, domain.CodeInvalidRequest)
+	}
 	if r := n.record(t, "mini", v.ID); r.State != job.Running && r.State != job.Waiting {
 		t.Errorf("a refused eval stopped the Job: %s", r.State)
 	}
