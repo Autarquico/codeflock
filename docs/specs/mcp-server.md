@@ -22,6 +22,8 @@ updated: 2026-11-07
 
 # Servidor MCP y skills para Claude Code y Codex
 
+> **Desde la v0.5 (red de peers) esto describe el servidor con Controller.** Hoy los perfiles son solo `read` y `write` (`internal/mcp/server.go`) y las tools son `peers_list` y `jobs_*` (`internal/mcp/tools.go`); `workers.drain` y los perfiles `execute`/`modify` ya no existen. Ninguna tool es de shell, pero los agentes que lanza `jobs_run` sí ejecutan comandos en su peer: los de Claude con `bypassPermissions` (`internal/peer/runner/claude.go`), los de Codex con la configuración de Codex de ese peer.
+
 ## Contexto / problema
 
 §17 pide que un modelo controle CodeFabric desde una sesión MCP sin shell arbitraria. Esta spec lo adelanta desde la [Fase 8](archive/2026-11-25-phase-8-mcp-plans.md) a la v0.2.0, decisión del 2026-11-07. El objetivo es usar `cf` desde las CLIs de Claude Code y Codex sin salir de ellas.
