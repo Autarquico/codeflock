@@ -118,14 +118,16 @@ func newModelsCmd(opts Options) *cobra.Command {
 	return models
 }
 
-// finishModels prints result, and fails only if no provider status was read.
+// finishModels prints result, and fails only if no provider status was read;
+// even then, with --json, the error carries the whole result: a source that
+// failed hides no other.
 func finishModels(cmd *cobra.Command, rep status.Report, result any, human func(io.Writer) error) error {
 	if rep.AnyRead() {
 		return emit(cmd, result, human)
 	}
 	failure := domain.NewError(domain.CodeProviderUsageUnavailable, "no provider status could be read", nil)
 	if asJSON, _ := cmd.Flags().GetBool(flagJSON); asJSON {
-		failure.Details = map[string]any{"providers": rep.Providers}
+		failure.Details = map[string]any{"result": result}
 		return failure
 	}
 	if err := human(cmd.OutOrStdout()); err != nil {

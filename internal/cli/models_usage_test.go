@@ -235,3 +235,18 @@ func TestSinceIsParsedAndBounded(t *testing.T) {
 		t.Errorf("exit %d, %q", code, stderr)
 	}
 }
+
+// With --json, a failure to read any status still carries the usage.
+func TestModelsJSONKeepsTheUsageWhenNoStatusWasRead(t *testing.T) {
+	clearKeys(t)
+	opts := Options{ModelsStatus: func(context.Context) status.Report {
+		return status.Report{Providers: []status.Provider{hung, hung}}
+	}}
+	var out, errb bytes.Buffer
+	if code := RunContextWith(context.Background(), opts, []string{"models", "--json"}, strings.NewReader(""), &out, &errb); code != 8 {
+		t.Errorf("exit %d", code)
+	}
+	if all := out.String() + errb.String(); !strings.Contains(all, "sin admin key") {
+		t.Errorf("the usage went missing: %q", all)
+	}
+}

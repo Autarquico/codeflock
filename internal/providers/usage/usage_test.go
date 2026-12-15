@@ -295,3 +295,26 @@ func TestModelNamesFromOutsideAreCleaned(t *testing.T) {
 		t.Errorf("name = %q", name)
 	}
 }
+
+// A model whose name is cleaned keeps its cost: the costs per model add up to
+// the total.
+func TestTheCostOfAModelWhoseNameIsCleanedIsKept(t *testing.T) {
+	long := strings.Repeat("x", 300)
+	url := serve(t, func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasSuffix(r.URL.Path, "/cost") {
+			_, _ = w.Write([]byte(`{"data":[{"group":{"model":"` + long + `"},"cost":{"currency":"USD","amount":"150.000000"}},` +
+				`{"group":{"model":""},"cost":{"currency":"USD","amount":"50.000000"}}]}`))
+			return
+		}
+		_, _ = w.Write([]byte(`{"data":[{"group":{"model":"` + long + `"},"usage":{"output_tokens":1}},{"group":{"model":""},"usage":{"output_tokens":1}}]}`))
+	})
+	a := fetch(client(t, adminKey, "", usage.Origins{Anthropic: url})).Providers[0]
+	if len(a.Models) != 2 {
+		t.Fatalf("models = %+v", a.Models)
+	}
+	for _, m := range a.Models {
+		if m.CostUSD == "" {
+			t.Errorf("model %q lost its cost: %+v", m.Name, a)
+		}
+	}
+}

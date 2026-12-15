@@ -36,7 +36,7 @@ func (l *ledger) addTokens(name string, t Tokens) bool {
 func (l *ledger) addCost(name string, cents *big.Rat) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	l.model(name)
+	name = l.model(name).Name // costs are kept under the name the model is listed with
 	if l.costs[name] == nil {
 		l.costs[name] = new(big.Rat)
 	}
