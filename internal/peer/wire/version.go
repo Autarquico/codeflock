@@ -43,7 +43,7 @@ func Compatible(a, b string) bool {
 
 // versionFree are the ops whose shape never changes, which a peer of any
 // version answers: they carry no version.
-var versionFree = map[Op]bool{OpHello: true}
+var versionFree = map[Op]bool{OpHello: true, OpUpgrade: true}
 
 // CarriesVersion reports whether a request of op says the version of its sender.
 func CarriesVersion(op Op) bool { return !versionFree[op] }

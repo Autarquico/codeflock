@@ -16,7 +16,16 @@ type fakeJobs struct {
 	attached []string
 	listed   string
 	called   []string
+	upgraded UpgradeRequest
 	err      error
+}
+
+func (f *fakeJobs) Upgrade(_ context.Context, r UpgradeRequest) ([]UpgradeResult, error) {
+	f.upgraded = r
+	return []UpgradeResult{
+		{Peer: "mini", From: "0.6.0", To: "0.6.1", Done: true},
+		{Peer: "laptop", This: true, From: "0.6.1", To: "0.6.1", Already: true},
+	}, f.err
 }
 
 func (f *fakeJobs) Run(_ context.Context, r RunRequest) (JobView, error) {
@@ -274,5 +283,16 @@ func TestAForcedResumeWarnsOfTheOtherCopy(t *testing.T) {
 	_, _, errOut := runWith(Options{Jobs: &fakeJobs{}}, "resume", "--force", "job-aaaaaaaaaa")
 	if !strings.Contains(errOut, "a copy may be running on another peer") {
 		t.Errorf("stderr = %q", errOut)
+	}
+}
+
+func TestPeersUpgradeSaysWhatBecameOfEachPeer(t *testing.T) {
+	f := &fakeJobs{}
+	code, out, _ := runWith(Options{Jobs: f}, "peers", "upgrade", "mini", "--version", "v0.6.1", "--dry-run")
+	if code != 0 || f.upgraded.Version != "v0.6.1" || !f.upgraded.DryRun || len(f.upgraded.Peers) != 1 || f.upgraded.Peers[0] != "mini" {
+		t.Fatalf("exit %d, request %+v", code, f.upgraded)
+	}
+	if !strings.Contains(out, "mini") || !strings.Contains(out, "0.6.0 -> 0.6.1") || !strings.Contains(out, "laptop (this)  already 0.6.1") {
+		t.Errorf("out = %q", out)
 	}
 }

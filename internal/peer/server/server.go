@@ -114,6 +114,8 @@ type Local interface {
 	// FinishDone marks done the Job whose finish arrived; FinishAbort gives the finish up.
 	FinishDone(ctx context.Context, in FinishNotice) (wire.JobView, error)
 	FinishAbort(ctx context.Context, in FinishNotice) (wire.JobView, error)
+	// Upgrade installs release over the cflk of this peer.
+	Upgrade(ctx context.Context, release string) (wire.Upgrade, error)
 	// AttachHere attaches the terminal of this process to the Job's, and fails if
 	// there is no terminal: it never opens a window.
 	AttachHere(ctx context.Context, id string, readOnly bool) error
@@ -180,6 +182,9 @@ func (s Server) dispatch(ctx context.Context, req wire.Request, body []byte) (wi
 		}
 	}
 	switch req.Op {
+	case wire.OpUpgrade:
+		u, err := s.Local.Upgrade(ctx, req.Release)
+		return wire.Response{Upgrade: &u}, nil, err
 	case wire.OpHello:
 		h, err := s.Local.Hello(ctx)
 		return wire.Response{Hello: &h}, nil, err

@@ -28,6 +28,7 @@ import (
 	"github.com/Autarquico/codeflock/internal/peer/job"
 	"github.com/Autarquico/codeflock/internal/peer/runner"
 	"github.com/Autarquico/codeflock/internal/peer/sessions"
+	"github.com/Autarquico/codeflock/internal/peer/wire"
 )
 
 // stateDirVar overrides where this peer keeps its Jobs (~/.local/state/cflk).
@@ -81,6 +82,8 @@ type overrides struct {
 	installed func(string) bool
 	faults    faults
 	stopper   runner.Stopper
+	// upgrade stands in for installing a release over this binary.
+	upgrade func(ctx context.Context, release string) (wire.Upgrade, error)
 }
 
 func newLocalJobs(exe string, over ...overrides) *localJobs {

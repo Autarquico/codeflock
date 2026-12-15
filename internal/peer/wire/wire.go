@@ -87,6 +87,10 @@ const (
 	OpFinish      Op = "finish"
 	OpFinishDone  Op = "finish-done"
 	OpFinishAbort Op = "finish-abort"
+
+	// OpUpgrade installs a release over the cflk of the peer. Like hello, its
+	// request and its answer never change, so a peer of any version takes it.
+	OpUpgrade Op = "upgrade"
 )
 
 // Request is the header of what a peer asks. Fields an op does not use must be
@@ -121,6 +125,8 @@ type Request struct {
 	Force    bool           `json:"force,omitempty"`
 	// Finish identifies a `pull --finish` the owner has under way.
 	Finish string `json:"finish,omitempty"`
+	// Release is the release an upgrade installs (vX.Y.Z).
+	Release string `json:"release,omitempty"`
 	// Size is the length of the body that follows: the prompt of a run, the text
 	// of a send, the session archive of a prepare.
 	Size int64 `json:"size,omitempty"`
@@ -145,6 +151,8 @@ type shape struct {
 	archive bool
 	// finish: the id of a finish is allowed, and required if finishRequired.
 	finish, finishRequired bool
+	// release: the release of an upgrade, required.
+	release bool
 }
 
 var shapes = map[Op]shape{
@@ -171,6 +179,8 @@ var shapes = map[Op]shape{
 	OpFinish:      {job: true, gen: true, genRequired: true, to: true},
 	OpFinishDone:  {job: true, gen: true, genRequired: true, finish: true, finishRequired: true},
 	OpFinishAbort: {job: true, gen: true, genRequired: true, finish: true, finishRequired: true},
+
+	OpUpgrade: {release: true},
 }
 
 var (
@@ -178,6 +188,7 @@ var (
 	harnessPattern = regexp.MustCompile(`^[a-z][a-z0-9-]{0,31}$`)
 	repoPattern    = regexp.MustCompile(`^[a-z0-9.-]+(:[0-9]{1,5})?(/[A-Za-z0-9._-]+){2,}$`)
 	namePattern    = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$`)
+	releasePattern = regexp.MustCompile(`^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$`)
 )
 
 // ValidName reports whether s can name a peer: letters, digits, '.', '_' and
@@ -210,7 +221,7 @@ func (r Request) checkPresent(keys map[string]bool) error {
 		"job": sh.job, "gen": sh.gen, "repo": sh.repo, "size": sh.body,
 		"harness": sh.run, "commit": sh.run, "created_by": sh.run,
 		"to": sh.to, "transfer": sh.transfer, "history": sh.history, "force": sh.force, "finish": sh.finish,
-		"created_at": sh.history,
+		"created_at": sh.history, "release": sh.release,
 	} {
 		if keys[key] && !allowed {
 			return protocolf("op %s: field %s is not allowed", r.Op, key)
@@ -226,6 +237,10 @@ func (r Request) Validate() error {
 		return protocolf("unknown op %q", r.Op)
 	}
 	switch {
+	case sh.release != (r.Release != ""):
+		return protocolf("op %s: release is %s", r.Op, requiredOrForbidden(sh.release))
+	case r.Release != "" && !releasePattern.MatchString(r.Release):
+		return protocolf("%q is not a release (vX.Y.Z)", r.Release)
 	case versionFree[r.Op] && r.Version != "":
 		return protocolf("op %s carries no version", r.Op)
 	case len(r.Version) > maxVersion:
@@ -477,6 +492,8 @@ type Response struct {
 	Transfer *Transfer `json:"transfer,omitempty"`
 	// Finish is the answer of finish.
 	Finish *Finish `json:"finish,omitempty"`
+	// Upgrade is the answer of upgrade.
+	Upgrade *Upgrade `json:"upgrade,omitempty"`
 	// Listing says the body is the list of Jobs (a ps), which WriteResponse
 	// writes from Jobs and ReadResponse reads into it. An empty list is a
 	// non-nil empty Jobs.
@@ -511,7 +528,7 @@ func (r Response) Validate() error {
 		return protocolf("%d Jobs in one listing", len(r.Jobs))
 	}
 	results := 0
-	for _, present := range []bool{r.Hello != nil, r.Job != nil, r.Listing || r.Jobs != nil, r.Mirror != "", r.Transfer != nil, r.Finish != nil} {
+	for _, present := range []bool{r.Hello != nil, r.Job != nil, r.Listing || r.Jobs != nil, r.Mirror != "", r.Transfer != nil, r.Finish != nil, r.Upgrade != nil} {
 		if present {
 			results++
 		}
@@ -534,6 +551,9 @@ func (r Response) Validate() error {
 		if err := r.Hello.Validate(); err != nil {
 			return err
 		}
+	}
+	if r.Upgrade != nil && (len(r.Upgrade.From) > maxHelloText || len(r.Upgrade.To) > maxHelloText) {
+		return protocolf("upgrade answer is not valid")
 	}
 	if r.Job != nil {
 		if err := r.Job.Validate(); err != nil {
@@ -562,8 +582,10 @@ func (r Response) Validate() error {
 // gives, about the Job that was asked, and nothing else.
 func (r Response) Expect(req Request) error {
 	var ok bool
-	bare := r.Transfer == nil && r.Finish == nil
+	bare := r.Transfer == nil && r.Finish == nil && r.Upgrade == nil
 	switch req.Op {
+	case OpUpgrade:
+		ok = r.Upgrade != nil && r.Hello == nil && r.Job == nil && !r.Listing && r.Mirror == "" && r.Size == 0 && r.Transfer == nil && r.Finish == nil
 	case OpHello:
 		ok = r.Hello != nil && r.Job == nil && !r.Listing && r.Mirror == "" && r.Size == 0 && bare
 	case OpPS:
@@ -575,15 +597,22 @@ func (r Response) Expect(req Request) error {
 	case OpMirror:
 		ok = r.Mirror != "" && r.Hello == nil && r.Job == nil && !r.Listing && r.Size == 0 && bare
 	case OpFinish:
-		ok = r.Finish != nil && r.Hello == nil && r.Job == nil && !r.Listing && r.Mirror == "" && r.Size == 0 && r.Transfer == nil
+		ok = r.Finish != nil && r.Hello == nil && r.Job == nil && !r.Listing && r.Mirror == "" && r.Size == 0 && r.Transfer == nil && r.Upgrade == nil
 	case OpPrepare, OpAbortTransfer:
 		ok = r.Transfer != nil && r.Transfer.ID == req.Transfer && r.Transfer.Gen == req.Gen &&
-			r.Hello == nil && r.Job == nil && !r.Listing && r.Mirror == "" && r.Size == 0
+			r.Hello == nil && r.Job == nil && !r.Listing && r.Mirror == "" && r.Size == 0 && r.Finish == nil && r.Upgrade == nil
 	}
 	if !ok {
 		return protocolf("the answer is not the one op %s asks for", req.Op)
 	}
 	return nil
+}
+
+// Upgrade is what a peer answers to an upgrade: the version it ran and the one
+// it runs now.
+type Upgrade struct {
+	From string `json:"from"`
+	To   string `json:"to"`
 }
 
 // Validate bounds what a peer says about itself.

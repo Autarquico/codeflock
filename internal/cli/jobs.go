@@ -108,6 +108,31 @@ type PeerView struct {
 	Probe string `json:"-"`
 }
 
+// UpgradeRequest asks peers to install a release of cflk.
+type UpgradeRequest struct {
+	// Peers are the peers named; All is every peer, this one included.
+	Peers []string
+	All   bool
+	// Version is the release (vX.Y.Z); empty is the version of this cflk.
+	Version string
+	// DryRun only says what each peer runs and what it would install.
+	DryRun bool
+}
+
+// UpgradeResult is what became of one peer.
+type UpgradeResult struct {
+	Peer string `json:"peer"`
+	This bool   `json:"this,omitempty"`
+	// From is the version it ran and To the one it runs now (or would, in a dry run).
+	From string `json:"from,omitempty"`
+	To   string `json:"to,omitempty"`
+	// Done says it was installed; Already, that the peer ran it.
+	Done    bool `json:"done,omitempty"`
+	Already bool `json:"already,omitempty"`
+	// Problem is why it was not.
+	Problem string `json:"problem,omitempty"`
+}
+
 // Jobs is what the job commands need of a peer. cmd/cflk composes it (ADR 0001):
 // the CLI knows neither the runner nor the adapters. Every method that reads a Job
 // reconciles it first.
@@ -118,6 +143,8 @@ type Jobs interface {
 	List(ctx context.Context, peer string) (JobList, error)
 	// Peers lists the peers and whether they answer.
 	Peers(ctx context.Context) ([]PeerView, error)
+	// Upgrade installs a release of cflk on peers; see UpgradeRequest.
+	Upgrade(ctx context.Context, req UpgradeRequest) ([]UpgradeResult, error)
 	Show(ctx context.Context, id string) (JobView, error)
 	Stop(ctx context.Context, id string) (JobView, error)
 	Resume(ctx context.Context, id string) (JobView, error)
@@ -214,6 +241,31 @@ func newJobCmds(opts Options) []*cobra.Command {
 			}
 			return emit(cmd, list, func(w io.Writer) error { return printPeers(w, list) })
 		})
+	upgrade := jobCmd(opts, "upgrade [PEER...] [--all] [--version vX.Y.Z] [--dry-run]",
+		"Install a release of cflk on peers: by default the version of this one", cobra.ArbitraryArgs,
+		func(cmd *cobra.Command, jobs Jobs, args []string) error {
+			req := UpgradeRequest{Peers: args}
+			req.All, _ = cmd.Flags().GetBool("all")
+			req.Version, _ = cmd.Flags().GetString("version")
+			req.DryRun, _ = cmd.Flags().GetBool("dry-run")
+			results, err := jobs.Upgrade(cmd.Context(), req)
+			if err != nil {
+				return err
+			}
+			if err := emit(cmd, results, func(w io.Writer) error { return printUpgrades(w, results, req.DryRun) }); err != nil {
+				return err
+			}
+			for _, r := range results {
+				if r.Problem != "" {
+					return domain.NewError(domain.CodeInternal, "not every peer was upgraded", nil)
+				}
+			}
+			return nil
+		})
+	upgrade.Flags().Bool("all", false, "every peer, this one included")
+	upgrade.Flags().String("version", "", "the release to install, vX.Y.Z (default: the version of this cflk)")
+	upgrade.Flags().Bool("dry-run", false, "only say what each peer runs and what it would install")
+	peers.AddCommand(upgrade)
 
 	show := jobCmd(opts, "show JOB", "Show a Job", cobra.ExactArgs(1),
 		func(cmd *cobra.Command, jobs Jobs, args []string) error {
@@ -401,6 +453,29 @@ func printPeers(w io.Writer, peers []PeerView) error {
 			state = "outdated"
 		}
 		fmt.Fprintf(t, "%s\t%s\t%s\t%s\t%s\t%s\n", name, state, dash(printable(p.Version)), harnesses, jobs, problem)
+	}
+	return t.Flush()
+}
+
+func printUpgrades(w io.Writer, results []UpgradeResult, dryRun bool) error {
+	t := tabwriter.NewWriter(w, 0, 4, 2, ' ', 0)
+	for _, r := range results {
+		name := printable(r.Peer)
+		if r.This {
+			name += " (this)"
+		}
+		var what string
+		switch {
+		case r.Problem != "":
+			what = "not upgraded: " + printable(r.Problem)
+		case r.Already:
+			what = "already " + printable(r.To)
+		case dryRun:
+			what = printable(dash(r.From)) + " -> " + printable(r.To) + " (dry run)"
+		default:
+			what = printable(dash(r.From)) + " -> " + printable(r.To)
+		}
+		fmt.Fprintf(t, "%s\t%s\n", name, what)
 	}
 	return t.Flush()
 }
