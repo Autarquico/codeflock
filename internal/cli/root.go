@@ -17,6 +17,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/Autarquico/codeflock/internal/domain"
+	"github.com/Autarquico/codeflock/internal/providers/status"
 	"github.com/Autarquico/codeflock/internal/worker/doctor"
 )
 
@@ -33,6 +34,9 @@ type Options struct {
 	Doctor func(ctx context.Context, fix bool) ([]doctor.Component, error)
 	// Jobs is the peer the job commands act on; nil answers CF_NOT_IMPLEMENTED.
 	Jobs Jobs
+	// ModelsStatus reads the status of the model providers; nil reads their
+	// public status pages.
+	ModelsStatus func(ctx context.Context) status.Report
 	// Commands are more commands of the root, which cmd/cflk composes with what
 	// only it can build (`cflk mcp`).
 	Commands []*cobra.Command
@@ -176,6 +180,7 @@ func newRootCmd(opts Options) *cobra.Command {
 	flags.Bool(flagDebug, false, "show the details of an error")
 	root.AddCommand(newVersionCmd(), newDoctorCmd(opts))
 	root.AddCommand(newJobCmds(opts)...)
+	root.AddCommand(newModelsCmd(opts))
 	root.AddCommand(opts.Commands...)
 	return root
 }

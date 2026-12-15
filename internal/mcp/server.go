@@ -19,6 +19,7 @@ import (
 	"github.com/Autarquico/codeflock/internal/buildinfo"
 	"github.com/Autarquico/codeflock/internal/cli"
 	"github.com/Autarquico/codeflock/internal/domain"
+	"github.com/Autarquico/codeflock/internal/providers/status"
 )
 
 // Profile is what a model may do. Write includes Read.
@@ -60,12 +61,23 @@ type Jobs interface {
 
 var _ Jobs = cli.Jobs(nil)
 
+// Option changes what NewServer composes.
+type Option func(*tools)
+
+// WithModelsStatus replaces how `models_status` reads the status pages.
+func WithModelsStatus(read func(context.Context) status.Report) Option {
+	return func(t *tools) { t.modelsStatus = read }
+}
+
 // NewServer builds the MCP server of a profile. Only the tools the profile
 // allows are registered, so asking for another is an unknown tool. diag
 // receives the text of the errors the model is not shown.
-func NewServer(profile Profile, jobs Jobs, diag io.Writer) *sdk.Server {
+func NewServer(profile Profile, jobs Jobs, diag io.Writer, options ...Option) *sdk.Server {
 	s := sdk.NewServer(&sdk.Implementation{Name: "codeflock", Version: buildinfo.Get().Version}, nil)
-	t := tools{jobs: jobs, profile: profile, diag: diag}
+	t := tools{jobs: jobs, profile: profile, diag: diag, modelsStatus: status.NewClient().Fetch}
+	for _, o := range options {
+		o(&t)
+	}
 	t.read(s)
 	if profile == Write {
 		t.write(s)

@@ -24,6 +24,7 @@ A `<job>` is an id like `job-abcde23456`. Commands on a remote Job carry the gen
 | `cflk pull <job> [--finish [--push]]` | Bring it to this peer |
 | `cflk pull <job> --finish --abort` | Give up a `finishing` pull, the Job returns to `stopped` |
 | `cflk doctor [--fix]` | Check this machine |
+| `cflk models status [--json]` | Status of Anthropic and OpenAI from their public status pages |
 | `cflk mcp serve\|install\|uninstall` | The MCP server, see [Use cflk from Claude Code](../mcp/) |
 | `cflk tui`, or `cflk` alone in a terminal | The terminal UI over the Jobs of every peer |
 | `cflk version` | The version |
@@ -56,6 +57,10 @@ A Job with a dirty submodule is not moved. After a move the origin keeps its wor
 ## `cflk pull`
 
 `cflk pull <job>` is moving the Job to this peer: it keeps running here. `cflk pull <job> --finish` stops it where it is, brings the exact commit as the branch `cflk/<id>` into the repository of the current directory (it does not change your checkout) and marks the Job `done`. It moves a `cflk/<id>` that is behind the work forward; it refuses if the repo is not the Job's, if `cflk/<id>` here has commits the work lacks, or if another worktree has it checked out. If something fails the Job stays `finishing`: repeat the command, or use `--finish --abort` to return it to `stopped`. `--push` also pushes the branch to the origin; only the code, never the session.
+
+## `cflk models status`
+
+Reads the public status page of Anthropic (`status.claude.com`) and OpenAI (`status.openai.com`) in parallel, without credentials, and prints one line per provider: `operational`, `degraded`, `outage` or `unknown`, followed by its open incidents (title, state and `https` link) and the components that are not operational. The page indicator decides (`none` is operational, `minor` is degraded, `major` and `critical` are outage); a component that is not operational makes an operational page degraded. A page that does not answer in 5 seconds, answers more than 1 MiB or is not a status page is `unknown`, with a short reason. The command fails (exit 8, `CF_PROVIDER_USAGE_UNAVAILABLE`) only if no provider could be read. It asks only this machine: it does not go through the peers.
 
 ## `cflk doctor`
 
