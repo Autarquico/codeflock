@@ -178,7 +178,8 @@ func (p *peer) startEval(ctx context.Context, evaluator func(string) []string, j
 		err = atomicfile.Write(filepath.Join(p.evalsDir(j.ID), evalRunning), []byte(spec.ID), 0o600)
 	}
 	if err != nil {
-		// Not recorded, it would run unseen: its session (it leads it) goes, and the eval with it.
+		// Not recorded, it would run unseen: its runner is killed (it leads its own group). A command
+		// it already started leads a group of its own and is not reached: a window of a few milliseconds.
 		_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
 		return fail(err)
 	}
