@@ -151,6 +151,9 @@ included) at most ` + fmt.Sprint(maxTranscriptResets) + ` times.`
 func (r *transcriptRun) drain(ctx context.Context) error {
 	for {
 		page, err := r.jobs.Transcript(ctx, r.id, r.after)
+		if err != nil && r.movedMeanwhile(ctx) {
+			return errFollowEnded
+		}
 		var coded *domain.Error
 		if errors.As(err, &coded) && coded.Code == domain.CodeTranscriptReset {
 			if r.resets++; r.resets > maxTranscriptResets {
@@ -198,21 +201,50 @@ func (r *transcriptRun) watch(v JobView) error {
 	switch {
 	case r.origin == nil:
 		r.origin = &v
-	case v.Peer != r.origin.Peer || v.Gen != r.origin.Gen:
-		fmt.Fprintf(r.notes, "%s moved to %s: follow it there with `cflk transcript --follow %s`\n", printable(r.id), printable(v.Peer), printable(r.id))
+	case r.left(v):
+		r.sayMoved(v)
 		return errFollowEnded
 	}
-	if v.State == "moving" || v.State == "moved" {
-		fmt.Fprintf(r.notes, "%s is moving to another peer: follow it there with `cflk transcript --follow %s` once it lands\n", printable(r.id), printable(r.id))
+	if v.State == "moved" { // the fallback: the Job left and the page does not say where
+		fmt.Fprintf(r.notes, "%s moved to another peer: follow it there with `cflk transcript --follow %s`\n", printable(r.id), printable(r.id))
 		return errFollowEnded
 	}
 	return nil
+}
+
+func (r *transcriptRun) left(v JobView) bool {
+	return r.origin != nil && (v.Peer != r.origin.Peer || v.Gen != r.origin.Gen)
+}
+
+func (r *transcriptRun) sayMoved(v JobView) {
+	fmt.Fprintf(r.notes, "%s moved to %s: follow it there with `cflk transcript --follow %s`\n", printable(r.id), printable(v.Peer), printable(r.id))
+}
+
+// movedMeanwhile is asked only when a page request failed while following: after
+// a move the new owner may refuse what the old one served (it does not share, or
+// it does not take the cursor), and the user needs to know where the Job went more
+// than why. It asks the Job once; if it is on another peer or generation, says so.
+func (r *transcriptRun) movedMeanwhile(ctx context.Context) bool {
+	if !r.following || r.origin == nil || ctx.Err() != nil {
+		return false
+	}
+	v, err := r.jobs.Show(ctx, r.id)
+	if err != nil || !r.left(v) {
+		return false
+	}
+	r.sayMoved(v)
+	return true
 }
 
 // follow drains the conversation and, while the Job runs, waits or is stopping,
 // asks again from where it left. The state is the one the first page of each
 // round showed, so what the Job wrote before it stopped is still shown. Ctrl-C,
 // whenever it comes, ends the command and not the Job.
+//
+// A Job that is moving is followed too: the run ends when a page comes from the
+// peer or generation it landed on, saying where. Known limit: a round that lands
+// in the brief window where the Job is stopped before `cflk move` saves it as
+// moving (cmd/cflk/move.go) ends like a plain stop, without saying where.
 func (r *transcriptRun) follow(ctx context.Context) error {
 	for {
 		r.stateSeen = false
@@ -223,7 +255,7 @@ func (r *transcriptRun) follow(ctx context.Context) error {
 		case err != nil:
 			return err
 		}
-		if r.state != "running" && r.state != "waiting" && r.state != "stopping" {
+		if r.state != "running" && r.state != "waiting" && r.state != "stopping" && r.state != "moving" {
 			return nil
 		}
 		if err := r.wait(ctx); err != nil {

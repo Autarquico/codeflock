@@ -245,12 +245,13 @@ func TestFollowStopsWhenTheJobAnswersFromAnotherPeerSayingWhereAndShowsNothingOf
 	}
 }
 
-func TestFollowStopsWhileTheJobIsMoving(t *testing.T) {
+func TestFollowKeepsFollowingWhileTheJobIsMovingAndSaysWhereItLanded(t *testing.T) {
 	s := &scripted{
 		fakeJobs: &fakeJobs{},
 		pages: []func() (TranscriptPage, error){
 			seen("running", "laptop", 1, page("c1", true, entry("user", "uno"))),
 			seen("moving", "laptop", 1, page("c1", true)),
+			seen("running", "mini", 2, page("c9", true, entry("user", "again"))),
 		},
 	}
 	ticks := 0
@@ -258,9 +259,50 @@ func TestFollowStopsWhileTheJobIsMoving(t *testing.T) {
 	if err := r.follow(t.Context()); err != nil {
 		t.Fatal(err)
 	}
-	if notes := r.notes.(*bytes.Buffer).String(); !strings.Contains(notes, "is moving") {
-		t.Errorf("notes = %q", notes)
+	notes := r.notes.(*bytes.Buffer).String()
+	if ticks != 2 || !strings.Contains(notes, "moved to mini") || strings.Contains(notes, "is moving") {
+		t.Errorf("ticks %d, notes = %q", ticks, notes)
 	}
+	if out := r.out.(*bytes.Buffer).String(); strings.Contains(out, "again") {
+		t.Errorf("out = %q", out)
+	}
+}
+
+func TestFollowSaysWhereTheJobWentWhenTheNewOwnerRefusesThePage(t *testing.T) {
+	notShared := domain.NewError(domain.CodeTranscriptNotShared, "this peer does not share its transcripts", nil)
+	for name, refusal := range map[string]error{"not shared": notShared, "reset": reset(), "other": errors.New("boom")} {
+		t.Run(name, func(t *testing.T) {
+			s := &scripted{
+				fakeJobs: &fakeJobs{},
+				pages: []func() (TranscriptPage, error){
+					seen("running", "laptop", 1, page("c1", true, entry("user", "uno"))),
+					failing(refusal),
+				},
+				states: []JobView{{State: "running", Peer: "mini", Gen: 2}},
+			}
+			r := follower(s, new(int), func(context.Context) error { return nil })
+			if err := r.follow(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+			notes := r.notes.(*bytes.Buffer).String()
+			if !strings.Contains(notes, "moved to mini") || strings.Contains(notes, "starting over") {
+				t.Errorf("notes = %q", notes)
+			}
+		})
+	}
+	t.Run("a failure with the Job where it was is still the failure", func(t *testing.T) {
+		s := &scripted{
+			fakeJobs: &fakeJobs{},
+			pages: []func() (TranscriptPage, error){
+				seen("running", "laptop", 1, page("c1", true)),
+				failing(notShared),
+			},
+			states: []JobView{{State: "running", Peer: "laptop", Gen: 1}},
+		}
+		if err := follower(s, new(int), func(context.Context) error { return nil }).follow(t.Context()); err == nil {
+			t.Error("the error was swallowed")
+		}
+	})
 }
 
 func TestFollowEndsQuietlyOnCtrlCWhereverItComes(t *testing.T) {
