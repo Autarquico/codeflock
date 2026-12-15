@@ -257,8 +257,8 @@ func Codex(raw []byte) (Usage, error) {
 	switch {
 	case len(responses) > 0:
 		return perResponse.usage(), nil
-	case turns > 0 && counts == 0:
-		return Usage{}, unknownFormat() // turns, and no usage this reader knows
+	case turns > 1 && counts == 0:
+		return Usage{}, unknownFormat() // a turn ended, and no usage this reader knows: the last may still be under way
 	}
 	return byTotals.usage(), nil
 }
@@ -328,5 +328,5 @@ func Read(ctx context.Context, s *sessions.Local, id, adapter string) (Usage, er
 	case codex.ID:
 		return Codex(transcript)
 	}
-	return Usage{}, notObservable("%s keeps no usage this peer reads", adapter)
+	return Usage{}, notObservable("%s keeps no usage this peer reads", ref.Adapter)
 }

@@ -203,8 +203,9 @@ func TestASessionInAFormatThisPeerDoesNotKnowIsNotObservable(t *testing.T) {
 		"claude with a figure that is not a number": func() (usage.Usage, error) {
 			return usage.Claude([]byte(`{"type":"assistant","message":{"id":"m1","model":"x","usage":{"output_tokens":"3"}}}` + "\n"))
 		},
-		"codex with turns and no usage": func() (usage.Usage, error) {
-			return usage.Codex([]byte(`{"type":"turn_context","payload":{"model":"gpt-a"}}` + "\n" + `{"type":"event_msg","payload":{"type":"agent_message"}}` + "\n"))
+		"codex with a turn ended and no usage": func() (usage.Usage, error) {
+			turn := `{"type":"turn_context","payload":{"model":"gpt-a"}}` + "\n"
+			return usage.Codex([]byte(turn + `{"type":"event_msg","payload":{"type":"agent_message"}}` + "\n" + turn))
 		},
 		"codex with a record it cannot read": func() (usage.Usage, error) {
 			return usage.Codex([]byte(`{"type":"token_usage_record","payload":{"response_id":"r1","usage":{"output_tokens":"3"}}}` + "\n"))
@@ -214,16 +215,18 @@ func TestASessionInAFormatThisPeerDoesNotKnowIsNotObservable(t *testing.T) {
 			t.Errorf("%s: %+v, %v", name, got, err)
 		}
 	}
-	for name, raw := range map[string]string{
-		"claude": `{"type":"user","message":{"content":"..."}}` + "\n",
-		"codex":  `{"type":"session_meta","payload":{}}` + "\n",
-	} {
-		read := usage.Claude
-		if name == "codex" {
-			read = func(files ...[]byte) (usage.Usage, error) { return usage.Codex(files[0]) }
-		}
-		if got, err := read([]byte(raw)); err != nil || len(got.Models) != 0 {
-			t.Errorf("%s before any answer: %+v, %v", name, got, err)
+	beforeAnswers := []func() (usage.Usage, error){
+		func() (usage.Usage, error) {
+			return usage.Claude([]byte(`{"type":"user","message":{"content":"..."}}` + "\n"))
+		},
+		func() (usage.Usage, error) { return usage.Codex([]byte(`{"type":"session_meta","payload":{}}` + "\n")) },
+		func() (usage.Usage, error) { // the first turn, still under way
+			return usage.Codex([]byte(`{"type":"session_meta","payload":{}}` + "\n" + `{"type":"turn_context","payload":{"model":"gpt-a"}}` + "\n"))
+		},
+	}
+	for i, run := range beforeAnswers {
+		if got, err := run(); err != nil || len(got.Models) != 0 {
+			t.Errorf("session %d, before any answer: %+v, %v", i, got, err)
 		}
 	}
 }
