@@ -63,6 +63,20 @@ func TestInstallHTTPReplacesTheStdioServerOfCflk(t *testing.T) {
 	}
 }
 
+// Codex 0.175 warns on stderr, which the CLI's output carries, when CODEX_HOME
+// is under /tmp: the warning is not a setting of the registration.
+func TestInstallHTTPReplacesItsOwnRegistrationThroughAWarningOfCodex(t *testing.T) {
+	withFakeTools(t)
+	f := &fakeTool{}
+	if _, err := installMCP(t.Context(), f.run, codexClient, "user", mcp.Read, peerURL, false); err != nil {
+		t.Fatal(err)
+	}
+	f.registered = "WARNING: proceeding, even though we could not update PATH: x\n" + f.registered
+	if _, err := installMCP(t.Context(), f.run, codexClient, "user", mcp.Read, peerURL, false); err != nil {
+		t.Errorf("a second install: %v", err)
+	}
+}
+
 func TestAnHTTPServerOfSomeoneElseIsNeitherReplacedNorRemoved(t *testing.T) {
 	foreign := map[string]string{
 		"another variable":    "cflk:\n  Type: http\n  URL: " + peerURL + "\n  Headers:\n    Authorization: Bearer ${MY_TOKEN}\n",
@@ -76,15 +90,19 @@ func TestAnHTTPServerOfSomeoneElseIsNeitherReplacedNorRemoved(t *testing.T) {
 		"codex turned off": "cflk\n  enabled: false\n  transport: streamable_http\n  url: " + peerURL + "\n  bearer_token_env_var: CFLK_MCP_TOKEN\n",
 	}
 	for name, registered := range foreign {
-		withFakeClaude(t)
+		withFakeTools(t)
+		client := claudeClient
+		if strings.HasPrefix(name, "codex") {
+			client = codexClient
+		}
 		f := &fakeTool{registered: registered}
-		if _, err := installMCP(t.Context(), f.run, claudeClient, "user", mcp.Read, peerURL, false); err == nil || f.registered != registered {
+		if _, err := installMCP(t.Context(), f.run, client, "user", mcp.Read, peerURL, false); err == nil || f.registered != registered {
 			t.Errorf("%s was replaced: %v", name, err)
 		}
 		if name == "an extra header" || name == "codex with a helper" || name == "codex with limited tools" || name == "codex turned off" {
 			continue // ours, with more: uninstall may remove it
 		}
-		if _, err := uninstallMCP(t.Context(), f.run, claudeClient, "user", "", false); err == nil || f.registered != registered {
+		if _, err := uninstallMCP(t.Context(), f.run, client, "user", "", false); err == nil || f.registered != registered {
 			t.Errorf("%s was removed: %v", name, err)
 		}
 	}

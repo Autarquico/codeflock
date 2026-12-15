@@ -235,6 +235,10 @@ func (c mcpClient) getArgs() []string { return []string{c.name, "mcp", "get", mc
 func registration(out []byte) (s served, ok bool) {
 	inHeaders := false
 	for line := range strings.Lines(string(out)) {
+		if !strings.HasPrefix(line, " ") { // the name of the server, and what the CLI says around it (a WARNING on stderr)
+			inHeaders = false
+			continue
+		}
 		trimmed := strings.TrimSpace(line)
 		key, value, _ := strings.Cut(trimmed, ":")
 		value = strings.TrimSpace(value)

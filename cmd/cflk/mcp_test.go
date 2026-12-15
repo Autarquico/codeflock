@@ -177,7 +177,7 @@ func (f *fakeTool) run(ctx context.Context, name string, args ...string) ([]byte
 			return []byte("boom"), errors.New("exit 1")
 		}
 		if at := slices.Index(args, "--"); at >= 0 {
-			f.registered = "Command: " + args[at+1] + "\nArgs: " + strings.Join(args[at+2:], " ") + "\n"
+			f.registered = "cflk:\n  Type: stdio\n  Command: " + args[at+1] + "\n  Args: " + strings.Join(args[at+2:], " ") + "\n"
 			break
 		}
 		f.registered = httpRegistration(name, args)
@@ -306,11 +306,11 @@ func TestProjectScopeRefusesARepositoryThatIsNotTheUsers(t *testing.T) {
 func TestInstallNeverTouchesARegistrationItCannotWriteAgain(t *testing.T) {
 	withFakeClaude(t)
 	for _, other := range []string{
-		"Command: /usr/bin/other\nArgs: serve\n",
-		"Command: /usr/local/bin/cflk\nArgs: something else\n",
-		"Command: /usr/local/bin/cflk\nArgs: mcp serve --profile read --extra\n",
-		"Command: /usr/local/bin/cflk\nArgs: mcp serve --profile read\nEnvironment:\n    TOKEN=x\n",
-		"Command: /usr/local/bin/cflk\nArgs: mcp serve --profile read\nenv: TOKEN=*****\n",
+		"cflk:\n  Command: /usr/bin/other\n  Args: serve\n",
+		"cflk:\n  Command: /usr/local/bin/cflk\n  Args: something else\n",
+		"cflk:\n  Command: /usr/local/bin/cflk\n  Args: mcp serve --profile read --extra\n",
+		"cflk:\n  Command: /usr/local/bin/cflk\n  Args: mcp serve --profile read\n  Environment:\n        TOKEN=x\n",
+		"cflk:\n  Command: /usr/local/bin/cflk\n  Args: mcp serve --profile read\n  env: TOKEN=*****\n",
 		"unreadable",
 	} {
 		for _, c := range []mcpClient{claudeClient, codexClient} {
@@ -402,7 +402,7 @@ func TestUninstallWithoutTheToolFails(t *testing.T) {
 
 func TestUninstallLeavesAServerThatIsNotOurs(t *testing.T) {
 	withFakeClaude(t)
-	f := &fakeTool{registered: "Command: /usr/bin/other\nArgs: serve\n"}
+	f := &fakeTool{registered: "cflk:\n  Command: /usr/bin/other\n  Args: serve\n"}
 	if _, err := uninstallMCP(t.Context(), f.run, claudeClient, "user", "", false); err == nil || verbs(f.calls) != "get" {
 		t.Errorf("err %v calls %v", err, verbs(f.calls))
 	}

@@ -57,8 +57,10 @@ func TestRealHTTPRegistrationReadsTheTokenFromTheEnvironment(t *testing.T) {
 			continue
 		}
 		tried++
-		if _, err := installMCP(t.Context(), realExec, c, "user", mcp.Read, url, false); err != nil {
-			t.Fatalf("%s: %v", c.name, err)
+		for range 2 { // the second replaces the first
+			if _, err := installMCP(t.Context(), realExec, c, "user", mcp.Read, url, false); err != nil {
+				t.Fatalf("%s: %v", c.name, err)
+			}
 		}
 		got := func(token string) string {
 			cmd := exec.CommandContext(t.Context(), c.name, "mcp", "get", mcpServerName) //nolint:gosec // the CLI under test
