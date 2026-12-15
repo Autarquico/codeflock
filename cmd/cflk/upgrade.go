@@ -165,7 +165,7 @@ func (l *localJobs) upgradeHere(ctx context.Context, release string) (wire.Upgra
 		return wire.Upgrade{}, fmt.Errorf("where this cflk is: %w", err)
 	}
 	r, err := upgrade.Installer{
-		Exe: exe, BaseURL: os.Getenv(releaseBaseVar), Trust: upgrade.BuiltIn(),
+		Exe: exe, BaseURL: os.Getenv(releaseBaseVar),
 		LockPath: filepath.Join(p.root, "upgrade.lock"),
 	}.Install(ctx, release, remote.Version)
 	return wire.Upgrade{From: r.From, To: r.To}, err

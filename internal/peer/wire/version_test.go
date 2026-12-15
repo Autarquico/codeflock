@@ -53,3 +53,30 @@ func TestHelloCarriesNoVersion(t *testing.T) {
 		t.Error("a hello with a version must be refused: its shape never changes")
 	}
 }
+
+func TestUpgradeHasAFrozenShapeThatCarriesNoVersion(t *testing.T) {
+	var buf strings.Builder
+	if err := WriteRequest(&buf, Request{Op: OpUpgrade, Release: "v0.6.1"}, nil); err != nil {
+		t.Fatal(err)
+	}
+	if got := buf.String(); got != `{"op":"upgrade","release":"v0.6.1"}`+"\n" {
+		t.Errorf("the request of an upgrade is %q", got)
+	}
+	for name, header := range map[string]string{
+		"a version":     `{"op":"upgrade","version":"0.6.0","release":"v0.6.1"}`,
+		"no release":    `{"op":"upgrade"}`,
+		"not a release": `{"op":"upgrade","release":"latest"}`,
+		"another field": `{"op":"upgrade","release":"v0.6.1","job":"job-abcdefghij"}`,
+	} {
+		if _, _, err := ReadRequest(strings.NewReader(header + "\n")); err == nil {
+			t.Errorf("%s was taken", name)
+		}
+	}
+	if _, _, err := ReadRequestAs(strings.NewReader(`{"op":"upgrade","release":"v0.7.0"}`+"\n"), "0.6.0"); err != nil {
+		t.Errorf("an upgrade from another version: %v", err)
+	}
+	req := Request{Op: OpUpgrade, Release: "v0.6.1"}
+	if (Response{Upgrade: &Upgrade{From: "0.6.0", To: "0.6.1"}}).Expect(req) != nil || (Response{Hello: &Hello{}}).Expect(req) == nil {
+		t.Error("an upgrade expects its own answer")
+	}
+}

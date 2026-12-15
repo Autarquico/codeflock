@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"slices"
 	"strings"
 	"text/tabwriter"
 
@@ -477,7 +478,14 @@ func printUpgrades(w io.Writer, results []UpgradeResult, dryRun bool) error {
 		}
 		fmt.Fprintf(t, "%s\t%s\n", name, what)
 	}
-	return t.Flush()
+	if err := t.Flush(); err != nil {
+		return err
+	}
+	if !dryRun && slices.ContainsFunc(results, func(r UpgradeResult) bool { return r.Done }) {
+		_, err := fmt.Fprintln(w, "next: `cflk doctor` on each upgraded peer, and `cflk mcp install` again where the MCP server is installed")
+		return err
+	}
+	return nil
 }
 
 func printJob(w io.Writer, j JobView) error {

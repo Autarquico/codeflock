@@ -69,10 +69,11 @@ type Installer struct {
 	BaseURL string
 	// Client downloads; http.DefaultClient when nil.
 	Client *http.Client
-	// Trust is what the signed list is checked against.
-	Trust Trust
-	// Keygen is ssh-keygen; "ssh-keygen" from the PATH when empty.
-	Keygen string
+	// trust is what the signed list is checked against: BuiltIn when empty.
+	// Only a test of this package sets another.
+	trust Trust
+	// keygen is ssh-keygen; "ssh-keygen" from the PATH when empty.
+	keygen string
 	// LockPath serializes two upgrades of this peer.
 	LockPath string
 	// OS and Arch are the platform, runtime's when empty.
@@ -109,11 +110,11 @@ func (in Installer) Install(ctx context.Context, release, current string) (Resul
 		return Result{}, failed("cannot write to %s, where cflk is: %v", dir, err)
 	}
 	if in.LockPath != "" {
-		release, err := flock.Lock(in.LockPath)
+		unlock, err := flock.Lock(in.LockPath)
 		if err != nil {
 			return Result{}, err
 		}
-		defer release()
+		defer unlock()
 	}
 	work, err := os.MkdirTemp("", "cflk-upgrade-")
 	if err != nil {
@@ -121,7 +122,7 @@ func (in Installer) Install(ctx context.Context, release, current string) (Resul
 	}
 	defer func() { _ = os.RemoveAll(work) }()
 
-	v := verifier{keygen: cmp.Or(in.Keygen, "ssh-keygen"), work: work}
+	v := verifier{keygen: cmp.Or(in.keygen, "ssh-keygen"), work: work}
 	if err := v.selfTest(ctx); err != nil {
 		return Result{}, err
 	}
@@ -134,7 +135,11 @@ func (in Installer) Install(ctx context.Context, release, current string) (Resul
 	if err != nil {
 		return Result{}, err
 	}
-	if err := v.verify(ctx, in.Trust, list, sig); err != nil {
+	trust := in.trust
+	if len(trust.AllowedSigners) == 0 {
+		trust = BuiltIn()
+	}
+	if err := v.verify(ctx, trust, list, sig); err != nil {
 		return Result{}, err
 	}
 	name := fmt.Sprintf("cflk_%s_%s_%s.tar.gz", strings.TrimPrefix(release, "v"), cmp.Or(in.OS, runtime.GOOS), cmp.Or(in.Arch, runtime.GOARCH))
@@ -166,7 +171,21 @@ func (in Installer) fetch(ctx context.Context, url string) ([]byte, error) {
 	}
 	client := in.Client
 	if client == nil {
-		client = http.DefaultClient
+		client = &http.Client{}
+	}
+	if in.BaseURL == "" {
+		// As install.sh's --proto '=https': the default origin never falls back to http.
+		c := *client
+		c.CheckRedirect = func(req *http.Request, via []*http.Request) error {
+			if req.URL.Scheme != "https" {
+				return fmt.Errorf("refusing a redirect to %s", req.URL.Scheme)
+			}
+			if len(via) >= 10 {
+				return errors.New("too many redirects")
+			}
+			return nil
+		}
+		client = &c
 	}
 	resp, err := client.Do(req)
 	if err != nil {

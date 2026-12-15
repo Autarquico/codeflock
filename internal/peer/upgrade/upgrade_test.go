@@ -141,7 +141,7 @@ func unchanged(t *testing.T, exe string) {
 func TestInstallPutsTheVerifiedReleaseOverTheBinary(t *testing.T) {
 	r := newRelease(t, "v0.6.1")
 	exe := installed(t)
-	got, err := Installer{Exe: exe, BaseURL: r.serve(), Trust: r.trust, LockPath: filepath.Join(t.TempDir(), "lock")}.Install(t.Context(), "v0.6.1", "0.6.0")
+	got, err := Installer{Exe: exe, BaseURL: r.serve(), trust: r.trust, LockPath: filepath.Join(t.TempDir(), "lock")}.Install(t.Context(), "v0.6.1", "0.6.0")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -194,7 +194,7 @@ func TestANotVerifiedReleaseChangesNothing(t *testing.T) {
 			r := newRelease(t, "v0.6.1")
 			spoil(r)
 			exe := installed(t)
-			if _, err := (Installer{Exe: exe, BaseURL: r.serve(), Trust: r.trust}).Install(t.Context(), "v0.6.1", "0.6.0"); err == nil {
+			if _, err := (Installer{Exe: exe, BaseURL: r.serve(), trust: r.trust}).Install(t.Context(), "v0.6.1", "0.6.0"); err == nil {
 				t.Fatal("installed")
 			}
 			unchanged(t, exe)
@@ -208,7 +208,7 @@ func TestWithoutAnSSHKeygenThatVerifiesNothingIsDownloaded(t *testing.T) {
 	asked := false
 	srv := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { asked = true }))
 	t.Cleanup(srv.Close)
-	_, err := Installer{Exe: exe, BaseURL: srv.URL, Trust: r.trust, Keygen: filepath.Join(t.TempDir(), "ssh-keygen")}.Install(t.Context(), "v0.6.1", "0.6.0")
+	_, err := Installer{Exe: exe, BaseURL: srv.URL, trust: r.trust, keygen: filepath.Join(t.TempDir(), "ssh-keygen")}.Install(t.Context(), "v0.6.1", "0.6.0")
 	if err == nil || !strings.Contains(err.Error(), "OpenSSH 8.2") || asked {
 		t.Errorf("err = %v, downloaded = %v", err, asked)
 	}
@@ -252,4 +252,28 @@ func between(s, from, to string) string {
 	_, after, _ := strings.Cut(s, from)
 	block, _, _ := strings.Cut(after, to)
 	return block
+}
+
+func TestADirectoryThatCannotBeWrittenFailsBeforeAnyDownload(t *testing.T) {
+	r := newRelease(t, "v0.6.1")
+	exe := installed(t)
+	if err := os.Chmod(filepath.Dir(exe), 0o500); err != nil { //nolint:gosec // the test's own directory
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(filepath.Dir(exe), 0o700) }) //nolint:gosec // the test's own directory
+	asked := false
+	srv := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { asked = true }))
+	t.Cleanup(srv.Close)
+	if _, err := (Installer{Exe: exe, BaseURL: srv.URL, trust: r.trust}).Install(t.Context(), "v0.6.1", "0.6.0"); err == nil || asked {
+		t.Errorf("err = %v, downloaded = %v", err, asked)
+	}
+}
+
+func TestWithoutATrustOfItsOwnTheBuiltInRootDecides(t *testing.T) {
+	r := newRelease(t, "v0.6.1") // signed by a key of the test, not the release key
+	exe := installed(t)
+	if _, err := (Installer{Exe: exe, BaseURL: r.serve()}).Install(t.Context(), "v0.6.1", "0.6.0"); err == nil || !strings.Contains(err.Error(), "signature verification failed") {
+		t.Errorf("err = %v", err)
+	}
+	unchanged(t, exe)
 }
