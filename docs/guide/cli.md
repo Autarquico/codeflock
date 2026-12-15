@@ -21,7 +21,7 @@ A `<job>` is an id like `job-abcde23456`. Commands on a remote Job carry the gen
 | `cflk stop <job>`, `cflk resume <job>` | Stop it, resume it on the same peer |
 | `cflk clean <job> [--force]` | Delete what a `moved` or `done` Job left here; refuses work nothing else holds (changes after sealing, commits no branch keeps) unless `--force` |
 | `cflk move <job> --to p` | Move it and resume it on another peer |
-| `cflk pull <job> [--finish [--push]]` | Bring it to this peer |
+| `cflk pull <job> [--finish [--push \| --pr [--title t] [--draft] \| --merge]]` | Bring it to this peer; with `--pr`/`--merge`, open its pull request and merge it |
 | `cflk pull <job> --finish --abort` | Give up a `finishing` pull, the Job returns to `stopped` |
 | `cflk doctor [--fix]` | Check this machine |
 | `cflk mcp serve\|install\|uninstall` | The MCP server, see [Use cflk from Claude Code](../mcp/) |
@@ -56,6 +56,8 @@ A Job with a dirty submodule is not moved. After a move the origin keeps its wor
 ## `cflk pull`
 
 `cflk pull <job>` is moving the Job to this peer: it keeps running here. `cflk pull <job> --finish` stops it where it is, brings the exact commit as the branch `cflk/<id>` into the repository of the current directory (it does not change your checkout) and marks the Job `done`. It moves a `cflk/<id>` that is behind the work forward; it refuses if the repo is not the Job's, if `cflk/<id>` here has commits the work lacks, or if another worktree has it checked out. If something fails the Job stays `finishing`: repeat the command, or use `--finish --abort` to return it to `stopped`. `--push` also pushes the branch to the origin; only the code, never the session.
+
+`--pr` pushes and opens the pull request of `cflk/<id>` with `gh` on this machine, or finds the open one: the title is `--title` or the branch, the body names the Job and its sealed commit, never the prompt. `--merge` also merges it once its checks pass (`--auto`, or `--now` without waiting; `--strategy squash|merge|rebase`), only if its head is still the sealed commit. It asks you to type `merge` first, so it only runs on a terminal. Without `gh`, the branch stays pushed, the Job `done`, and the error gives the `gh` command to run.
 
 ## `cflk doctor`
 

@@ -34,13 +34,14 @@ func run() int {
 		return code
 	}
 	return cli.ExecuteWith(cli.Options{
-		Doctor:     checkThisMachine,
-		Jobs:       jobs,
-		Commands:   []*cobra.Command{newMCPCommand(jobs), newTUICommand()},
-		Wrapper:    runWrapper,
-		Notify:     runner.HandleNotify,
-		PeerServe:  local.servePeer,
-		PeerAttach: local.attachPeer,
+		Doctor:      checkThisMachine,
+		Jobs:        jobs,
+		Commands:    []*cobra.Command{newMCPCommand(jobs), newTUICommand()},
+		Wrapper:     runWrapper,
+		Notify:      runner.HandleNotify,
+		PeerServe:   local.servePeer,
+		PeerAttach:  local.attachPeer,
+		Interactive: func() bool { return isTerminal(os.Stdin) && isTerminal(os.Stderr) },
 	})
 }
 

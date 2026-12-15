@@ -47,6 +47,8 @@ type (
 		Finish bool   `json:"finish,omitempty" jsonschema:"stop the Job where it is, bring its branch cflk/<id> into the repo of this session and mark it done; without it the Job moves to this peer"`
 		Push   bool   `json:"push,omitempty" jsonschema:"with finish, also push the branch to origin"`
 		Abort  bool   `json:"abort,omitempty" jsonschema:"with finish, give up a finish left unconfirmed (state finishing): the Job goes back to stopped"`
+		PR     bool   `json:"pr,omitempty" jsonschema:"with finish, push the branch and open its pull request with gh, or find the open one; merging is for the person, on a terminal (cflk pull --finish --merge)"`
+		Title  string `json:"title,omitempty" jsonschema:"with pr, the title of the pull request (the branch if empty)"`
 	}
 	jobsAttachInput struct {
 		Job      string `json:"job" jsonschema:"the Job id"`
@@ -126,12 +128,18 @@ func (t tools) write(s *sdk.Server) {
 	add(t, s, "jobs_pull", "Bring a Job to this peer: move it here, or with finish stop it and take its branch cflk/<id> into the repo of this session (the checkout does not change; the Job's branch field names the branch). Returns the Job.", job,
 		func(ctx context.Context, in jobsPullInput) (any, error) {
 			switch {
-			case (in.Push || in.Abort) && !in.Finish:
-				return nil, domain.NewError(domain.CodeInvalidRequest, "push and abort go with finish", nil)
-			case in.Push && in.Abort:
-				return nil, domain.NewError(domain.CodeInvalidRequest, "push and abort are alternatives", nil)
+			case (in.Push || in.PR || in.Abort) && !in.Finish:
+				return nil, domain.NewError(domain.CodeInvalidRequest, "push, pr and abort go with finish", nil)
+			case (in.Push || in.PR) && in.Abort:
+				return nil, domain.NewError(domain.CodeInvalidRequest, "abort gives a finish up: it does not push", nil)
+			case in.Title != "" && !in.PR:
+				return nil, domain.NewError(domain.CodeInvalidRequest, "title goes with pr", nil)
 			}
-			return t.jobs.Pull(ctx, cli.PullRequest{ID: in.Job, Finish: in.Finish, Push: in.Push, Abort: in.Abort})
+			req := cli.PullRequest{ID: in.Job, Finish: in.Finish, Push: in.Push, Abort: in.Abort}
+			if in.PR {
+				req.PR = &cli.PROptions{Title: in.Title, Strategy: "squash"}
+			}
+			return t.jobs.Pull(ctx, req)
 		})
 	add(t, s, "jobs_clean", "Delete what is left on this peer of a moved, done or stopped Job (worktrees, trust, mirror refs). Refuses a Job whose work nothing else holds (uncommitted changes, commits no branch keeps): the user decides with `cflk clean --force`. Returns the Job.", job,
 		func(ctx context.Context, in jobInput) (any, error) { return t.jobs.Clean(ctx, in.Job, false) })

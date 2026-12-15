@@ -331,6 +331,8 @@ type JobView struct {
 	MovedGen int    `json:"moved_gen,omitempty"`
 	// FinishID is the finish in progress of a Job that is finishing.
 	FinishID string `json:"finish_id,omitempty"`
+	// PR is never sent: it is the pull request this peer opened for the user.
+	PR string `json:"pr,omitempty"`
 }
 
 // maxViewText bounds each text field of a view.

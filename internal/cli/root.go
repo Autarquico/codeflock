@@ -45,6 +45,9 @@ type Options struct {
 	// (`cflk peer attach`). Both are what `ssh <peer> cflk peer` runs.
 	PeerServe  func(ctx context.Context, stdin io.Reader, stdout io.Writer) error
 	PeerAttach func(ctx context.Context, id string, readOnly bool) error
+	// Interactive says whether the command runs on a terminal a person types
+	// in; nil says it does not. Only there may `pull --finish --merge` ask.
+	Interactive func() bool
 }
 
 // ExecuteWith runs the cf command tree with the composition of the binary and
