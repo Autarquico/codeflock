@@ -321,3 +321,38 @@ func TestASnapshotAnswerNamesARefOfTheJobAsked(t *testing.T) {
 		t.Error("a branch was taken as a snapshot")
 	}
 }
+
+func TestAnEvalCarriesItsOrderAndAnswersWithTheEval(t *testing.T) {
+	order := Request{Op: OpEval, Job: "job-aaaaaaaaaa", Gen: 1, Size: 10}
+	if err := order.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	show := Request{Op: OpEvalShow, Job: "job-aaaaaaaaaa", Eval: "ev-0000000000001"}
+	if err := show.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	for name, r := range map[string]Request{
+		"an eval without gen":    {Op: OpEval, Job: "job-aaaaaaaaaa", Size: 10},
+		"an eval naming an eval": {Op: OpEval, Job: "job-aaaaaaaaaa", Gen: 1, Eval: "ev-0000000000001"},
+		"an eval id with a path": {Op: OpEvalShow, Job: "job-aaaaaaaaaa", Eval: "../x"},
+		"a stop naming an eval":  {Op: OpStop, Job: "job-aaaaaaaaaa", Eval: "ev-0000000000001"},
+	} {
+		if r.Validate() == nil {
+			t.Errorf("%s was taken", name)
+		}
+	}
+	ok := Response{Eval: &Eval{ID: "ev-0000000000001", Status: "running", Commit: strings.Repeat("a", 40)}}
+	if err := ok.Validate(); err != nil || ok.Expect(order) != nil || ok.Expect(show) != nil {
+		t.Errorf("an eval answer: %v / %v / %v", err, ok.Expect(order), ok.Expect(show))
+	}
+	other := Response{Eval: &Eval{ID: "ev-0000000000002", Status: "passed"}}
+	if other.Expect(show) == nil {
+		t.Error("eval-show answered with another eval")
+	}
+	if (Response{Eval: &Eval{ID: "ev-0000000000001", Status: "won"}}).Validate() == nil {
+		t.Error("an unknown status")
+	}
+	if (Response{Snapshot: &Snapshot{Commit: strings.Repeat("a", 40), Base: strings.Repeat("a", 40), Ref: "refs/cflk/job-aaaaaaaaaa/snap/x"}}).Expect(order) == nil {
+		t.Error("a snapshot answered an eval")
+	}
+}

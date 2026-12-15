@@ -60,6 +60,9 @@ type Options struct {
 	Drain time.Duration
 }
 
+// ErrSurvivors is the error of a Wait whose sweep left processes of the group alive.
+var ErrSurvivors = errors.New("procgroup: processes of the group outlived its kill")
+
 // DefaultDrain is the Drain of Options that give none.
 const DefaultDrain = 3 * time.Second
 
@@ -263,7 +266,7 @@ func sweep(pgid int) error {
 			return nil
 		}
 		if !time.Now().Before(deadline) {
-			return fmt.Errorf("procgroup: %d processes of group %d outlived its kill", len(members), pgid)
+			return fmt.Errorf("%w: %d of group %d", ErrSurvivors, len(members), pgid)
 		}
 		time.Sleep(sweepInterval)
 	}

@@ -66,7 +66,13 @@ func (l *localJobs) finish(ctx context.Context, in server.FinishInput) (wire.Fin
 	case job.Moving:
 		return wire.Finish{}, movingError(j)
 	default:
-		if err := p.refuseDuringEval(j.ID, "finish"); err != nil {
+		release, err := p.store.LockStart(j.ID) // as an eval takes it to start: neither goes ahead of the other
+		if err != nil {
+			return wire.Finish{}, err
+		}
+		err = p.refuseDuringEval(j.ID, "finish")
+		release()
+		if err != nil {
 			return wire.Finish{}, err
 		}
 		if err := cleanSubmodules(ctx, p.store.WorktreeDir(j.ID, j.Gen)); err != nil {

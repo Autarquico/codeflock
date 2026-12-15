@@ -145,3 +145,31 @@ func TestAJobKeepsItsLastEvals(t *testing.T) {
 		t.Errorf("kept %v", ids)
 	}
 }
+
+func TestCleanAndFinishWaitForAnEval(t *testing.T) {
+	n := newMoveNet(t, []fakeharness.Step{neverEnds}, "laptop", "mini")
+	v := n.delegated(t, "mini")
+	first, err := n.fleet("laptop").Eval(t.Context(), cli.EvalRequest{ID: v.ID, Argv: []string{"sleep", "30"}, Timeout: 2 * time.Second})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = n.fleet("laptop").Pull(t.Context(), cli.PullRequest{ID: v.ID, Finish: true})
+	requireCode(t, err, domain.CodeInProgress)
+	if r := n.record(t, "mini", v.ID); r.State != job.Running && r.State != job.Waiting {
+		t.Errorf("the refused finish left the Job %s", r.State)
+	}
+	if _, err := n.fleet("laptop").Stop(t.Context(), v.ID); err != nil {
+		t.Fatal(err)
+	}
+	_, err = n.peers["mini"].Clean(t.Context(), v.ID, true) // clean runs on the Job's peer
+	requireCode(t, err, domain.CodeInProgress)
+
+	waitEval(t, n.fleet("laptop"), v.ID, first.ID)
+	if _, err := n.peers["mini"].Clean(t.Context(), v.ID, true); err != nil {
+		t.Fatal(err)
+	}
+	p, _ := n.peers["mini"].open()
+	if _, err := os.Stat(p.evalsDir(v.ID)); !os.IsNotExist(err) {
+		t.Errorf("the evals of the Job are still there: %v", err)
+	}
+}

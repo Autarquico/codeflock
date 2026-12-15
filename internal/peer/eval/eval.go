@@ -15,10 +15,11 @@ import (
 	"path/filepath"
 	"regexp"
 	"slices"
-	"syscall"
+	"sync"
 	"time"
 
 	"github.com/Autarquico/codeflock/internal/support/atomicfile"
+	"github.com/Autarquico/codeflock/internal/support/procgroup"
 )
 
 // Bounds of an eval.
@@ -92,10 +93,11 @@ func CheckTimeout(d time.Duration) (time.Duration, error) {
 	return d, nil
 }
 
-// Run is the eval process: it runs the spec of dir in its worktree, in a
-// process group of its own, and writes the log and then the result. It is
-// what `cflk internal eval DIR` runs, detached from whoever asked.
-func Run(dir string, env []string) error {
+// Run is the eval process: it runs the spec of dir in its worktree, as the
+// leader of a process group of its own that is killed whole when its time runs
+// out, and returns what came of it with the log written. Finish writes it:
+// the caller removes the worktree first.
+func Run(dir string, env []string) Result {
 	var spec Spec
 	raw, err := os.ReadFile(filepath.Join(dir, SpecFile)) //nolint:gosec // the directory of an eval of this peer
 	if err == nil {
@@ -104,32 +106,36 @@ func Run(dir string, env []string) error {
 	res := Result{ID: spec.ID, Argv: spec.Argv, Commit: spec.Commit, StartedAt: time.Now().UTC()}
 	if err != nil || len(spec.Argv) == 0 {
 		res.Status, res.Problem = Error, fmt.Sprintf("the spec of the eval cannot be read: %v", err)
-		return finish(dir, res)
+		return res
 	}
 	log, err := os.OpenFile(filepath.Join(dir, LogFile), os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600) //nolint:gosec // the directory of an eval of this peer
 	if err != nil {
 		res.Status, res.Problem = Error, err.Error()
-		return finish(dir, res)
+		return res
 	}
 	out := &capped{f: log}
 	ctx, cancel := context.WithTimeout(context.Background(), spec.Timeout)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, spec.Argv[0], spec.Argv[1:]...) //nolint:gosec // the argv the user gave, without a shell: that is what an eval is
-	cmd.Dir, cmd.Env, cmd.Stdout, cmd.Stderr = filepath.Join(dir, WorktreeIn), env, out, out
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
-	cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) }
-	cmd.WaitDelay = 5 * time.Second
-	runErr := cmd.Run()
-	res.EndedAt = time.Now().UTC()
-	if cerr := out.close(); cerr != nil && runErr == nil {
-		runErr = cerr
+	cmd := exec.Command(spec.Argv[0], spec.Argv[1:]...) //nolint:gosec,noctx // the argv the user gave, without a shell; procgroup ends it with ctx
+	cmd.Dir, cmd.Env = filepath.Join(dir, WorktreeIn), env
+	g, err := procgroup.Start(ctx, cmd, procgroup.Options{Stdout: out, Stderr: out})
+	if err != nil {
+		res.EndedAt = time.Now().UTC()
+		res.Status, res.Problem = Error, err.Error()
+		_ = out.close()
+		return res
 	}
+	waitErr := g.Wait()
+	res.EndedAt = time.Now().UTC()
+	res.Survivors = errors.Is(waitErr, procgroup.ErrSurvivors)
+	logErr := out.close()
 	switch {
 	case ctx.Err() != nil:
 		res.Status = Timeout
-		res.Survivors = groupAlive(cmd)
+	case logErr != nil:
+		res.Status, res.Problem = Error, "its log could not be written: "+logErr.Error()
 	case cmd.ProcessState == nil:
-		res.Status, res.Problem = Error, runErr.Error()
+		res.Status, res.Problem = Error, fmt.Sprint(waitErr)
 	case cmd.ProcessState.ExitCode() == 0:
 		code := 0
 		res.Status, res.ExitCode = Passed, &code
@@ -139,23 +145,11 @@ func Run(dir string, env []string) error {
 			res.ExitCode = &code
 		}
 	}
-	return finish(dir, res)
+	return res
 }
 
-// groupAlive says whether the group of the command still has a process a
-// second after it was killed: the time the system takes to reap them.
-func groupAlive(cmd *exec.Cmd) bool {
-	if cmd.Process == nil {
-		return false
-	}
-	for range 20 {
-		if syscall.Kill(-cmd.Process.Pid, 0) != nil {
-			return false
-		}
-		time.Sleep(50 * time.Millisecond)
-	}
-	return true
-}
+// Finish writes the result of an eval, atomically: once it is there the eval has ended.
+func Finish(dir string, res Result) error { return finish(dir, res) }
 
 func finish(dir string, res Result) error {
 	raw, err := json.Marshal(res)
@@ -233,6 +227,8 @@ func Tail(dir string, n int64) ([]byte, error) {
 // capped keeps the first half of MaxLog as it comes and, past it, only the
 // last half, which it writes when it is closed.
 type capped struct {
+	mu      sync.Mutex // stdout and stderr are copied apart
+	err     error      // the first write that failed
 	f       *os.File
 	written int64
 	tail    []byte
@@ -240,13 +236,19 @@ type capped struct {
 }
 
 func (c *capped) Write(p []byte) (int, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
 	n := len(p)
+	if c.err != nil {
+		return n, nil // the command goes on; its result will say the log failed
+	}
 	if room := MaxLog/2 - c.written; room > 0 {
 		head := p[:min(int64(len(p)), room)]
 		w, err := c.f.Write(head)
 		c.written += int64(w)
 		if err != nil {
-			return w, err
+			c.err = err
+			return n, nil
 		}
 		p = p[len(head):]
 	}
@@ -260,6 +262,12 @@ func (c *capped) Write(p []byte) (int, error) {
 }
 
 func (c *capped) close() error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.err != nil {
+		_ = c.f.Close()
+		return c.err
+	}
 	if c.dropped {
 		if _, err := c.f.WriteString("\n[... cut: the log keeps its first and last 512 KiB ...]\n"); err != nil {
 			return err

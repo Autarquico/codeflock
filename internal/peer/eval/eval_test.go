@@ -21,7 +21,7 @@ func runSpec(t *testing.T, argv []string, timeout time.Duration) (Result, string
 	if err := os.WriteFile(filepath.Join(dir, SpecFile), raw, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if err := Run(dir, os.Environ()); err != nil {
+	if err := Finish(dir, Run(dir, os.Environ())); err != nil {
 		t.Fatal(err)
 	}
 	res, err := Read(dir, nil)
@@ -54,6 +54,14 @@ func TestAnEvalOutOfTimeIsKilledWithItsGroup(t *testing.T) {
 	start := time.Now()
 	res, _ := runSpec(t, []string{"sh", "-c", "sleep 30 & sleep 30"}, time.Second)
 	if res.Status != Timeout || res.ExitCode != nil || res.Survivors || time.Since(start) > 10*time.Second {
+		t.Errorf("%+v after %s", res, time.Since(start))
+	}
+}
+
+func TestAnEvalThatLeavesAProcessBehindIsSweptWithItsGroup(t *testing.T) {
+	start := time.Now()
+	res, _ := runSpec(t, []string{"sh", "-c", "sleep 30 & echo done"}, time.Minute)
+	if res.Status != Passed || res.Survivors || time.Since(start) > 10*time.Second {
 		t.Errorf("%+v after %s", res, time.Since(start))
 	}
 }

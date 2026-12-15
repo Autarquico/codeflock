@@ -61,6 +61,9 @@ func (l *localJobs) Clean(ctx context.Context, id string, force bool) (cli.JobVi
 		if err := p.removeWork(ctx, *j); err != nil {
 			return err
 		}
+		if err := p.removeEvals(ctx, j.ID); err != nil {
+			return err
+		}
 		if j.State != job.Moved {
 			return os.RemoveAll(p.store.Dir(j.ID))
 		}

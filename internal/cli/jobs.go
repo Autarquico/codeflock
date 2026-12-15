@@ -439,6 +439,9 @@ func newEvalCmd(opts Options) *cobra.Command {
 				}
 				return emitEval(cmd, v)
 			}
+			if f.Changed("timeout") && timeout < time.Second {
+				return domain.NewError(domain.CodeInvalidRequest, "--timeout is at least 1s", nil)
+			}
 			if dash != 1 || len(args) < 2 {
 				return domain.NewError(domain.CodeInvalidRequest, "say what to run after --: cflk eval JOB -- COMMAND [ARGS]", nil)
 			}

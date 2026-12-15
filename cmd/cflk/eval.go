@@ -21,6 +21,7 @@ import (
 	"github.com/Autarquico/codeflock/internal/peer/server"
 	"github.com/Autarquico/codeflock/internal/peer/wire"
 	"github.com/Autarquico/codeflock/internal/support/atomicfile"
+	"github.com/Autarquico/codeflock/internal/worker/procident"
 )
 
 // Files of the evals of a Job, in jobs/<id>/evals.
@@ -66,13 +67,32 @@ func (p *peer) refuseDuringEval(id, what string) error {
 	return nil
 }
 
+// evalStarting is how long an eval without a pid file is taken to be starting.
+const evalStarting = 30 * time.Second
+
+// evalAlive says whether the process of the eval in dir runs: the process with
+// its pid that started when it was recorded, not another that got the pid later.
 func evalAlive(dir string) bool {
 	raw, err := os.ReadFile(filepath.Join(dir, evalPIDFile)) //nolint:gosec // a record of this peer
+	if errors.Is(err, os.ErrNotExist) {
+		st, serr := os.Stat(filepath.Join(dir, eval.SpecFile)) //nolint:gosec // the directory of an eval of this peer
+		return serr == nil && time.Since(st.ModTime()) < evalStarting
+	}
 	if err != nil {
 		return false
 	}
-	pid, err := strconv.Atoi(strings.TrimSpace(string(raw)))
-	return err == nil && pid > 0 && syscall.Kill(pid, 0) == nil
+	pidText, token, _ := strings.Cut(strings.TrimSpace(string(raw)), " ")
+	pid, err := strconv.Atoi(pidText)
+	if err != nil || pid <= 0 {
+		return false
+	}
+	switch procident.Verify(pid, token) {
+	case procident.Same:
+		return true
+	case procident.Unknown:
+		return syscall.Kill(pid, 0) == nil
+	}
+	return false
 }
 
 // evalStart is the owner's side of `cflk eval`: under the Job's lock it checks
@@ -110,6 +130,7 @@ func (l *localJobs) evalStart(ctx context.Context, in server.EvalInput) (wire.Ev
 		if eid, ok := p.runningEval(j.ID); ok {
 			return domain.NewError(domain.CodeInProgress, fmt.Sprintf("job %s has the eval %s under way: one at a time", j.ID, eid), nil)
 		}
+		p.sweepEvals(ctx, j.ID)
 		commit, err := p.capture(ctx, *j)
 		if err != nil {
 			return err
@@ -150,8 +171,9 @@ func (p *peer) startEval(ctx context.Context, evaluator func(string) []string, j
 	if err := cmd.Start(); err != nil {
 		return fail(err)
 	}
-	go func() { _ = cmd.Wait() }() // reaped when it ends, if this process lives that long
-	if err := atomicfile.Write(filepath.Join(dir, evalPIDFile), []byte(strconv.Itoa(cmd.Process.Pid)), 0o600); err != nil {
+	go func() { _ = cmd.Wait() }()                 // reaped when it ends, if this process lives that long
+	token, _ := procident.StartOf(cmd.Process.Pid) // none: Verify is Unknown and the pid alone is looked at
+	if err := atomicfile.Write(filepath.Join(dir, evalPIDFile), []byte(fmt.Sprintf("%d %s", cmd.Process.Pid, token)), 0o600); err != nil {
 		return err
 	}
 	if err := atomicfile.Write(filepath.Join(p.evalsDir(j.ID), evalRunning), []byte(spec.ID), 0o600); err != nil {
@@ -159,6 +181,23 @@ func (p *peer) startEval(ctx context.Context, evaluator func(string) []string, j
 	}
 	pruneEvals(ctx, p.evalsDir(j.ID), spec.ID)
 	return nil
+}
+
+// sweepEvals removes the worktrees that evals whose process died left behind.
+func (p *peer) sweepEvals(ctx context.Context, id string) {
+	ids, _ := eval.IDs(p.evalsDir(id))
+	for _, eid := range ids {
+		dir := filepath.Join(p.evalsDir(id), eid)
+		if !evalAlive(dir) {
+			removeEvalWorktree(ctx, dir)
+		}
+	}
+}
+
+// removeEvals deletes every eval of a Job: its worktrees, from git too, and its logs.
+func (p *peer) removeEvals(ctx context.Context, id string) error {
+	p.sweepEvals(ctx, id)
+	return os.RemoveAll(p.evalsDir(id))
 }
 
 // pruneEvals deletes the oldest evals past eval.Kept, never keep.
@@ -198,8 +237,9 @@ func removeEvalWorktree(ctx context.Context, dir string) {
 // session, removes the eval's worktree and says that no eval is under way.
 func runEval(dir string) error {
 	runner.ScrubAgentSession()
-	err := eval.Run(dir, os.Environ())
-	removeEvalWorktree(context.Background(), dir)
+	res := eval.Run(dir, os.Environ())
+	removeEvalWorktree(context.Background(), dir) // before the result: once it is there, the Job is free
+	err := eval.Finish(dir, res)
 	marker := filepath.Join(filepath.Dir(dir), evalRunning)
 	if raw, rerr := os.ReadFile(marker); rerr == nil && strings.TrimSpace(string(raw)) == filepath.Base(dir) { //nolint:gosec // a record of this peer
 		_ = os.Remove(marker) //nolint:gosec // idem

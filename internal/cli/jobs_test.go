@@ -337,3 +337,17 @@ func TestWaitingForAnEvalExitsWithItsResult(t *testing.T) {
 		t.Errorf("show: exit %d, %v", code, f.called)
 	}
 }
+
+func TestWaitingForAnEvalInJSONPrintsItAndExitsWithItsResult(t *testing.T) {
+	evalPoll = time.Millisecond
+	t.Cleanup(func() { evalPoll = 2 * time.Second })
+	f := &fakeJobs{evals: []string{"failed"}}
+	code, out, errOut := runWith(Options{Jobs: f}, "eval", "job-aaaaaaaaaa", "--wait", "--json", "--", "make")
+	var v EvalView
+	if err := json.Unmarshal([]byte(out), &v); err != nil || code != 1 || v.Status != "failed" || errOut != "" {
+		t.Errorf("exit %d, out %q (%v), stderr %q", code, out, err, errOut)
+	}
+	if code, _, _ := runWith(Options{Jobs: &fakeJobs{}}, "eval", "job-aaaaaaaaaa", "--timeout", "500ms", "--", "make"); code == 0 {
+		t.Error("a timeout under 1s was taken")
+	}
+}
