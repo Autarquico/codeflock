@@ -1,7 +1,9 @@
 package tui
 
 import (
+	"cmp"
 	"fmt"
+	"slices"
 	"strings"
 
 	tea "charm.land/bubbletea/v2"
@@ -24,7 +26,7 @@ func (m *Model) render() string {
 	rule := th.Rule.Render(strings.Repeat("─", max(m.width, 1)))
 
 	listRows := m.listRows()
-	detailRows := m.detailRows()
+	head, screen := m.detail()
 
 	// header + rule + list + rule + detail + footer
 	body := max(m.height-4, 2)
@@ -34,7 +36,9 @@ func (m *Model) render() string {
 	lines := []string{m.header(), rule}
 	lines = append(lines, window(listRows, listH, m.cursorRow())...)
 	lines = append(lines, rule)
-	lines = append(lines, tail(detailRows, detailH)...)
+	head = head[:min(len(head), detailH)]
+	lines = append(lines, head...)
+	lines = append(lines, tail(screen, detailH-len(head))...)
 	lines = append(lines, m.footer())
 	for i, l := range lines {
 		lines[i] = ansi.Truncate(l, m.width, "…")
@@ -57,43 +61,84 @@ func (m *Model) header() string {
 	if n := len(m.list.Unreachable); n > 0 {
 		h += "  " + th.Danger.Render(fmt.Sprintf("%d unreachable", n))
 	}
-	return h + m.quotaStrip()
+	return fitQuota(h, m.quotaEntries(), m.width)
 }
 
 // quotaWarn is the percent from which a quota is shown as a warning.
 const quotaWarn = 80
 
-// quotaStrip is one entry per peer with Codex: `omarch01 codex 42%`. A quota
-// that cannot be had is `?`, its reason in the detail; one observed long ago is
-// faint, with its age; the reading of a failed refresh is never shown as current.
-func (m *Model) quotaStrip() string {
+// quotaEntry is one peer's quota in the header: in full, and shortened for a
+// narrow terminal.
+type quotaEntry struct {
+	rank        int // 0 warning, 1 current, 2 old, 3 no figure: what survives truncation first
+	used        float64
+	full, short string
+}
+
+// quotaEntries is one entry per peer with Codex, the ones that matter first: a
+// warning, the fullest first, then the current, the old, and the ones without a
+// figure. A quota that cannot be had is `?`, its reason in the detail; one
+// observed long ago is faint, with its age; the reading of a failed refresh is
+// never shown as current.
+func (m *Model) quotaEntries() []quotaEntry {
 	th := m.theme
 	if m.quotaErr != nil {
-		return "  " + th.Faint.Render("quota ?")
+		q := th.Faint.Render("quota ?")
+		return []quotaEntry{{rank: 3, full: q, short: q}}
 	}
 	now := m.now()
-	var out string
+	var entries []quotaEntry
 	for _, p := range m.quota {
 		h, ok := codexQuota(p)
 		if !ok {
 			continue
 		}
-		label := clean(p.Name) + " codex "
+		name := clean(p.Name)
+		entry := func(style lipgloss.Style, rank int, used float64, figure string) quotaEntry {
+			return quotaEntry{rank, used, style.Render(name + " codex " + figure), style.Render(name + " " + strings.Fields(figure)[0])}
+		}
 		head, usable := h.Headline(now)
-		var text string
 		switch {
 		case !usable && h.Status == cli.QuotaUnsupported:
-			text = th.Faint.Render(label + "unsupported")
+			entries = append(entries, entry(th.Faint, 3, 0, "unsupported"))
 		case !usable:
-			text = th.Faint.Render(label + "?")
+			entries = append(entries, entry(th.Faint, 3, 0, "?"))
 		case head.Stale:
-			text = th.Faint.Render(label + quotaFigure(head) + " " + clean(head.Age))
+			entries = append(entries, entry(th.Faint, 2, head.Used, quotaFigure(head)+" "+clean(head.Age)))
 		case !head.Reset && head.Used >= quotaWarn:
-			text = th.Warning.Render(label + quotaFigure(head))
+			entries = append(entries, entry(th.Warning, 0, head.Used, quotaFigure(head)))
 		default:
-			text = th.Text.Render(label + quotaFigure(head))
+			entries = append(entries, entry(th.Text, 1, head.Used, quotaFigure(head)))
 		}
-		out += "  " + text
+	}
+	slices.SortStableFunc(entries, func(a, b quotaEntry) int {
+		return cmp.Or(cmp.Compare(a.rank, b.rank), cmp.Compare(b.used, a.used))
+	})
+	return entries
+}
+
+// fitQuota appends the entries that fit after the counts. The first one, the
+// one that matters most, is always there: shortened if it must, and the counts
+// give way to it.
+func fitQuota(counts string, entries []quotaEntry, width int) string {
+	if len(entries) == 0 {
+		return counts
+	}
+	const gap = "  "
+	first := entries[0]
+	text := first.full
+	if ansi.StringWidth(counts+gap+text) > width {
+		text = first.short
+	}
+	if room := width - ansi.StringWidth(gap+text); ansi.StringWidth(counts) > room {
+		counts = ansi.Truncate(counts, max(room, 0), "…")
+	}
+	out := counts + gap + text
+	for _, e := range entries[1:] {
+		if ansi.StringWidth(out+gap+e.full) > width {
+			break
+		}
+		out += gap + e.full
 	}
 	return out
 }
@@ -188,44 +233,50 @@ func (m *Model) stateStyle(state string) lipgloss.Style {
 	return th.Faint
 }
 
-func (m *Model) detailRows() []string {
+// detail is the detail of the selected Job in two parts: the head, which always
+// shows (title, problems, tokens, why a quota is `?`), and the screen, of which
+// only the last rows that fit are shown.
+func (m *Model) detail() (head, screen []string) {
 	th := m.theme
 	j, ok := m.selected()
 	if !ok {
-		return []string{th.Faint.Render("select a Job to see its screen")}
+		return []string{th.Faint.Render("select a Job to see its screen")}, nil
 	}
-	head := th.Title.Render(clean(j.ID)) + th.Faint.Render(fmt.Sprintf("  %s on %s · gen %d", clean(j.State), clean(j.Peer), j.Gen))
-	rows := []string{head}
+	head = []string{th.Title.Render(clean(j.ID)) + th.Faint.Render(fmt.Sprintf("  %s on %s · gen %d", clean(j.State), clean(j.Peer), j.Gen))}
 	if j.Problem != "" {
-		rows = append(rows, th.Warning.Render("problem: "+clean(j.Problem)))
+		head = append(head, th.Warning.Render("problem: "+clean(j.Problem)))
 	}
 	if m.screenErr != nil {
-		rows = append(rows, th.Danger.Render("no screen: "+clean(m.screenErr.Error())))
+		head = append(head, th.Danger.Render("no screen: "+clean(m.screenErr.Error())))
 	}
-	rows = append(rows, m.usageRows()...)
-	rows = append(rows, m.quotaProblems(j)...)
+	head = append(head, m.usageRows()...)
+	head = append(head, m.quotaProblems(j)...)
 	for l := range strings.SplitSeq(strings.TrimRight(cleanScreen(m.screen), "\n"), "\n") {
-		rows = append(rows, th.Text.Render(l))
+		screen = append(screen, th.Text.Render(l))
 	}
-	return rows
+	return head, screen
 }
 
 // usageRows are the `tokens` rows of the selected Job: what `cflk show` prints,
-// or why there is nothing yet.
+// labels with their colon and aligned, or why there is nothing yet.
 func (m *Model) usageRows() []string {
 	th := m.theme
-	row := func(label, value string) string {
-		return th.Faint.Render(clean(label)) + " " + th.Text.Render(clean(value))
-	}
+	var pairs [][2]string
 	switch {
 	case m.usageErr != nil:
-		return []string{row("tokens", "error ("+m.usageErr.Error()+")")}
+		pairs = [][2]string{{"tokens", "error (" + m.usageErr.Error() + ")"}}
 	case m.usage == nil:
 		return []string{th.Faint.Render("tokens …")}
+	default:
+		pairs = cli.UsageRows(*m.usage)
 	}
-	var rows []string
-	for _, r := range cli.UsageRows(*m.usage) {
-		rows = append(rows, row(r[0], r[1]))
+	w := 0
+	for _, r := range pairs {
+		w = max(w, ansi.StringWidth(clean(r[0]))+1)
+	}
+	rows := make([]string, len(pairs))
+	for i, r := range pairs {
+		rows[i] = th.Faint.Render(pad(clean(r[0])+":", w)) + "  " + th.Text.Render(clean(r[1]))
 	}
 	return rows
 }
@@ -241,11 +292,17 @@ func (m *Model) quotaProblems(j cli.JobView) []string {
 		if p.Name != j.Peer {
 			continue
 		}
-		if h, ok := codexQuota(p); ok {
-			if _, usable := h.Headline(m.now()); !usable && h.Status != cli.QuotaUnsupported {
-				return []string{th.Warning.Render(clean(fmt.Sprintf("quota ? (%s): %s", h.Status, h.Reason)))}
-			}
+		h, ok := codexQuota(p)
+		if !ok {
+			continue
 		}
+		if _, usable := h.Headline(m.now()); usable || h.Status == cli.QuotaUnsupported {
+			continue
+		}
+		if h.Status == cli.QuotaOK { // it answered, but with no window to read
+			return []string{th.Warning.Render("quota ?: codex has not reported any window yet")}
+		}
+		return []string{th.Warning.Render(clean(fmt.Sprintf("quota ? (%s): %s", h.Status, h.Reason)))}
 	}
 	return nil
 }
@@ -276,13 +333,9 @@ func window(rows []string, height, cursor int) []string {
 	return rows[start : start+height]
 }
 
-// tail is the last height rows: a terminal's news is at its bottom. The first
-// row (the Job's title) always stays.
+// tail is the last height rows: a terminal's news is at its bottom.
 func tail(rows []string, height int) []string {
-	if len(rows) <= height {
-		return rows
-	}
-	return append([]string{rows[0]}, rows[len(rows)-height+1:]...)
+	return rows[max(len(rows)-max(height, 0), 0):]
 }
 
 func pad(s string, w int) string {

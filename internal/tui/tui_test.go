@@ -6,6 +6,7 @@ import (
 	"flag"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -31,6 +32,8 @@ type fakeJobs struct {
 	peers    []cli.PeerView
 	peersErr error
 	usage    map[string]cli.JobUsage
+	usageErr error
+	answerAt map[string]int // the gen ShowUsage answers for a Job, when it is not the listed one
 }
 
 func (f *fakeJobs) record(call string) error {
@@ -43,7 +46,13 @@ func (f *fakeJobs) record(call string) error {
 	return nil
 }
 
-func (f *fakeJobs) List(context.Context, string) (cli.JobList, error) { return f.list, f.listErr }
+func (f *fakeJobs) List(context.Context, string) (cli.JobList, error) {
+	f.mu.Lock()
+	f.calls = append(f.calls, "list")
+	f.mu.Unlock()
+	return f.list, f.listErr
+}
+
 func (f *fakeJobs) Screen(_ context.Context, id string) (string, error) {
 	return f.screens[id], f.record("screen " + id)
 }
@@ -53,7 +62,19 @@ func (f *fakeJobs) ShowUsage(_ context.Context, id string) (cli.JobWithUsage, er
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.calls = append(f.calls, "usage "+id)
-	return cli.JobWithUsage{Usage: f.usage[id]}, nil
+	if f.usageErr != nil {
+		return cli.JobWithUsage{}, f.usageErr
+	}
+	var view cli.JobView
+	for _, j := range f.list.Jobs {
+		if j.ID == id {
+			view = j
+		}
+	}
+	if gen, ok := f.answerAt[id]; ok {
+		view.Gen = gen
+	}
+	return cli.JobWithUsage{JobView: view, Usage: f.usage[id]}, nil
 }
 
 func (f *fakeJobs) Send(_ context.Context, id, text string) (cli.JobView, error) {
@@ -408,6 +429,14 @@ func TestFleet_AfterAListErrorNoOrderReachesTheHiddenJobs(t *testing.T) {
 	}
 }
 
+func entryTexts(m *Model) []string {
+	var out []string
+	for _, e := range m.quotaEntries() {
+		out = append(out, e.full)
+	}
+	return out
+}
+
 // peerQuota is a peer with the given Codex quota.
 func peerQuota(name string, h cli.HarnessQuota) cli.PeerView {
 	return cli.PeerView{Name: name, Reachable: true, Quota: &cli.Quota{Harnesses: []cli.HarnessQuota{h}}}
@@ -439,7 +468,7 @@ func TestQuota_HeaderShowsCodexPeersAndLeavesOutTheOthers(t *testing.T) {
 		t.Errorf("a peer without Codex is in the header: %q", header)
 	}
 	m.theme = NewTheme(true)
-	if got := m.quotaStrip(); !strings.Contains(got, m.theme.Warning.Render("mac codex 85%")) || strings.Contains(got, m.theme.Warning.Render("omarch01 codex 42%")) {
+	if got := strings.Join(entryTexts(m), "|"); !strings.Contains(got, m.theme.Warning.Render("mac codex 85%")) || strings.Contains(got, m.theme.Warning.Render("omarch01 codex 42%")) {
 		t.Errorf("only the 85 %% is a warning: %q", got)
 	}
 }
@@ -457,8 +486,8 @@ func TestQuota_OldObservationIsFaintWithItsAgeAndAResetWindowShowsTheNext(t *tes
 	if !strings.Contains(header, "next codex 30%") {
 		t.Errorf("a reset window must give way to the next: %q", header)
 	}
-	if strip := m.quotaStrip(); strings.Contains(strip, m.theme.Warning.Render("old codex")) {
-		t.Errorf("an old observation is faint, not a warning: %q", strip)
+	if strip := strings.Join(entryTexts(m), "|"); !strings.Contains(strip, m.theme.Faint.Render("old codex 90% vieja hace 3 h")) {
+		t.Errorf("an old observation is faint: %q", strip)
 	}
 }
 
@@ -496,12 +525,12 @@ func TestQuota_AFailedRefreshShowsQuestionMarkWithItsReason(t *testing.T) {
 
 func TestUsage_FollowsTheSelectionAndNotObservableIsNotZero(t *testing.T) {
 	m := opened(t, fleet(), 100, 24)
-	if got := screenOf(m); !strings.Contains(got, "tokens claude-sonnet input 1200  output 340") {
+	if got := screenOf(m); !strings.Contains(got, "tokens claude-sonnet:  input 1200  output 340") {
 		t.Fatalf("tokens of the selected Job missing:\n%s", got)
 	}
 	press(m, "j")
 	got := screenOf(m)
-	if !strings.Contains(got, "tokens no observable (no session yet)") || strings.Contains(got, "claude-sonnet") {
+	if !strings.Contains(got, "tokens:  no observable (no session yet)") || strings.Contains(got, "claude-sonnet") {
 		t.Fatalf("second Job:\n%s", got)
 	}
 	if strings.Contains(got, "input 0") || strings.Contains(got, "total  0") {
@@ -564,7 +593,7 @@ func TestUsage_ALateAnswerIsDroppedAndEachJobGetsItsOwn(t *testing.T) {
 	for _, msg := range toA {
 		m.Update(msg)
 	}
-	if got := screenOf(m); !strings.Contains(got, "tokens last") && !strings.Contains(got, "last input 2") {
+	if got := screenOf(m); !strings.Contains(got, "tokens last:  input 2") {
 		t.Fatalf("A does not show the answer of its last request:\n%s", got)
 	}
 }
@@ -575,7 +604,7 @@ func TestUsage_BGetsItsOwnWhileTheRequestOfAIsInFlight(t *testing.T) {
 	for _, msg := range pressKey(m, "j") {
 		m.Update(msg)
 	}
-	if got := screenOf(m); !strings.Contains(got, "tokens no observable (no session yet)") {
+	if got := screenOf(m); !strings.Contains(got, "tokens:  no observable (no session yet)") {
 		t.Fatalf("B did not get its own:\n%s", got)
 	}
 	for _, msg := range late {
@@ -590,7 +619,7 @@ func TestUsage_AFailureIsAnErrorRowNotAZero(t *testing.T) {
 	f := fleet()
 	f.usage["j-01"] = cli.JobUsage{Status: cli.UsageError, Reason: "peer slow"}
 	m := opened(t, f, 100, 24)
-	if got := screenOf(m); !strings.Contains(got, "tokens error (peer slow)") {
+	if got := screenOf(m); !strings.Contains(got, "tokens:  error (peer slow)") {
 		t.Fatalf("want an error row:\n%s", got)
 	}
 }
@@ -610,30 +639,201 @@ func (g *gatedJobs) Peers(ctx context.Context) ([]cli.PeerView, error) {
 	}
 }
 
+// peerCounter counts the questions to Peers.
+type peerCounter struct {
+	gatedJobs
+	pmu sync.Mutex
+	n   int
+}
+
+func (g *peerCounter) Peers(ctx context.Context) ([]cli.PeerView, error) {
+	g.pmu.Lock()
+	g.n++
+	g.pmu.Unlock()
+	return g.gatedJobs.Peers(ctx)
+}
+
+func (g *peerCounter) asked() int {
+	g.pmu.Lock()
+	defer g.pmu.Unlock()
+	return g.n
+}
+
+func (f *fakeJobs) count(call string) int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	n := 0
+	for _, c := range f.calls {
+		if c == call {
+			n++
+		}
+	}
+	return n
+}
+
+// fastTick sends a tick through Update and feeds back what its commands read,
+// as the program would; the next tick is not followed.
+func fastTick(m *Model) {
+	_, cmd := m.Update(tickMsg{})
+	for _, msg := range collect(cmd) {
+		if _, isTick := msg.(tickMsg); !isTick {
+			m.Update(msg)
+		}
+	}
+}
+
 func TestSlowRefresh_DoesNotDelayTheFastOne(t *testing.T) {
-	g := &gatedJobs{fakeJobs: fleet(), gate: make(chan struct{})}
-	m := New(context.Background(), g, Options{Now: func() time.Time { return clock }})
-	slow := m.fetchQuota() // the quota is in flight, and stays so
-	if m.fetchQuota() != nil || !m.quotaing {
-		t.Fatal("a second quota fetch started while one was in flight")
+	g := &peerCounter{gatedJobs: gatedJobs{fakeJobs: fleet(), gate: make(chan struct{})}}
+	m := New(context.Background(), g, Options{Interval: time.Millisecond, Now: func() time.Time { return clock }})
+	m.Update(tea.WindowSizeMsg{Width: 100, Height: 24})
+	drive(m, m.fetchList())
+
+	slow := make(chan tea.Msg, 1)
+	quota := m.fetchQuota()
+	go func() { slow <- quota() }() // the slow refresh, blocked on its gate
+	for deadline := time.Now().Add(5 * time.Second); g.asked() == 0; {
+		if time.Now().After(deadline) {
+			t.Fatal("the quota was never asked for")
+		}
+		time.Sleep(time.Millisecond)
 	}
-	drive(m, m.fetchList()) // what the fast tick reads, with the quota pending
-	if j, ok := m.selected(); !ok || j.ID != "j-01" || m.screen == "" {
-		t.Fatal("the fast refresh waited for the quota")
+
+	lists, screens := g.count("list"), g.count("screen j-01")
+	g.screens["j-01"] = "first"
+	fastTick(m)
+	g.screens["j-01"] = "second"
+	fastTick(m)
+
+	if got := g.count("list") - lists; got != 2 {
+		t.Fatalf("the list was read %d times in two ticks with the quota pending, want 2", got)
 	}
-	_, cmd := m.Update(slowTickMsg{}) // the slow tick asks again: it queues, it does not block
-	if cmd == nil || !m.requota {
-		t.Fatal("the slow tick must schedule the next one and queue one more quota")
+	if got := g.count("screen j-01") - screens; got != 2 {
+		t.Fatalf("the screen was read %d times in two ticks with the quota pending, want 2", got)
 	}
+	if got := screenOf(m); !strings.Contains(got, "second") {
+		t.Fatalf("the screen did not follow the fast refresh:\n%s", got)
+	}
+	m.Update(slowTickMsg{}) // another slow refresh while one is in flight: it must wait, not ask
+	if n := g.asked(); n != 1 {
+		t.Fatalf("Peers asked %d times with one in flight, want 1", n)
+	}
+
 	close(g.gate)
-	_, next := m.Update(slow())
-	if next == nil {
-		t.Fatal("the quota asked for meanwhile did not run after the first")
+	_, next := m.Update(<-slow)
+	drive(m, next)
+	if n := g.asked(); n != 2 {
+		t.Fatalf("Peers asked %d times, want the one queued meanwhile to run after the first", n)
 	}
 }
 
 func TestInterval_SlowDefaultsWhenZero(t *testing.T) {
 	if m := New(context.Background(), &fakeJobs{}, Options{}); m.slow != DefaultSlowInterval {
 		t.Fatalf("slow interval = %v", m.slow)
+	}
+}
+
+func longScreen(n int) string {
+	var b strings.Builder
+	for i := range n {
+		b.WriteString("line " + strconv.Itoa(i) + "\n")
+	}
+	return b.String()
+}
+
+func TestDetail_TokensStayWhenTheScreenIsLongerThanThePane(t *testing.T) {
+	for _, size := range [][2]int{{80, 24}, {40, 12}} {
+		f := fleet()
+		f.screens["j-01"] = longScreen(30)
+		m := opened(t, f, size[0], size[1])
+		got := screenOf(m)
+		if !strings.Contains(got, "tokens:") || !strings.Contains(got, "tokens claude-sonnet:") {
+			t.Errorf("%dx%d: tokens rows lost under a long screen:\n%s", size[0], size[1], got)
+		}
+		if !strings.Contains(got, "line 29") {
+			t.Errorf("%dx%d: the screen lost its last line:\n%s", size[0], size[1], got)
+		}
+		if n := len(strings.Split(got, "\n")); n > size[1] {
+			t.Errorf("%dx%d: %d rows", size[0], size[1], n)
+		}
+	}
+}
+
+func TestDetail_QuotaReasonStaysWhenTheScreenIsLong(t *testing.T) {
+	f := fleet()
+	f.screens["j-01"] = longScreen(30)
+	f.peers = []cli.PeerView{peerQuota("mac", cli.HarnessQuota{Harness: "codex", Status: cli.QuotaUnknown, Reason: "no rollout"})}
+	m := opened(t, f, 80, 24)
+	if got := screenOf(m); !strings.Contains(got, "quota ? (unknown): no rollout") {
+		t.Fatalf("reason lost under a long screen:\n%s", got)
+	}
+}
+
+func TestQuota_AnOkWithoutWindowsSaysSo(t *testing.T) {
+	f := fleet()
+	f.peers = []cli.PeerView{peerQuota("mac", cli.HarnessQuota{Harness: "codex", Status: cli.QuotaOK})}
+	m := opened(t, f, 100, 24)
+	got := screenOf(m)
+	if !strings.Contains(got, "quota ?: codex has not reported any window yet") || strings.Contains(got, "(ok)") {
+		t.Fatalf("want a reason for an ok without windows:\n%s", got)
+	}
+}
+
+func TestQuota_TheWarningSurvivesTruncation(t *testing.T) {
+	f := fleet()
+	f.peers = []cli.PeerView{
+		peerQuota("omarch01", codexAt(42, time.Minute, time.Hour)),
+		peerQuota("omarch02", codexAt(85, time.Minute, time.Hour)),
+	}
+	m := opened(t, f, 80, 24)
+	header := strings.SplitN(screenOf(m), "\n", 2)[0]
+	if !strings.Contains(header, "omarch02 codex 85%") {
+		t.Errorf("80 cols: the warning was cut: %q", header)
+	}
+	if strings.Index(header, "85%") > strings.Index(header, "42%") && strings.Contains(header, "42%") {
+		t.Errorf("80 cols: the fullest must come first: %q", header)
+	}
+	m.Update(tea.WindowSizeMsg{Width: 40, Height: 24})
+	header = strings.SplitN(screenOf(m), "\n", 2)[0]
+	if !strings.Contains(header, "85%") || ansi.StringWidth(header) > 40 {
+		t.Errorf("40 cols: want the worst entry within the width: %q", header)
+	}
+}
+
+func TestQuota_OldAndWithoutFigureGiveWayToTheCurrent(t *testing.T) {
+	f := fleet()
+	f.peers = []cli.PeerView{
+		peerQuota("a", cli.HarnessQuota{Harness: "codex", Status: cli.QuotaUnknown}),
+		peerQuota("b", codexAt(95, 3*time.Hour, time.Hour)),
+		peerQuota("c", codexAt(10, time.Minute, time.Hour)),
+	}
+	m := opened(t, f, 120, 24)
+	var order []string
+	for _, e := range m.quotaEntries() {
+		order = append(order, strings.Fields(ansi.Strip(e.full))[0])
+	}
+	if strings.Join(order, "") != "cba" {
+		t.Fatalf("order = %v, want current, old, no figure", order)
+	}
+}
+
+func TestUsage_AnAnswerOfAnotherGenIsNotShown(t *testing.T) {
+	f := fleet()
+	f.answerAt = map[string]int{"j-01": 2}
+	m := opened(t, f, 100, 24)
+	if got := screenOf(m); strings.Contains(got, "claude-sonnet") {
+		t.Fatalf("the usage of another gen shown under this one:\n%s", got)
+	}
+}
+
+func TestUsage_AFailedAskIsAnErrorRowAndTheRestKeepsWorking(t *testing.T) {
+	f := fleet()
+	f.usageErr = errors.New("locate failed")
+	m := opened(t, f, 100, 24)
+	got := screenOf(m)
+	if !strings.Contains(got, "tokens:  error (locate failed)") {
+		t.Fatalf("want an error row:\n%s", got)
+	}
+	if !strings.Contains(got, "j-01") || !strings.Contains(got, "Do you want") {
+		t.Fatalf("a usage failure touched the list or the screen:\n%s", got)
 	}
 }

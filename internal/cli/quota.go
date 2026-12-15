@@ -131,13 +131,19 @@ func (h HarnessQuota) Headline(now time.Time) (QuotaHeadline, bool) {
 		return QuotaHeadline{}, false
 	}
 	first := windows[0]
-	at, err := time.Parse(time.RFC3339, h.ObservedAt)
 	return QuotaHeadline{
 		Used:  first.used,
 		Reset: first.reset,
 		Age:   observationAge(h.ObservedAt, now),
-		Stale: err == nil && now.Sub(at) > quotaStale,
+		Stale: observationStale(h.ObservedAt, now),
 	}, true
+}
+
+// observationStale is the one rule for an old observation: more than an hour
+// old. One without a date is not stale, it is `sin fecha`.
+func observationStale(observedAt string, now time.Time) bool {
+	at, err := time.Parse(time.RFC3339, observedAt)
+	return err == nil && now.Sub(at) > quotaStale
 }
 
 // observationAge is `hace 3 min`, or `vieja hace 3 h` when the observation is
@@ -159,7 +165,7 @@ func observationAge(observedAt string, now time.Time) string {
 	default:
 		text = fmt.Sprintf("hace %d d", age/(24*time.Hour))
 	}
-	if age > quotaStale {
+	if observationStale(observedAt, now) {
 		return "vieja " + text
 	}
 	return text

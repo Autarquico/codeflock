@@ -34,7 +34,8 @@ type (
 		peers []cli.PeerView
 		err   error
 	}
-	// usageMsg answers the request seq, which asked for the Job id of a peer at gen.
+	// usageMsg answers the request seq with the usage of the Job key: the one that
+	// answered, or the one asked for when it failed.
 	usageMsg struct {
 		seq   int
 		key   usageKey
@@ -81,16 +82,14 @@ type Model struct {
 	// more after it if another was asked for. The usage follows the selection like
 	// the screen: only the answer to the last request, for the Job still selected,
 	// is applied.
-	quota       []cli.PeerView
-	quotaErr    error
-	quotaAt     bool // a quota answer has arrived
-	quotaing    bool
-	requota     bool
-	usage       *cli.JobUsage
-	usageErr    error
-	usageKey    usageKey // the Job the usage belongs to
-	usageSeq    int      // the last request: older answers are dropped
-	usageLoaded bool
+	quota    []cli.PeerView
+	quotaErr error
+	quotaing bool
+	requota  bool
+	usage    *cli.JobUsage
+	usageErr error
+	usageKey usageKey // the Job the usage belongs to
+	usageSeq int      // the last request: older answers are dropped
 
 	typing bool
 	target string // the Job the draft is for: the cursor may move to another while it is typed
@@ -144,6 +143,9 @@ func (m *Model) fetchUsage() tea.Cmd {
 	seq, key := m.usageSeq, usageKey{j.ID, j.Peer, j.Gen}
 	return func() tea.Msg {
 		v, err := m.jobs.ShowUsage(m.ctx, key.id)
+		if err == nil { // the Job that answered may not be the one asked for
+			key = usageKey{v.ID, v.Peer, v.Gen}
+		}
 		return usageMsg{seq, key, v.Usage, err}
 	}
 }
@@ -151,7 +153,7 @@ func (m *Model) fetchUsage() tea.Cmd {
 // resetUsage forgets the usage when the selected Job is not the one it is of,
 // and asks for the right one.
 func (m *Model) resetUsage() tea.Cmd {
-	m.usage, m.usageErr, m.usageLoaded = nil, nil, false
+	m.usage, m.usageErr = nil, nil
 	if j, ok := m.selected(); ok {
 		m.usageKey = usageKey{j.ID, j.Peer, j.Gen}
 	} else {
@@ -228,7 +230,7 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.quotaing = false
 		m.quotaErr = msg.err
 		if msg.err == nil {
-			m.quota, m.quotaAt = msg.peers, true
+			m.quota = msg.peers
 		}
 		if m.requota {
 			m.requota = false
@@ -236,7 +238,7 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 	case usageMsg:
 		if j, ok := m.selected(); ok && msg.seq == m.usageSeq && msg.key == (usageKey{j.ID, j.Peer, j.Gen}) {
-			m.usageLoaded, m.usageErr = true, msg.err
+			m.usageErr = msg.err
 			m.usage = nil
 			if msg.err == nil {
 				m.usage = &msg.usage
