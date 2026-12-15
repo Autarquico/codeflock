@@ -46,6 +46,7 @@ type Jobs interface {
 	Run(ctx context.Context, req cli.RunRequest) (cli.JobView, error)
 	List(ctx context.Context, peer string) (cli.JobList, error)
 	Peers(ctx context.Context) ([]cli.PeerView, error)
+	Diff(ctx context.Context, req cli.DiffRequest) (cli.DiffResult, error)
 	Show(ctx context.Context, id string) (cli.JobView, error)
 	Stop(ctx context.Context, id string) (cli.JobView, error)
 	Resume(ctx context.Context, id string) (cli.JobView, error)

@@ -282,3 +282,30 @@ func TestTheOrdersOfAFinishCarryOnlyWhatTheyNeedAndTheAnswerIsTheOneAsked(t *tes
 		t.Error("two results were accepted")
 	}
 }
+
+func TestASnapshotNamesItsJobAndThePeerThatGetsIt(t *testing.T) {
+	ok := Request{Op: OpSnapshot, Job: "job-aaaaaaaaaa", Gen: 1, To: "laptop"}
+	if err := ok.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	for name, r := range map[string]Request{
+		"no peer":          {Op: OpSnapshot, Job: "job-aaaaaaaaaa", Gen: 1},
+		"no gen":           {Op: OpSnapshot, Job: "job-aaaaaaaaaa", To: "laptop"},
+		"a base":           {Op: OpSnapshot, Job: "job-aaaaaaaaaa", Gen: 1, To: "laptop", Base: strings.Repeat("a", 40)},
+		"a date on a stop": {Op: OpStop, Job: "job-aaaaaaaaaa", CreatedAt: "2026-12-15T10:00:00Z"},
+	} {
+		if err := r.Validate(); err == nil {
+			t.Errorf("%s was taken", name)
+		}
+	}
+	snap := Response{Snapshot: &Snapshot{Commit: strings.Repeat("a", 40), Base: strings.Repeat("b", 40), Ref: "refs/cflk/job-aaaaaaaaaa/snap/x"}}
+	if err := snap.Validate(); err != nil || snap.Expect(ok) != nil {
+		t.Errorf("snapshot answer: %v / %v", err, snap.Expect(ok))
+	}
+	if (Response{Finish: &Finish{ID: "x"}}).Expect(ok) == nil {
+		t.Error("a finish answered a snapshot")
+	}
+	if (JobView{ID: "job-aaaaaaaaaa", State: "running", Base: "nope"}).Validate() == nil {
+		t.Error("a view with a base that is not a commit")
+	}
+}

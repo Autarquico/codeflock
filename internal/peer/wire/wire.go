@@ -122,7 +122,7 @@ type Request struct {
 	// MaxHistory, cannot keep.
 	Base      string `json:"base,omitempty"`
 	CreatedAt string `json:"created_at,omitempty"`
-	Force    bool           `json:"force,omitempty"`
+	Force     bool   `json:"force,omitempty"`
 	// Finish identifies a `pull --finish` the owner has under way.
 	Finish string `json:"finish,omitempty"`
 	// Size is the length of the body that follows: the prompt of a run, the text

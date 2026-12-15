@@ -218,7 +218,7 @@ func TestListsAreArraysWhenEmpty(t *testing.T) {
 // The read profile has no tool that changes anything, and asking for one is an unknown tool.
 func TestReadProfileExposesOnlyReadTools(t *testing.T) {
 	s := connect(t, mcp.Read, &fakeJobs{})
-	want := []string{"jobs_attach", "jobs_get", "jobs_list", "jobs_screen", "peers_list"}
+	want := []string{"jobs_attach", "jobs_diff", "jobs_get", "jobs_list", "jobs_screen", "peers_list"}
 	if got := toolNames(t, s); !slices.Equal(got, want) {
 		t.Errorf("tools = %v, want %v", got, want)
 	}
@@ -230,7 +230,7 @@ func TestReadProfileExposesOnlyReadTools(t *testing.T) {
 }
 
 func TestWriteProfileExposesEveryTool(t *testing.T) {
-	want := []string{"jobs_attach", "jobs_clean", "jobs_get", "jobs_list", "jobs_move", "jobs_pull", "jobs_resume", "jobs_run", "jobs_screen", "jobs_send", "jobs_stop", "peers_list"}
+	want := []string{"jobs_attach", "jobs_clean", "jobs_diff", "jobs_get", "jobs_list", "jobs_move", "jobs_pull", "jobs_resume", "jobs_run", "jobs_screen", "jobs_send", "jobs_stop", "peers_list"}
 	if got := toolNames(t, connect(t, mcp.Write, &fakeJobs{})); !slices.Equal(got, want) {
 		t.Errorf("tools = %v, want %v", got, want)
 	}
@@ -357,4 +357,8 @@ func TestErrorTextReachesTheModelWithoutBidiOrZeroWidthCharacters(t *testing.T) 
 	if got["message"] != "mac-mini: knil down" || got["details"].(map[string]any)["cause"] != "ab" {
 		t.Errorf("format characters survive: %q", got)
 	}
+}
+
+func (f *fakeJobs) Diff(_ context.Context, r cli.DiffRequest) (cli.DiffResult, error) {
+	return cli.DiffResult{Jobs: []cli.JobView{{ID: r.A, State: f.state}}, Diff: " notes.txt | 1 +"}, nil
 }

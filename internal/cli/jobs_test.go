@@ -276,3 +276,19 @@ func TestAForcedResumeWarnsOfTheOtherCopy(t *testing.T) {
 		t.Errorf("stderr = %q", errOut)
 	}
 }
+
+func (f *fakeJobs) Diff(_ context.Context, r DiffRequest) (DiffResult, error) {
+	f.called = append(f.called, fmt.Sprintf("diff %s %s patch=%v", r.A, r.B, r.Patch))
+	return DiffResult{Jobs: []JobView{{ID: r.A, State: "running", Peer: "mini", Harness: "claude-code", CreatedAt: "2026-12-15T10:00:00Z"}}, From: "aaa", To: "bbb", Diff: " notes.txt | 1 +"}, f.err
+}
+
+func TestDiffShowsTheJobsAndTheirChanges(t *testing.T) {
+	f := &fakeJobs{}
+	code, out, errOut := runWith(Options{Jobs: f}, "diff", "job-aaaaaaaaaa", "--patch")
+	if code != 0 || f.called[0] != "diff job-aaaaaaaaaa  patch=true" || !strings.Contains(out, "mini") || !strings.Contains(out, "notes.txt | 1 +") || !strings.Contains(out, "against its base") {
+		t.Errorf("exit %d, called %v, out %q, stderr %q", code, f.called, out, errOut)
+	}
+	if code, _, _ := runWith(Options{Jobs: f}, "diff"); code == 0 {
+		t.Error("a diff of nothing")
+	}
+}

@@ -22,6 +22,7 @@ A `<job>` is an id like `job-abcde23456`. Commands on a remote Job carry the gen
 | `cflk clean <job> [--force]` | Delete what a `moved` or `done` Job left here; refuses work nothing else holds (changes after sealing, commits no branch keeps) unless `--force` |
 | `cflk move <job> --to p` | Move it and resume it on another peer |
 | `cflk pull <job> [--finish [--push]]` | Bring it to this peer |
+| `cflk diff <job> [<job>] [--patch]` | Compare its work with where it started, or with another Job, without stopping them |
 | `cflk pull <job> --finish --abort` | Give up a `finishing` pull, the Job returns to `stopped` |
 | `cflk doctor [--fix]` | Check this machine |
 | `cflk mcp serve\|install\|uninstall` | The MCP server, see [Use cflk from Claude Code](../mcp/) |

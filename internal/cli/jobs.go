@@ -6,6 +6,7 @@ import (
 	"io"
 	"strings"
 	"text/tabwriter"
+	"time"
 
 	"github.com/spf13/cobra"
 
@@ -84,6 +85,21 @@ type PullRequest struct {
 	Finish, Push, Abort bool
 }
 
+// DiffRequest compares the work of Job A with where it started, or, with B,
+// with the work of B; Patch asks for the changes, not only their summary.
+type DiffRequest struct {
+	A, B  string
+	Patch bool
+}
+
+// DiffResult is the Jobs compared and the diff between the commits From and To.
+type DiffResult struct {
+	Jobs []JobView `json:"jobs"`
+	From string    `json:"from"`
+	To   string    `json:"to"`
+	Diff string    `json:"diff"`
+}
+
 // PeerView is a peer as `cflk peers` shows it.
 type PeerView struct {
 	Name string `json:"name"`
@@ -121,6 +137,8 @@ type Jobs interface {
 	// Clean deletes what is left of a moved, done or stopped Job on this peer.
 	// Clean refuses a Job whose work nothing retrieved, unless force.
 	Clean(ctx context.Context, id string, force bool) (JobView, error)
+	// Diff compares the work of Jobs, captured without stopping them.
+	Diff(ctx context.Context, req DiffRequest) (DiffResult, error)
 	Screen(ctx context.Context, id string) (string, error)
 	Send(ctx context.Context, id, text string) (JobView, error)
 	// Attach enters the terminal of the Job and returns when the person leaves it.
@@ -342,7 +360,56 @@ Work that moved to another peer, or was fetched by a finish, is theirs.`
 		})
 	attach.Flags().Bool("read-only", false, "what you type does not reach the agent")
 
-	return []*cobra.Command{run, ps, peers, show, stop, resume, move, pull, clean, screen, send, attach, newPeerCmd(opts), newInternalCmd(opts)}
+	diff := jobCmd(opts, "diff JOB [JOB] [--patch]",
+		"Compare the work of a Job with where it started, or of two Jobs of one repository, without stopping them", cobra.RangeArgs(1, 2),
+		func(cmd *cobra.Command, jobs Jobs, args []string) error {
+			req := DiffRequest{A: args[0]}
+			if len(args) == 2 {
+				req.B = args[1]
+			}
+			req.Patch, _ = cmd.Flags().GetBool("patch")
+			res, err := jobs.Diff(cmd.Context(), req)
+			if err != nil {
+				return err
+			}
+			return emit(cmd, res, func(w io.Writer) error { return printDiff(w, res, time.Now()) })
+		})
+	diff.Flags().Bool("patch", false, "the changes themselves, not only which files changed and how much")
+
+	return []*cobra.Command{run, ps, peers, show, stop, resume, move, pull, clean, diff, screen, send, attach, newPeerCmd(opts), newInternalCmd(opts)}
+}
+
+// printDiff is a line per Job compared (where it runs, its state and how long
+// it has been at it) and then the diff.
+func printDiff(w io.Writer, res DiffResult, now time.Time) error {
+	tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
+	fmt.Fprintln(tw, "JOB\tPEER\tHARNESS\tSTATE\tAGE")
+	for _, v := range res.Jobs {
+		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\n", v.ID, v.Peer, v.Harness, v.State, ageOf(v.CreatedAt, now))
+	}
+	if err := tw.Flush(); err != nil {
+		return err
+	}
+	from := "its base"
+	if len(res.Jobs) == 2 {
+		from = res.Jobs[0].ID
+	}
+	diff := res.Diff
+	if diff == "" {
+		diff = "(no changes)"
+	}
+	_, err := fmt.Fprintf(w, "\n%s against %s (%.12s..%.12s):\n%s\n", res.Jobs[len(res.Jobs)-1].ID, from, res.From, res.To, diff)
+	return err
+}
+
+// ageOf is how long ago an RFC 3339 time was, to the minute; "-" when the Job
+// does not know when it was created (it is of 0.6).
+func ageOf(at string, now time.Time) string {
+	t, err := time.Parse(time.RFC3339, at)
+	if err != nil {
+		return "-"
+	}
+	return now.Sub(t).Truncate(time.Minute).String()
 }
 
 func printJobs(w io.Writer, list JobList) error {

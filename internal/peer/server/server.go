@@ -77,6 +77,15 @@ type FinishInput struct {
 	ToNames []string // other names of To, tried when it is not known
 }
 
+// SnapshotInput is a Job whose owner is asked for a snapshot of its worktree;
+// To is the peer whose mirror gets it.
+type SnapshotInput struct {
+	Job     string
+	Gen     int
+	To      string
+	ToNames []string
+}
+
 // FinishNotice names a finish the owner has under way: the notice that its
 // commit arrived, or the order to give it up.
 type FinishNotice struct {
@@ -112,6 +121,8 @@ type Local interface {
 	AbortTransfer(ctx context.Context, in TransferInput) (wire.Transfer, error)
 	// Finish stops and seals the Job, writes `finishing` and sends the commit to In.To.
 	Finish(ctx context.Context, in FinishInput) (wire.Finish, error)
+	// Snapshot captures a Job's worktree, without stopping it, into the mirror of To.
+	Snapshot(ctx context.Context, in SnapshotInput) (wire.Snapshot, error)
 	// FinishDone marks done the Job whose finish arrived; FinishAbort gives the finish up.
 	FinishDone(ctx context.Context, in FinishNotice) (wire.JobView, error)
 	FinishAbort(ctx context.Context, in FinishNotice) (wire.JobView, error)
@@ -215,6 +226,9 @@ func (s Server) dispatch(ctx context.Context, req wire.Request, body []byte) (wi
 		return one(s.Local.FinishDone(ctx, FinishNotice{Job: req.Job, Gen: req.Gen, Finish: req.Finish}))
 	case wire.OpFinishAbort:
 		return one(s.Local.FinishAbort(ctx, FinishNotice{Job: req.Job, Gen: req.Gen, Finish: req.Finish}))
+	case wire.OpSnapshot:
+		snap, err := s.Local.Snapshot(ctx, SnapshotInput{Job: req.Job, Gen: req.Gen, To: req.To, ToNames: req.ToNames})
+		return wire.Response{Snapshot: &snap}, nil, err
 	}
 	return wire.Response{}, nil, domain.NewError(domain.CodeInvalidRequest, "unknown op", nil)
 }
