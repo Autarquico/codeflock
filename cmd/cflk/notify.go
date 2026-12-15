@@ -216,13 +216,13 @@ var credentialVars = []string{
 var escape = regexp.MustCompile(`\x1b(\[[0-9:;<=>?]*[ -/]*[@-~]|\][^\x07\x1b]*(\x07|\x1b\\)|[@-Z\\-_])`)
 
 // frame are the borders a TUI draws around text, which may cut a value in two.
-var frame = strings.NewReplacer("│", "", "┃", "", "║", "", "|", "", "…", "")
+var frame = strings.NewReplacer("│", "", "┃", "", "║", "", "|", "", "…", "", "─", "", "━", "", "═", "", "╭", "", "╮", "", "╰", "", "╯", "")
 
 // preview is the last line of the Job's screen that is not empty, in plain
 // text. It is empty when it cannot be had, and when a credential of the Job
-// (from the environment of this process, which a hook of the Job inherits) is
-// anywhere on the screen, even cut by the end of a line: the preview is then
-// not worth the risk.
+// (from the environment of this process, which a hook of the Job inherits), or
+// a start or an end of one, is anywhere on the screen, even cut by the end of a
+// line, a border or an ellipsis: the preview is then not worth the risk.
 func preview(ctx context.Context, p *peer, id string) string {
 	screen, err := p.runner.Screen(ctx, id)
 	if err != nil {
@@ -235,8 +235,10 @@ func preview(ctx context.Context, p *peer, id string) string {
 		if len(v) < 8 {
 			continue
 		}
-		// The whole value, or a start of it that a TUI cut with an ellipsis.
-		if strings.Contains(joined, v) || strings.Contains(joined, v[:min(len(v), 12)]) {
+		// A start or an end of it, as a TUI leaves a value it cut with an
+		// ellipsis. The start of a token is often its public prefix
+		// (sk-ant-oat01): a screen that names the format loses the preview too.
+		if strings.Contains(joined, v[:min(len(v), 12)]) || strings.Contains(joined, v[max(0, len(v)-12):]) {
 			return ""
 		}
 	}
