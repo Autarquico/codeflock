@@ -91,6 +91,10 @@ const (
 	// The owner captures a Job's worktree, without stopping it, into the mirror
 	// of the peer that asks.
 	OpSnapshot Op = "snapshot"
+
+	// The peer a fork went to undoes it: stops and cleans the Job if it is a
+	// fork, and drops what a fork that was not made left in its mirror of Repo.
+	OpForkAbort Op = "fork-abort"
 )
 
 // Request is the header of what a peer asks. Fields an op does not use must be
@@ -179,7 +183,8 @@ var shapes = map[Op]shape{
 	OpFinishDone:  {job: true, gen: true, genRequired: true, finish: true, finishRequired: true},
 	OpFinishAbort: {job: true, gen: true, genRequired: true, finish: true, finishRequired: true},
 
-	OpSnapshot: {job: true, gen: true, genRequired: true, to: true},
+	OpSnapshot:  {job: true, gen: true, genRequired: true, to: true},
+	OpForkAbort: {job: true, repo: true},
 }
 
 var (
@@ -592,6 +597,8 @@ func (r Response) Expect(req Request) error {
 		ok = r.Listing && r.Hello == nil && r.Job == nil && r.Mirror == "" && bare
 	case OpShow, OpStop, OpResume, OpSend, OpRun, OpMove, OpMoveRetry, OpMoveAbort, OpActivate, OpFinishDone, OpFinishAbort:
 		ok = r.Job != nil && r.Job.ID == req.Job && r.Hello == nil && !r.Listing && r.Mirror == "" && r.Size == 0 && bare
+	case OpForkAbort:
+		ok = r.Hello == nil && r.Job == nil && !r.Listing && r.Mirror == "" && r.Size == 0 && bare
 	case OpScreen:
 		ok = r.Hello == nil && r.Job == nil && !r.Listing && r.Mirror == "" && bare
 	case OpMirror:

@@ -126,6 +126,8 @@ type Local interface {
 	Finish(ctx context.Context, in FinishInput) (wire.Finish, error)
 	// Snapshot captures a Job's worktree, without stopping it, into the mirror of To.
 	Snapshot(ctx context.Context, in SnapshotInput) (wire.Snapshot, error)
+	// ForkAbort undoes a fork that came to this peer, made or not.
+	ForkAbort(ctx context.Context, id, repo string) error
 	// FinishDone marks done the Job whose finish arrived; FinishAbort gives the finish up.
 	FinishDone(ctx context.Context, in FinishNotice) (wire.JobView, error)
 	FinishAbort(ctx context.Context, in FinishNotice) (wire.JobView, error)
@@ -229,6 +231,8 @@ func (s Server) dispatch(ctx context.Context, req wire.Request, body []byte) (wi
 		return one(s.Local.FinishDone(ctx, FinishNotice{Job: req.Job, Gen: req.Gen, Finish: req.Finish}))
 	case wire.OpFinishAbort:
 		return one(s.Local.FinishAbort(ctx, FinishNotice{Job: req.Job, Gen: req.Gen, Finish: req.Finish}))
+	case wire.OpForkAbort:
+		return wire.Response{}, nil, s.Local.ForkAbort(ctx, req.Job, req.Repo)
 	case wire.OpSnapshot:
 		snap, err := s.Local.Snapshot(ctx, SnapshotInput{Job: req.Job, Gen: req.Gen, To: req.To, ToNames: req.ToNames})
 		return wire.Response{Snapshot: &snap}, nil, err

@@ -91,6 +91,10 @@ func (s peerService) Finish(ctx context.Context, in server.FinishInput) (wire.Fi
 	return s.l.finish(ctx, in)
 }
 
+func (s peerService) ForkAbort(ctx context.Context, id, repo string) error {
+	return s.l.forkAbortHere(ctx, id, repo)
+}
+
 func (s peerService) Snapshot(ctx context.Context, in server.SnapshotInput) (wire.Snapshot, error) {
 	return s.l.snapshot(ctx, in)
 }

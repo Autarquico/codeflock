@@ -339,3 +339,19 @@ func TestOnlyARunOrAMovementSaysWhatItIsAForkOf(t *testing.T) {
 		t.Error("a view forked from what is not a Job")
 	}
 }
+
+func TestAForkAbortNamesTheJobAndItsRepository(t *testing.T) {
+	req := Request{Op: OpForkAbort, Job: "job-aaaaaaaaaa", Repo: "github.com/o/r"}
+	if err := req.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	if (Request{Op: OpForkAbort, Job: "job-aaaaaaaaaa"}).Validate() == nil {
+		t.Error("a fork abort without its repository")
+	}
+	if (Response{}).Expect(req) != nil {
+		t.Error("the bare answer was refused")
+	}
+	if (Response{Job: &JobView{ID: "job-aaaaaaaaaa", State: "running"}}).Expect(req) == nil {
+		t.Error("a Job answered a fork abort")
+	}
+}
