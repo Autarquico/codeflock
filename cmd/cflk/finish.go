@@ -103,9 +103,6 @@ func (p *peer) sealFinish(ctx context.Context, in server.FinishInput) (job.Job, 
 		case j.State != job.Stopped:
 			return domain.NewError(domain.CodeInvalidTransition, fmt.Sprintf("job %s is %s, not stopped: it cannot be finished until `cflk stop` ends its agent", j.ID, j.State), nil)
 		}
-		if err := cleanSubmodules(ctx, p.store.WorktreeDir(j.ID, j.Gen)); err != nil {
-			return err
-		}
 		commit, err := p.seal(ctx, *j)
 		if err != nil {
 			return fmt.Errorf("sealing the work of job %s: %w", j.ID, err)

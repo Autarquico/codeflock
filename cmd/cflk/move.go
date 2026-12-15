@@ -166,10 +166,6 @@ func (p *peer) reserve(ctx context.Context, in server.MoveInput, to string) (job
 		if j.State != job.Stopped {
 			return domain.NewError(domain.CodeInvalidTransition, fmt.Sprintf("job %s is %s, not stopped: it cannot be moved until `cflk stop` ends its agent", j.ID, j.State), nil)
 		}
-		wt := p.store.WorktreeDir(j.ID, j.Gen)
-		if err := cleanSubmodules(ctx, wt); err != nil {
-			return err
-		}
 		commit, err := p.seal(ctx, *j)
 		if err != nil {
 			return fmt.Errorf("sealing the work of job %s: %w", j.ID, err)
@@ -227,7 +223,7 @@ func cleanSubmodules(ctx context.Context, wt string) error {
 	}
 	for line := range strings.SplitSeq(out, "\n") {
 		if sub, path, ok := changedEntry(line); ok && len(sub) == 4 && sub[0] == 'S' && (sub[2] == 'M' || sub[3] == 'U') {
-			return domain.NewError(domain.CodeInvalidTransition, fmt.Sprintf("the submodule %s has changes that a move would not take: commit or discard them first", path), nil)
+			return domain.NewError(domain.CodeInvalidTransition, fmt.Sprintf("the submodule %s has changes of its own that would not travel with the work of the Job (a move, a finish, a diff or an eval): commit or discard them first", path), nil)
 		}
 	}
 	return nil

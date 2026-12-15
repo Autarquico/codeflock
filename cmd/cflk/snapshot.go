@@ -71,9 +71,15 @@ func (l *localJobs) snapshot(ctx context.Context, in server.SnapshotInput) (wire
 	if err != nil {
 		return wire.Snapshot{}, mapErr(err)
 	}
-	defer func() { _, _ = git(context.WithoutCancel(ctx), repoDir, "update-ref", "-d", out.Ref) }()
+	// The temporary ref goes once the commit is delivered, unless the Job's
+	// repository is the mirror it is delivered to: then it is that ref.
+	delivered := to == nil && samePath(repoDir, p.mirrorDir(repo))
 	if err := p.putSnapshot(ctx, l, repoDir, repo, out.Commit, out.Ref, to); err != nil {
+		_, _ = git(context.WithoutCancel(ctx), repoDir, "update-ref", "-d", out.Ref)
 		return wire.Snapshot{}, err
+	}
+	if !delivered {
+		_, _ = git(context.WithoutCancel(ctx), repoDir, "update-ref", "-d", out.Ref)
 	}
 	return out, nil
 }
@@ -102,12 +108,21 @@ func (p *peer) capture(ctx context.Context, j job.Job) (string, error) {
 		if err != nil {
 			return "", err
 		}
-		if after, err := g.Head(ctx, wt); err == nil && after == head {
+		capturing(wt)
+		after, err := g.Head(ctx, wt)
+		if err != nil {
+			return "", err
+		}
+		if after == head {
 			return sealed.Commit, nil
 		}
 	}
 	return "", domain.NewError(domain.CodeInProgress, fmt.Sprintf("job %s committed while its work was captured: try again", j.ID), nil)
 }
+
+// capturing runs between the capture of a worktree and the second look at its
+// HEAD: where a test commits as the agent would.
+var capturing = func(string) {}
 
 // putSnapshot puts the commit under ref in the mirror of the peer that asked.
 func (p *peer) putSnapshot(ctx context.Context, l *localJobs, repoDir, repo, commit, ref string, to *discovery.Peer) error {
@@ -187,4 +202,10 @@ func (f *fleet) Diff(ctx context.Context, req cli.DiffRequest) (cli.DiffResult, 
 	out.From, out.To = from, to
 	out.ApproxBase = len(snaps) == 1 && snaps[0].ApproxBase
 	return out, nil
+}
+
+func samePath(a, b string) bool {
+	ra, errA := filepath.EvalSymlinks(a)
+	rb, errB := filepath.EvalSymlinks(b)
+	return errA == nil && errB == nil && ra == rb
 }

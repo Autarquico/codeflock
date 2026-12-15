@@ -3,14 +3,19 @@
 package main
 
 import (
+	"context"
 	"os"
+	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/Autarquico/codeflock/internal/cli"
 	"github.com/Autarquico/codeflock/internal/domain"
+	"github.com/Autarquico/codeflock/internal/peer/discovery"
 	"github.com/Autarquico/codeflock/internal/peer/job"
+	"github.com/Autarquico/codeflock/internal/peer/server"
 	"github.com/Autarquico/codeflock/internal/testutil/fakeharness"
 )
 
@@ -140,5 +145,98 @@ func TestAJobOf06WithoutABaseUsesTheOldestOfItsHistory(t *testing.T) {
 	j := job.Job{History: []job.Entry{{Gen: 1, Commit: strings.Repeat("a", 40)}, {Gen: 2, Commit: strings.Repeat("b", 40)}}}
 	if got := baseOf(j); got != strings.Repeat("a", 40) {
 		t.Errorf("base = %s", got)
+	}
+}
+
+// As Tailscale does, the discovery of a peer lists the others, not itself: a
+// diff of a Job of this peer is not asked of this peer by its node ID.
+func TestADiffOfAJobOfThisPeerNeedsNoPeer(t *testing.T) {
+	n := newMoveNet(t, []fakeharness.Step{neverEnds}, "laptop", "mini")
+	v := n.delegated(t, "laptop")
+	n.writeInto(t, "laptop", v, "notes.txt", "x")
+	f := n.fleet("laptop")
+	all := f.discover
+	f.discover = func(ctx context.Context) (discovery.Result, error) {
+		res, err := all(ctx)
+		res.Peers = slices.DeleteFunc(slices.Clone(res.Peers), func(p discovery.Peer) bool { return p.ID == res.Self.ID })
+		return res, err
+	}
+	n.peers["laptop"].net = &network{transport: n.dialer, discover: f.discover}
+	if res, err := f.Diff(t.Context(), cli.DiffRequest{A: v.ID}); err != nil || !strings.Contains(res.Diff, "notes.txt") {
+		t.Errorf("diff %+v: %v", res, err)
+	}
+}
+
+func TestACaptureReadsAgainAWorktreeWhoseAgentCommitted(t *testing.T) {
+	n := newMoveNet(t, []fakeharness.Step{neverEnds}, "laptop", "mini")
+	v := n.delegated(t, "mini")
+	n.writeInto(t, "mini", v, "notes.txt", "x")
+	commits := 1
+	capturing = func(wt string) {
+		if commits > 0 {
+			commits--
+			runGit(t, wt, "commit", "-q", "--allow-empty", "-m", "the agent")
+		}
+	}
+	t.Cleanup(func() { capturing = func(string) {} })
+	res, err := n.fleet("laptop").Diff(t.Context(), cli.DiffRequest{A: v.ID})
+	if err != nil || !strings.Contains(res.Diff, "notes.txt") {
+		t.Fatalf("diff %+v: %v", res, err)
+	}
+	wt := n.peers["mini"].store().WorktreeDir(v.ID, v.Gen)
+	if parent := runGit(t, filepath.Dir(wt), "-C", wt, "rev-parse", res.To+"^"); parent != runGit(t, wt, "rev-parse", "HEAD") {
+		t.Errorf("the capture is not over the agent's commit: parent %s", parent)
+	}
+
+	commits = 2
+	_, err = n.fleet("laptop").Diff(t.Context(), cli.DiffRequest{A: v.ID})
+	requireCode(t, err, domain.CodeInProgress)
+}
+
+func TestADiffOfAJobOf06SaysItsBaseIsApproximate(t *testing.T) {
+	n := newMoveNet(t, []fakeharness.Step{neverEnds}, "laptop", "mini")
+	v := n.delegated(t, "mini")
+	if err := n.peers["mini"].store().WithLockSave(v.ID, func(j *job.Job, save func() error) error {
+		j.BaseCommit = ""
+		return save()
+	}); err != nil {
+		t.Fatal(err)
+	}
+	res, err := n.fleet("laptop").Diff(t.Context(), cli.DiffRequest{A: v.ID})
+	if err != nil || !res.ApproxBase {
+		t.Errorf("diff %+v: %v", res, err)
+	}
+}
+
+func TestADiffOfAJobWithADirtySubmoduleIsRefused(t *testing.T) {
+	n := newMoveNet(t, []fakeharness.Step{neverEnds}, "laptop", "mini")
+	v := n.delegated(t, "mini")
+	wt := n.peers["mini"].store().WorktreeDir(v.ID, v.Gen)
+	sub := t.TempDir()
+	runGit(t, sub, "init", "-q")
+	runGit(t, sub, "commit", "-q", "--allow-empty", "-m", "sub")
+	runGit(t, wt, "-c", "protocol.file.allow=always", "submodule", "add", "-q", sub, "sub")
+	runGit(t, wt, "commit", "-qm", "with a submodule")
+	if err := os.WriteFile(filepath.Join(wt, "sub", "dirty.txt"), []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	_, err := n.fleet("laptop").Diff(t.Context(), cli.DiffRequest{A: v.ID})
+	requireCode(t, err, domain.CodeInvalidTransition)
+}
+
+// A Job that came to this peer has the mirror for repository: its snapshot ref
+// is the one delivered, and it stays for whoever asked.
+func TestASnapshotInTheMirrorItselfKeepsItsRef(t *testing.T) {
+	n := newMoveNet(t, []fakeharness.Step{neverEnds}, "laptop", "mini")
+	v := n.delegated(t, "mini")
+	mustPull(t, n.fleet("laptop"), cli.PullRequest{ID: v.ID})
+	moved := n.record(t, "laptop", v.ID)
+	snap, err := n.peers["laptop"].snapshot(t.Context(), server.SnapshotInput{Job: v.ID, Gen: moved.Gen})
+	if err != nil {
+		t.Fatal(err)
+	}
+	p, _ := n.peers["laptop"].open()
+	if got := runGit(t, p.mirrorDir(v.Repo), "rev-parse", snap.Ref); got != snap.Commit {
+		t.Errorf("ref %s is %q, want %s", snap.Ref, got, snap.Commit)
 	}
 }

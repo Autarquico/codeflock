@@ -309,3 +309,15 @@ func TestASnapshotNamesItsJobAndThePeerThatGetsIt(t *testing.T) {
 		t.Error("a view with a base that is not a commit")
 	}
 }
+
+func TestASnapshotAnswerNamesARefOfTheJobAsked(t *testing.T) {
+	req := Request{Op: OpSnapshot, Job: "job-aaaaaaaaaa", Gen: 1, To: "laptop"}
+	other := Response{Snapshot: &Snapshot{Commit: strings.Repeat("a", 40), Base: strings.Repeat("b", 40), Ref: "refs/cflk/job-bbbbbbbbbb/snap/x"}}
+	if other.Expect(req) == nil {
+		t.Error("a ref of another Job was taken")
+	}
+	branch := Response{Snapshot: &Snapshot{Commit: strings.Repeat("a", 40), Base: strings.Repeat("b", 40), Ref: "refs/heads/main"}}
+	if branch.Expect(req) == nil {
+		t.Error("a branch was taken as a snapshot")
+	}
+}
