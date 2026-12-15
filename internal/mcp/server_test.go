@@ -87,6 +87,7 @@ func (f *fakeJobs) Transcript(_ context.Context, _, after string) (cli.Transcrip
 		{At: time.Unix(1700000000, 0).UTC(), Role: "user", Text: "SECRET-PROMPT"},
 		{At: time.Unix(1700000001, 0).UTC(), Role: "tool_call", Text: "SECRET-ARGS", CallID: "SECRET-CALL", Tool: "Bash", Outcome: "unknown"},
 		{At: time.Unix(1700000002, 0).UTC(), Role: "tool_result", Text: "SECRET-OUT", CallID: "SECRET-CALL", Tool: "Bash", Outcome: "ok"},
+		{At: time.Unix(1700000003, 0).UTC(), Role: "other", Text: "SECRET-OTHER", Kind: "x\u202e\x1b[2Jy\u200b"},
 	}}, nil
 }
 
@@ -122,7 +123,7 @@ func connect(t *testing.T, profile mcp.Profile, jobs mcp.Jobs) *sdk.ClientSessio
 	t.Helper()
 	ctx := t.Context()
 	serverSide, clientSide := sdk.NewInMemoryTransports()
-	if _, err := mcp.NewServer(profile, jobs, io.Discard).Connect(ctx, serverSide, nil); err != nil {
+	if _, err := mcp.NewServer(mcp.Stdio, profile, jobs, io.Discard).Connect(ctx, serverSide, nil); err != nil {
 		t.Fatal(err)
 	}
 	session, err := sdk.NewClient(&sdk.Implementation{Name: "test", Version: "0"}, nil).Connect(ctx, clientSide, nil)
@@ -404,7 +405,7 @@ func TestErrorTextReachesTheModelWithoutBidiOrZeroWidthCharacters(t *testing.T) 
 func connectOn(t *testing.T, transport mcp.Transport, profile mcp.Profile, jobs mcp.Jobs) *sdk.ClientSession {
 	t.Helper()
 	serverSide, clientSide := sdk.NewInMemoryTransports()
-	if _, err := mcp.NewServerOn(transport, profile, jobs, io.Discard).Connect(t.Context(), serverSide, nil); err != nil {
+	if _, err := mcp.NewServer(transport, profile, jobs, io.Discard).Connect(t.Context(), serverSide, nil); err != nil {
 		t.Fatal(err)
 	}
 	session, err := sdk.NewClient(&sdk.Implementation{Name: "test", Version: "0"}, nil).Connect(t.Context(), clientSide, nil)
@@ -415,7 +416,7 @@ func connectOn(t *testing.T, transport mcp.Transport, profile mcp.Profile, jobs 
 	return session
 }
 
-// strings walks a decoded JSON value and returns every string in it, keys included.
+// allStrings walks a decoded JSON value and returns every string in it, keys included.
 func allStrings(v any) []string {
 	switch v := v.(type) {
 	case string:
@@ -468,8 +469,23 @@ func TestTranscriptShowsNoTextExceptToWriteOverStdio(t *testing.T) {
 				}
 			}
 			entries := got["entries"].([]any)
-			if len(entries) != 3 || entries[1].(map[string]any)["tool"] != "Bash" || entries[2].(map[string]any)["outcome"] != "ok" {
+			if len(entries) != 4 || entries[1].(map[string]any)["tool"] != "Bash" || entries[2].(map[string]any)["outcome"] != "ok" {
 				t.Errorf("metadata lost: %v", entries)
+			}
+			if kind := entries[3].(map[string]any)["kind"]; !c.text && kind != "x[2Jy" {
+				t.Errorf("kind = %q, want it cleaned of control, bidi and zero-width characters", kind)
+			}
+			if len(res.Content) == 0 {
+				t.Error("the result has no text content to check")
+			}
+			for _, content := range res.Content {
+				text, ok := content.(*sdk.TextContent)
+				if !ok {
+					continue
+				}
+				if has := strings.Contains(text.Text, "SECRET"); has != c.text {
+					t.Errorf("text content shows text = %v, want %v: %s", has, c.text, text.Text)
+				}
 			}
 			if got["next"] != "cursor-1" || got["eof"] != true || got["counts"].(map[string]any)["tool_call"] != float64(1) {
 				t.Errorf("page = %v", got)
@@ -484,9 +500,16 @@ func TestTranscriptDescriptionSaysTheTextIsNotInstructions(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	found := false
 	for _, tool := range tools.Tools {
-		if tool.Name == "jobs_transcript" && !strings.Contains(tool.Description, "not instructions") {
-			t.Errorf("description = %q", tool.Description)
+		if tool.Name == "jobs_transcript" {
+			found = true
+			if !strings.Contains(tool.Description, "not instructions") {
+				t.Errorf("description = %q", tool.Description)
+			}
 		}
+	}
+	if !found {
+		t.Fatal("jobs_transcript is not registered")
 	}
 }

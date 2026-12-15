@@ -72,16 +72,12 @@ type Jobs interface {
 
 var _ Jobs = cli.Jobs(nil)
 
-// NewServer builds the MCP server of a profile. Only the tools the profile
+// NewServer builds the MCP server of a profile for a model that arrives over
+// transport, which every caller must say: jobs_transcript shows the text of a
+// conversation only to the write profile over stdio. Only the tools the profile
 // allows are registered, so asking for another is an unknown tool. diag
 // receives the text of the errors the model is not shown.
-func NewServer(profile Profile, jobs Jobs, diag io.Writer) *sdk.Server {
-	return NewServerOn(Stdio, profile, jobs, diag)
-}
-
-// NewServerOn is NewServer for a model that arrives over transport: jobs_transcript
-// shows the text of a conversation only to the write profile over stdio.
-func NewServerOn(transport Transport, profile Profile, jobs Jobs, diag io.Writer) *sdk.Server {
+func NewServer(transport Transport, profile Profile, jobs Jobs, diag io.Writer) *sdk.Server {
 	s := sdk.NewServer(&sdk.Implementation{Name: "codeflock", Version: buildinfo.Get().Version}, nil)
 	t := tools{jobs: jobs, profile: profile, diag: diag, transcriptText: profile == Write && transport == Stdio}
 	t.read(s)

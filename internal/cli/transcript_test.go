@@ -186,20 +186,28 @@ func TestAFailedPagePrintsNothingOfItAndNotSharedKeepsItsCode(t *testing.T) {
 }
 
 func follower(s *scripted, ticks *int, wait func(context.Context) error) *transcriptRun {
-	return &transcriptRun{jobs: s, id: "job-aaaaaaaaaa", out: &bytes.Buffer{}, notes: &bytes.Buffer{}, tools: map[string]string{}, wait: func(ctx context.Context) error {
+	return &transcriptRun{jobs: s, id: "job-aaaaaaaaaa", following: true, out: &bytes.Buffer{}, notes: &bytes.Buffer{}, tools: map[string]string{}, wait: func(ctx context.Context) error {
 		*ticks++
 		return wait(ctx)
 	}}
 }
 
+// seen is a page as the owner served it with the Job in state, on peer, in gen.
+func seen(state, peer string, gen int, p func() (TranscriptPage, error)) func() (TranscriptPage, error) {
+	return func() (TranscriptPage, error) {
+		page, err := p()
+		page.Job = JobView{State: state, Peer: peer, Gen: gen}
+		return page, err
+	}
+}
+
 func TestFollowAsksAgainFromNextWhileRunningAndStopsWhenTheJobEnds(t *testing.T) {
 	s := &scripted{
 		fakeJobs: &fakeJobs{},
-		states:   []JobView{{State: "running"}, {State: "waiting"}, {State: "done"}},
 		pages: []func() (TranscriptPage, error){
-			page("c1", true, entry("user", "uno")),
-			page("c1", true), // nothing new
-			page("c2", true, entry("assistant", "dos")),
+			seen("running", "laptop", 1, page("c1", true, entry("user", "uno"))),
+			seen("waiting", "laptop", 1, page("c1", true)), // nothing new
+			seen("done", "laptop", 1, page("c2", true, entry("assistant", "dos"))),
 		},
 	}
 	ticks := 0
@@ -215,48 +223,96 @@ func TestFollowAsksAgainFromNextWhileRunningAndStopsWhenTheJobEnds(t *testing.T)
 	}
 }
 
-func TestFollowStopsOnAMovedJobSayingWhere(t *testing.T) {
+func TestFollowStopsWhenTheJobAnswersFromAnotherPeerSayingWhereAndShowsNothingOfIt(t *testing.T) {
 	s := &scripted{
 		fakeJobs: &fakeJobs{},
-		states:   []JobView{{State: "running"}, {State: "moved", MovedTo: "mini"}},
-		pages:    []func() (TranscriptPage, error){page("c1", true, entry("user", "uno"))},
+		pages: []func() (TranscriptPage, error){
+			seen("running", "laptop", 1, page("c1", true, entry("user", "uno"))),
+			seen("running", "mini", 2, page("c9", true, entry("user", "again"))),
+		},
 	}
 	ticks := 0
 	r := follower(s, &ticks, func(context.Context) error { return nil })
 	if err := r.follow(t.Context()); err != nil {
 		t.Fatal(err)
 	}
-	if notes := r.notes.(*bytes.Buffer).String(); !strings.Contains(notes, "moved to mini") || !strings.Contains(notes, "cflk transcript --follow job-aaaaaaaaaa") {
+	notes := r.notes.(*bytes.Buffer).String()
+	if !strings.Contains(notes, "moved to mini") || !strings.Contains(notes, "cflk transcript --follow job-aaaaaaaaaa") {
 		t.Errorf("notes = %q", notes)
 	}
-	if len(s.afters) != 1 {
-		t.Errorf("asked %d pages after the move", len(s.afters))
+	if out := r.out.(*bytes.Buffer).String(); strings.Contains(out, "again") || strings.Count(out, "uno") != 1 {
+		t.Errorf("out = %q", out)
 	}
 }
 
-func TestFollowEndsQuietlyOnCtrlC(t *testing.T) {
+func TestFollowStopsWhileTheJobIsMoving(t *testing.T) {
 	s := &scripted{
 		fakeJobs: &fakeJobs{},
-		states:   []JobView{{State: "running"}},
-		pages:    []func() (TranscriptPage, error){page("c1", true, entry("user", "uno"))},
+		pages: []func() (TranscriptPage, error){
+			seen("running", "laptop", 1, page("c1", true, entry("user", "uno"))),
+			seen("moving", "laptop", 1, page("c1", true)),
+		},
 	}
-	ctx, cancel := context.WithCancel(t.Context())
 	ticks := 0
-	r := follower(s, &ticks, func(ctx context.Context) error { cancel(); return ctx.Err() })
-	if err := r.follow(ctx); err != nil {
-		t.Errorf("err = %v", err)
+	r := follower(s, &ticks, func(context.Context) error { return nil })
+	if err := r.follow(t.Context()); err != nil {
+		t.Fatal(err)
 	}
+	if notes := r.notes.(*bytes.Buffer).String(); !strings.Contains(notes, "is moving") {
+		t.Errorf("notes = %q", notes)
+	}
+}
+
+func TestFollowEndsQuietlyOnCtrlCWhereverItComes(t *testing.T) {
+	running := func() func() (TranscriptPage, error) {
+		return seen("running", "laptop", 1, page("c1", true, entry("user", "uno")))
+	}
+	t.Run("while waiting", func(t *testing.T) {
+		s := &scripted{fakeJobs: &fakeJobs{}, pages: []func() (TranscriptPage, error){running()}}
+		ctx, cancel := context.WithCancel(t.Context())
+		r := follower(s, new(int), func(ctx context.Context) error { cancel(); return ctx.Err() })
+		if err := r.follow(ctx); err != nil {
+			t.Errorf("err = %v", err)
+		}
+	})
+	t.Run("during a page request", func(t *testing.T) {
+		s := &scripted{fakeJobs: &fakeJobs{}, pages: []func() (TranscriptPage, error){running(), failing(context.Canceled)}}
+		ctx, cancel := context.WithCancel(t.Context())
+		r := follower(s, new(int), func(context.Context) error { cancel(); return nil })
+		if err := r.follow(ctx); err != nil {
+			t.Errorf("err = %v", err)
+		}
+	})
+	t.Run("without being cancelled the same error is one", func(t *testing.T) {
+		s := &scripted{fakeJobs: &fakeJobs{}, pages: []func() (TranscriptPage, error){failing(context.Canceled)}}
+		if err := follower(s, new(int), nil).follow(t.Context()); err == nil {
+			t.Error("an error that is not Ctrl-C ended the run quietly")
+		}
+	})
 }
 
 func TestFollowShowsWhatTheJobWroteBeforeItStopped(t *testing.T) {
 	s := &scripted{
 		fakeJobs: &fakeJobs{},
-		states:   []JobView{{State: "stopped"}},
-		pages:    []func() (TranscriptPage, error){page("c1", true, entry("user", "last words"))},
+		pages:    []func() (TranscriptPage, error){seen("stopped", "laptop", 1, page("c1", true, entry("user", "last words")))},
 	}
 	ticks := 0
 	r := follower(s, &ticks, func(context.Context) error { return nil })
 	if err := r.follow(t.Context()); err != nil || ticks != 0 || !strings.Contains(r.out.(*bytes.Buffer).String(), "last words") {
 		t.Errorf("err %v, ticks %d, out %q", err, ticks, r.out)
+	}
+}
+
+func TestAResetStartsTheToolCountOverSoCallsWithoutIdAreNotCountedTwice(t *testing.T) {
+	call := TranscriptEntry{Role: "tool_call", Tool: "Bash", Outcome: "ok"} // no call_id
+	s := &scripted{fakeJobs: &fakeJobs{}, pages: []func() (TranscriptPage, error){
+		page("c1", false, call),
+		failing(reset()),
+		page("c", true, call),
+	}}
+	_, out, errOut := runWith(Options{Jobs: s}, "transcript", "--tools", "--json", "job-aaaaaaaaaa")
+	var got ToolReport
+	if err := json.Unmarshal([]byte(out), &got); err != nil || len(got.Tools) != 1 || got.Tools[0].OK != 1 {
+		t.Errorf("report = %+v, %v (%s)", got, err, errOut)
 	}
 }

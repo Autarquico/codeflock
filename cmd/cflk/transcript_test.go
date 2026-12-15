@@ -9,7 +9,9 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 
 	"github.com/Autarquico/codeflock/internal/cli"
 	"github.com/Autarquico/codeflock/internal/domain"
@@ -408,5 +410,54 @@ func TestCflkTranscriptOverTheFleetPrintsTheConversationAndRefusesAnOwnerThatDoe
 	n.shareTranscripts(t, "laptop", true)
 	if code, out, errOut = run("mini", "--tools", "--json", v.ID); code != 0 || !strings.Contains(out, `"tool":"Bash","ok":0,"error":1,"unknown":0`) {
 		t.Errorf("another peer that shares: code %d, %q, %q", code, out, errOut)
+	}
+}
+
+// lockedBuffer is an output the test reads while the command still writes it.
+type lockedBuffer struct {
+	mu  sync.Mutex
+	buf bytes.Buffer
+}
+
+func (b *lockedBuffer) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.Write(p)
+}
+
+func (b *lockedBuffer) String() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.String()
+}
+
+func TestFollowStopsWhenTheJobMovesToAnotherPeerSayingWhereAndPrintsNothingTwice(t *testing.T) {
+	n := newMoveNet(t, []fakeharness.Step{neverEnds}, "laptop", "mini")
+	v := n.started(t, "laptop")
+	n.shareTranscripts(t, "laptop", true)
+	n.shareTranscripts(t, "mini", true)
+
+	var out, errOut lockedBuffer
+	code := make(chan int, 1)
+	go func() {
+		code <- cli.RunContextWith(t.Context(), cli.Options{Jobs: n.fleet("laptop")}, []string{"transcript", "--follow", v.ID}, strings.NewReader(""), &out, &errOut)
+	}()
+	eventually(t, "the first page is shown", func() bool { return strings.Contains(out.String(), secretPlan) })
+
+	mustMove(t, n.fleet("laptop"), cli.MoveRequest{ID: v.ID, To: "mini"})
+
+	select {
+	case c := <-code:
+		if c != 0 {
+			t.Errorf("exit %d: %s", c, errOut.String())
+		}
+	case <-time.After(15 * time.Second):
+		t.Fatal("--follow did not stop when the Job moved")
+	}
+	if notes := errOut.String(); !strings.Contains(notes, "moved to mini") || !strings.Contains(notes, "cflk transcript --follow "+v.ID) {
+		t.Errorf("notes = %q", notes)
+	}
+	if got := strings.Count(out.String(), secretPlan); got != 1 {
+		t.Errorf("the first entry was printed %d times:\n%s", got, out.String())
 	}
 }

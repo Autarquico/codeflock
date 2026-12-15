@@ -49,6 +49,9 @@ type TranscriptPage struct {
 	Entries []TranscriptEntry `json:"entries"`
 	Next    string            `json:"next"`
 	EOF     bool              `json:"eof"`
+	// Job is the Job as its owner had it when it served the page: --follow reads
+	// from it where the Job is and whether it moved, without asking again.
+	Job JobView `json:"-"`
 }
 
 // maxTranscriptResets is how many times a run starts over after its owner
@@ -73,6 +76,14 @@ type transcriptRun struct {
 	after string
 	// resets is how many times the cursor was refused.
 	resets int
+	// following is set by --follow: the pages are then also the way to see the Job.
+	following bool
+	// origin is the Job as the first page showed it; a page from another peer or
+	// generation means the Job moved.
+	origin *JobView
+	// state is the state the first page of this round showed.
+	state     string
+	stateSeen bool
 	// wait returns when it is time to ask again, or with the error that ends the run.
 	wait func(ctx context.Context) error
 }
@@ -98,7 +109,7 @@ func newTranscriptCmd(opts Options) *cobra.Command {
 				return domain.NewError(domain.CodeInvalidRequest, "--tools counts a whole conversation: it does not combine with --follow", nil)
 			}
 			r := &transcriptRun{
-				jobs: jobs, id: args[0], out: cmd.OutOrStdout(), notes: cmd.ErrOrStderr(), json: asJSON,
+				following: follow, jobs: jobs, id: args[0], out: cmd.OutOrStdout(), notes: cmd.ErrOrStderr(), json: asJSON,
 				tools: map[string]string{}, wait: waitInterval,
 			}
 			if tools {
@@ -147,9 +158,16 @@ func (r *transcriptRun) drain(ctx context.Context) error {
 			}
 			fmt.Fprintln(r.notes, "the transcript changed under the reading: starting over")
 			r.after = ""
+			clear(r.tools)
+			if r.tally != nil {
+				r.tally = newToolTally() // what was counted is counted again
+			}
 			continue
 		}
 		if err != nil {
+			return err
+		}
+		if err := r.watch(page.Job); err != nil {
 			return err
 		}
 		if err := r.show(page.Entries); err != nil {
@@ -162,28 +180,55 @@ func (r *transcriptRun) drain(ctx context.Context) error {
 	}
 }
 
-// follow drains the conversation and, while the Job runs or waits, asks again
-// from where it left. The state is read before each drain, so what the Job wrote
-// before it stopped is still shown. A moved Job ends the run with where it went.
+// errFollowEnded is how watch ends --follow without it being a failure.
+var errFollowEnded = errors.New("follow ended")
+
+// watch is what --follow learns from a page before showing it: the state of the
+// Job as the round began, and whether the Job left the peer and generation it was
+// first seen on, which is a move whatever state the new owner reports. A move
+// ends the run with where the Job went, and nothing of the new owner's
+// conversation is shown after what the old one gave.
+func (r *transcriptRun) watch(v JobView) error {
+	if !r.following {
+		return nil
+	}
+	if !r.stateSeen {
+		r.state, r.stateSeen = v.State, true
+	}
+	switch {
+	case r.origin == nil:
+		r.origin = &v
+	case v.Peer != r.origin.Peer || v.Gen != r.origin.Gen:
+		fmt.Fprintf(r.notes, "%s moved to %s: follow it there with `cflk transcript --follow %s`\n", printable(r.id), printable(v.Peer), printable(r.id))
+		return errFollowEnded
+	}
+	if v.State == "moving" || v.State == "moved" {
+		fmt.Fprintf(r.notes, "%s is moving to another peer: follow it there with `cflk transcript --follow %s` once it lands\n", printable(r.id), printable(r.id))
+		return errFollowEnded
+	}
+	return nil
+}
+
+// follow drains the conversation and, while the Job runs, waits or is stopping,
+// asks again from where it left. The state is the one the first page of each
+// round showed, so what the Job wrote before it stopped is still shown. Ctrl-C,
+// whenever it comes, ends the command and not the Job.
 func (r *transcriptRun) follow(ctx context.Context) error {
 	for {
-		v, err := r.jobs.Show(ctx, r.id)
-		if err != nil {
-			return err
-		}
-		if v.State == "moved" {
-			fmt.Fprintf(r.notes, "%s moved to %s: follow it there with `cflk transcript --follow %s`\n", printable(r.id), printable(v.MovedTo), printable(r.id))
+		r.stateSeen = false
+		err := r.drain(ctx)
+		switch {
+		case errors.Is(err, errFollowEnded) || ctx.Err() != nil:
 			return nil
-		}
-		if err := r.drain(ctx); err != nil {
+		case err != nil:
 			return err
 		}
-		if v.State != "running" && v.State != "waiting" {
+		if r.state != "running" && r.state != "waiting" && r.state != "stopping" {
 			return nil
 		}
 		if err := r.wait(ctx); err != nil {
 			if ctx.Err() != nil {
-				return nil // Ctrl-C ends the command; the Job is not touched
+				return nil
 			}
 			return err
 		}

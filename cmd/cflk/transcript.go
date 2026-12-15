@@ -105,23 +105,31 @@ func servePage(ctx context.Context, path, adapter, session, after string) (wire.
 // (none is the first), read from this peer's own files when the Job is here and
 // asked of its owner when it is not; the cursor is the one the last page gave.
 func (f *fleet) TranscriptPage(ctx context.Context, id, after string) (wire.Transcript, error) {
+	t, _, err := f.transcriptOf(ctx, id, after)
+	return t, err
+}
+
+// transcriptOf is TranscriptPage with the Job as its owner had it, from the one
+// locate the page costs.
+func (f *fleet) transcriptOf(ctx context.Context, id, after string) (wire.Transcript, cli.JobView, error) {
 	o, err := f.locate(ctx, id)
 	if err != nil {
-		return wire.Transcript{}, err
+		return wire.Transcript{}, cli.JobView{}, err
 	}
 	if o.peer == nil {
-		return f.local.transcript(ctx, o.view.ID, o.view.Gen, after)
+		t, err := f.local.transcript(ctx, o.view.ID, o.view.Gen, after)
+		return t, o.view, err
 	}
 	resp, _, err := f.callWith(ctx, o, wire.Request{Op: wire.OpTranscript, After: after}, nil)
 	if err != nil {
-		return wire.Transcript{}, err
+		return wire.Transcript{}, cli.JobView{}, err
 	}
-	return *resp.Transcript, nil
+	return *resp.Transcript, o.view, nil
 }
 
 // Transcript is TranscriptPage as the CLI and the MCP tools see it.
 func (f *fleet) Transcript(ctx context.Context, id, after string) (cli.TranscriptPage, error) {
-	t, err := f.TranscriptPage(ctx, id, after)
+	t, view, err := f.transcriptOf(ctx, id, after)
 	if err != nil {
 		return cli.TranscriptPage{}, err
 	}
@@ -129,5 +137,5 @@ func (f *fleet) Transcript(ctx context.Context, id, after string) (cli.Transcrip
 	for i, e := range t.Entries {
 		entries[i] = cli.TranscriptEntry(e)
 	}
-	return cli.TranscriptPage{Entries: entries, Next: t.Next, EOF: t.EOF}, nil
+	return cli.TranscriptPage{Entries: entries, Next: t.Next, EOF: t.EOF, Job: view}, nil
 }
