@@ -8,9 +8,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"strconv"
 	"strings"
-	"syscall"
 	"testing"
 	"time"
 
@@ -302,7 +300,7 @@ func TestAFinishIsNotBroughtPastItsEvalUnderWay(t *testing.T) {
 	defer cancel()
 	done := make(chan error, 1)
 	go func() {
-		_, err := n.fleet("laptop").Pull(ctx, cli.PullRequest{ID: v.ID, Finish: true, Eval: []string{"sleep", "30"}})
+		_, err := n.fleet("laptop").Pull(ctx, cli.PullRequest{ID: v.ID, Finish: true, Eval: []string{"sleep", "30"}, EvalTimeout: 5 * time.Second}) // the eval's own timeout ends it
 		done <- err
 	}()
 	var eid string
@@ -323,11 +321,6 @@ func TestAFinishIsNotBroughtPastItsEvalUnderWay(t *testing.T) {
 	requireCode(t, err, domain.CodeInProgress)
 	if refs := runGit(t, ".", "for-each-ref", "refs/heads/cflk/"+v.ID); refs != "" {
 		t.Fatalf("the branch came past the eval: %s", refs)
-	}
-	raw, _ := os.ReadFile(filepath.Join(minePeer(t, n, "mini").evalsDir(v.ID), eid, evalPIDFile)) //nolint:gosec // a test
-	pidText, _, _ := strings.Cut(string(raw), " ")
-	if pid, err := strconv.Atoi(pidText); err == nil && pid > 0 {
-		_ = syscall.Kill(-pid, syscall.SIGKILL) // the eval's group: not left to run out its 30s
 	}
 }
 
