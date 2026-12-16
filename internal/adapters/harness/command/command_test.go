@@ -65,7 +65,7 @@ func TestItIsCalledCommandAndSupportsBothModesAndNoConfiguration(t *testing.T) {
 	if a.ID() != "command" || !caps.Supports(domain.ModeHeadless) || !caps.Supports(domain.ModeInteractive) {
 		t.Errorf("%s %v", a.ID(), caps.Modes)
 	}
-	if caps.Resume || caps.NativeCheckpoint || caps.NeedsInputSignal || caps.StructuredInput || caps.UsageEvents || caps.ModelSelection || caps.ConfigIsolation {
+	if caps.Resume || caps.NativeCheckpoint || caps.NeedsInputSignal || caps.StructuredInput || caps.ModelSelection || caps.ConfigIsolation {
 		t.Errorf("it declares more than its modes: %+v", caps)
 	}
 }
@@ -90,9 +90,8 @@ func TestWhatItDoesNotDoIsUnsupported(t *testing.T) {
 	_, apply := a.ApplyConfig(ctx, nil, harness.NativeSnapshot{}, harness.ApplyOptions{})
 	_, diff := a.DiffConfig(ctx, nil, harness.NativeSnapshot{})
 	_, checkpoint := a.Checkpoint(ctx, nil, h)
-	_, usage := a.CollectUsage(ctx, nil, h)
 	for name, err := range map[string]error{
-		"resume": resume, "snapshot": snapshot, "apply": apply, "diff": diff, "checkpoint": checkpoint, "usage": usage,
+		"resume": resume, "snapshot": snapshot, "apply": apply, "diff": diff, "checkpoint": checkpoint,
 		"stop": a.Stop(ctx, nil, h), "input": a.SendInput(ctx, nil, h, harness.Input{}),
 	} {
 		if !errors.Is(err, harness.ErrUnsupported) {

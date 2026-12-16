@@ -41,9 +41,11 @@ On the wire the tools are named with an underscore.
 | Tool | Command | In `read` |
 | --- | --- | --- |
 | `peers_list` | `cflk peers` | yes |
+| `peers_quota` | the `QUOTA` column of `cflk peers`, as `{peers: [{name, reachable, quota}]}` | yes |
 | `jobs_list` | `cflk ps` | yes |
 | `jobs_get` | `cflk show` | yes |
 | `jobs_screen` | `cflk screen` | yes |
+| `jobs_transcript` | `cflk transcript`, one page per call with `after` | yes, without text |
 | `jobs_attach` | `cflk attach` | yes, always read-only |
 | `jobs_run` | `cflk run` | no |
 | `jobs_send` | `cflk send` | no |
@@ -65,6 +67,7 @@ A typical turn: the model calls `jobs_list`, sees a Job `waiting`, reads `jobs_s
 - **Profiles are a local restriction on the model, not a security boundary.** They apply to `cflk mcp serve` on your machine. They do not limit the peers: every peer trusts every other one fully, and anyone who can run commands as you can just use `cflk`.
 - **There is no shell.** The server only runs the `cflk` operations above.
 - **`write` lets the model send input to agents**, which run with their permission prompts off. Choose `read` if you want the model to watch only.
+- **`jobs_transcript` shows text only with `write` over stdio.** In `read`, and in any profile over HTTP, entries carry roles, tool names, outcomes, times and counts, never what was said or read. Today the server only speaks stdio.
 - **`read` already shows the screen of Jobs** through `jobs_screen`. Do not give it to a model that should not see what your Jobs print.
 
 ## What is tested, and what is not

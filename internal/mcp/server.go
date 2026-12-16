@@ -41,6 +41,16 @@ func ParseProfile(s string) (Profile, error) {
 		fmt.Sprintf("unknown profile %q: use read or write", s), nil)
 }
 
+// Transport is how the model reaches the server. What a conversation shows
+// depends on it: only a model on this machine's stdio may read its text.
+type Transport string
+
+// The transports of the server.
+const (
+	Stdio Transport = "stdio"
+	HTTP  Transport = "http"
+)
+
 // Jobs is what the tools use of a peer: the use cases of the CLI, which
 // cli.Jobs implements.
 type Jobs interface {
@@ -49,9 +59,11 @@ type Jobs interface {
 	Peers(ctx context.Context) ([]cli.PeerView, error)
 	Diff(ctx context.Context, req cli.DiffRequest) (cli.DiffResult, error)
 	Show(ctx context.Context, id string) (cli.JobView, error)
+	ShowUsage(ctx context.Context, id string) (cli.JobWithUsage, error)
 	Stop(ctx context.Context, id string) (cli.JobView, error)
 	Resume(ctx context.Context, id string) (cli.JobView, error)
 	Screen(ctx context.Context, id string) (string, error)
+	Transcript(ctx context.Context, id, after string) (cli.TranscriptPage, error)
 	Send(ctx context.Context, id, text string) (cli.JobView, error)
 	Move(ctx context.Context, req cli.MoveRequest) (cli.JobView, error)
 	Pull(ctx context.Context, req cli.PullRequest) (cli.JobView, error)
@@ -65,15 +77,18 @@ type Jobs interface {
 
 var _ Jobs = cli.Jobs(nil)
 
-// NewServer builds the MCP server of a profile. Only the tools the profile
+// NewServer builds the MCP server of a profile for a model that arrives over
+// transport, which every caller must say: jobs_transcript shows the text of a
+// conversation only to the write profile over stdio. Only the tools the profile
 // allows are registered, so asking for another is an unknown tool. diag
 // receives the text of the errors the model is not shown.
-func NewServer(profile Profile, jobs Jobs, diag io.Writer) *sdk.Server {
-	return newServer(tools{jobs: jobs, profile: profile, diag: diag})
+func NewServer(transport Transport, profile Profile, jobs Jobs, diag io.Writer) *sdk.Server {
+	return newServer(tools{jobs: jobs, profile: profile, diag: diag, transcriptText: profile == Write && transport == Stdio})
 }
 
 // NewRemoteServer is NewServer for a client on another machine (ServeHTTP):
-// without jobs_attach, and with a line in diag for every call.
+// without jobs_attach, without the text of transcripts, and with a line in
+// diag for every call.
 func NewRemoteServer(profile Profile, jobs Jobs, diag io.Writer) *sdk.Server {
 	return newServer(tools{jobs: jobs, profile: profile, diag: diag, remote: true})
 }

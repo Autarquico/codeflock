@@ -76,6 +76,15 @@ peers = ["mac-mini.local", "omarch01"]
 "mac-mini.local" = "bin/cflk"
 ```
 
+A peer serves the conversation of its Jobs (what the agent said and did, one page at a time) to other peers only if its own config says so; by default it does not, and the others get `CF_TRANSCRIPT_NOT_SHARED`. Reading a Job that runs on the machine you type on never needs it.
+
+```toml
+[transcript]
+share = true
+```
+
+A conversation can hold secrets the agent read or wrote. The peer redacts what it can know (words with an `@`, URLs with a query or fragment) before anything leaves, but it does not know your tokens or keys: share only with machines you trust to read your sessions.
+
 On the peer, `cflk peer` adds the `PATH` of your login shell and the usual directories (`~/.local/bin`, Homebrew, mise) to its own, so `tmux`, `git`, `claude` and `codex` are found as in your terminal. Check it from here:
 
 ```sh

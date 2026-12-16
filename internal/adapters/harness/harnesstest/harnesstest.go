@@ -73,15 +73,12 @@ type Fixture struct {
 	// structured stdout.
 	EventsFile string
 	// Recorded writes the output of a Run to h.OutputPath, and to
-	// h.EventsPath when it is set: the source of Events, CollectUsage and
+	// h.EventsPath when it is set: the source of Events and
 	// Checkpoint.
 	Recorded func(t *testing.T, h harness.Handle)
 	// ExpectEvents are the events of Recorded, in order, as the adapter's
 	// capabilities let them through.
 	ExpectEvents []harness.Event
-	// ExpectUsage is the usage of Recorded. Under UsageEvents it has at least
-	// one unknown (nil) field, one known zero and one known non-zero.
-	ExpectUsage []harness.UsageEvent
 	// ResumeFrom are checkpoints of the harness Resume is checked with,
 	// besides that of Recorded under NativeCheckpoint. With Resume there
 	// must be two different ones in all, and each must give its own Launch.
@@ -117,7 +114,6 @@ var checks = []struct {
 	{"checkpoint", checkCheckpoint},
 	{"resume", checkResume},
 	{"input", checkInput},
-	{"usage", checkUsage},
 	{"events", checkEvents},
 	{"events-cancel", checkEventsCancel},
 }

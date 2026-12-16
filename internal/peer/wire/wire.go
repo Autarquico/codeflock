@@ -17,10 +17,12 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/Autarquico/codeflock/internal/adapters/harness"
 	"github.com/Autarquico/codeflock/internal/domain"
 	"github.com/Autarquico/codeflock/internal/peer/job"
+	"github.com/Autarquico/codeflock/internal/peer/sessions/transcript"
 )
 
 // MaxHeader is the longest header line, newline excluded.
@@ -65,6 +67,12 @@ const (
 	OpShow   Op = "show"
 	OpRun    Op = "run"
 	OpScreen Op = "screen"
+	// OpUsage asks the owner of a Job for the tokens its session spent.
+	OpUsage Op = "usage"
+	// OpTranscript asks the owner of a Job, if it shares its transcripts, for one page of its conversation.
+	OpTranscript Op = "transcript"
+	// OpQuota asks a peer for the quota of its harnesses, as their files last said.
+	OpQuota  Op = "quota"
 	OpSend   Op = "send"
 	OpStop   Op = "stop"
 	OpResume Op = "resume"
@@ -152,6 +160,9 @@ type Request struct {
 	Eval string `json:"eval,omitempty"`
 	// ForkID is the id of the Job a fork-session makes.
 	ForkID string `json:"fork_id,omitempty"`
+	// After is the cursor of the last page of a transcript the sender has, as the
+	// owner gave it; absent, the page is the first.
+	After string `json:"after,omitempty"`
 	// Size is the length of the body that follows: the prompt of a run, the text
 	// of a send, the session archive of a prepare.
 	Size int64 `json:"size,omitempty"`
@@ -184,18 +195,23 @@ type shape struct {
 	fork bool
 	// forkID: the id of the Job a fork makes is required.
 	forkID bool
+	// after: the cursor of a transcript is allowed.
+	after bool
 }
 
 var shapes = map[Op]shape{
-	OpHello:  {},
-	OpPS:     {},
-	OpShow:   {job: true, gen: true},
-	OpStop:   {job: true, gen: true},
-	OpResume: {job: true, gen: true, force: true},
-	OpScreen: {job: true, gen: true},
-	OpSend:   {job: true, gen: true, body: true},
-	OpRun:    {job: true, run: true, repo: true, body: true, fork: true},
-	OpMirror: {repo: true},
+	OpHello:      {},
+	OpPS:         {},
+	OpShow:       {job: true, gen: true},
+	OpStop:       {job: true, gen: true},
+	OpResume:     {job: true, gen: true, force: true},
+	OpScreen:     {job: true, gen: true},
+	OpUsage:      {job: true, gen: true, genRequired: true},
+	OpTranscript: {job: true, gen: true, genRequired: true, after: true},
+	OpQuota:      {},
+	OpSend:       {job: true, gen: true, body: true},
+	OpRun:        {job: true, run: true, repo: true, body: true, fork: true},
+	OpMirror:     {repo: true},
 
 	OpMove:      {job: true, gen: true, genRequired: true, to: true},
 	OpMoveRetry: {job: true, gen: true, genRequired: true},
@@ -257,7 +273,7 @@ func (r Request) checkPresent(keys map[string]bool) error {
 	for key, allowed := range map[string]bool{
 		"job": sh.job, "gen": sh.gen, "repo": sh.repo, "size": sh.body,
 		"harness": sh.run, "commit": sh.run, "created_by": sh.run,
-		"to": sh.to, "transfer": sh.transfer, "history": sh.history, "force": sh.force, "finish": sh.finish,
+		"to": sh.to, "transfer": sh.transfer, "history": sh.history, "force": sh.force, "finish": sh.finish, "after": sh.after,
 		"created_at": sh.history, "base": sh.history, "release": sh.release, "eval": sh.eval,
 		"fork_id": sh.forkID, "forked_from": sh.fork,
 	} {
@@ -297,6 +313,10 @@ func (r Request) Validate() error {
 		return protocolf("op %s: size %d is not between 1 and %d", r.Op, r.Size, sh.bodyLimit())
 	case !sh.body && r.Size != 0:
 		return protocolf("op %s takes no body", r.Op)
+	case r.After != "" && !sh.after:
+		return protocolf("op %s takes no cursor", r.Op)
+	case r.After != "" && !validCursorText(r.After):
+		return protocolf("the cursor is not valid")
 	}
 	if sh.run {
 		if !harnessPattern.MatchString(r.Harness) || !ValidCommit(r.Commit) || !ValidName(r.CreatedBy) {
@@ -628,6 +648,13 @@ type Response struct {
 	// Eval is the answer of eval and eval-show; the body of an eval-show is
 	// the end of its log.
 	Eval *Eval `json:"eval,omitempty"`
+	// Usage is the answer of usage.
+	Usage *Usage `json:"usage,omitempty"`
+	// Transcript is the answer of transcript: its entries are the body, which
+	// WriteResponse writes from them and ReadResponse reads into them.
+	Transcript *Transcript `json:"transcript,omitempty"`
+	// Quota is the answer of quota.
+	Quota *Quota `json:"quota,omitempty"`
 	// Listing says the body is the list of Jobs (a ps), which WriteResponse
 	// writes from Jobs and ReadResponse reads into it. An empty list is a
 	// non-nil empty Jobs.
@@ -655,14 +682,14 @@ func (r Response) Validate() error {
 	if r.Listing {
 		limit = MaxListBody
 	}
-	if r.Size < 0 || r.Size > limit || (r.Listing && r.Size == 0) {
+	if r.Size < 0 || r.Size > limit || ((r.Listing || r.Transcript != nil) && r.Size == 0) {
 		return protocolf("response size %d is not valid", r.Size)
 	}
 	if len(r.Jobs) > MaxListedJobs {
 		return protocolf("%d Jobs in one listing", len(r.Jobs))
 	}
 	results := 0
-	for _, present := range []bool{r.Hello != nil, r.Job != nil, r.Listing || r.Jobs != nil, r.Mirror != "", r.Transfer != nil, r.Finish != nil, r.Upgrade != nil, r.Snapshot != nil, r.Eval != nil} {
+	for _, present := range []bool{r.Hello != nil, r.Job != nil, r.Listing || r.Jobs != nil, r.Mirror != "", r.Transfer != nil, r.Finish != nil, r.Upgrade != nil, r.Snapshot != nil, r.Eval != nil, r.Usage != nil, r.Transcript != nil, r.Quota != nil} {
 		if present {
 			results++
 		}
@@ -714,6 +741,21 @@ func (r Response) Validate() error {
 			return err
 		}
 	}
+	if r.Usage != nil {
+		if err := r.Usage.Validate(); err != nil {
+			return err
+		}
+	}
+	if r.Quota != nil {
+		if err := r.Quota.Validate(); err != nil {
+			return err
+		}
+	}
+	if r.Transcript != nil {
+		if err := r.Transcript.Validate(); err != nil {
+			return err
+		}
+	}
 	for _, v := range r.Jobs {
 		if err := v.Validate(); err != nil {
 			return err
@@ -726,10 +768,10 @@ func (r Response) Validate() error {
 // gives, about the Job that was asked, and nothing else.
 func (r Response) Expect(req Request) error {
 	var ok bool
-	bare := r.Transfer == nil && r.Finish == nil && r.Upgrade == nil && r.Snapshot == nil && r.Eval == nil
+	bare := r.Transfer == nil && r.Finish == nil && r.Upgrade == nil && r.Snapshot == nil && r.Eval == nil && r.Usage == nil && r.Quota == nil && r.Transcript == nil
 	switch req.Op {
 	case OpUpgrade:
-		ok = r.Upgrade != nil && r.Hello == nil && r.Job == nil && !r.Listing && r.Mirror == "" && r.Size == 0 && r.Transfer == nil && r.Finish == nil && r.Snapshot == nil && r.Eval == nil
+		ok = r.Upgrade != nil && r.Hello == nil && r.Job == nil && !r.Listing && r.Mirror == "" && r.Size == 0 && r.Transfer == nil && r.Finish == nil && r.Snapshot == nil && r.Eval == nil && r.Usage == nil && r.Quota == nil && r.Transcript == nil
 	case OpHello:
 		ok = r.Hello != nil && r.Job == nil && !r.Listing && r.Mirror == "" && r.Size == 0 && bare
 	case OpPS:
@@ -745,16 +787,23 @@ func (r Response) Expect(req Request) error {
 	case OpMirror:
 		ok = r.Mirror != "" && r.Hello == nil && r.Job == nil && !r.Listing && r.Size == 0 && bare
 	case OpFinish:
-		ok = r.Finish != nil && r.Hello == nil && r.Job == nil && !r.Listing && r.Mirror == "" && r.Size == 0 && r.Transfer == nil && r.Upgrade == nil && r.Snapshot == nil && r.Eval == nil
+		ok = r.Finish != nil && r.Hello == nil && r.Job == nil && !r.Listing && r.Mirror == "" && r.Size == 0 && r.Transfer == nil && r.Upgrade == nil && r.Snapshot == nil && r.Eval == nil && r.Usage == nil && r.Quota == nil && r.Transcript == nil
 	case OpEval:
-		ok = r.Eval != nil && r.Size == 0 && r.Snapshot == nil && r.Finish == nil && r.Hello == nil && r.Job == nil && !r.Listing && r.Mirror == "" && r.Transfer == nil && r.Upgrade == nil
+		ok = r.Eval != nil && r.Size == 0 && r.Snapshot == nil && r.Finish == nil && r.Hello == nil && r.Job == nil && !r.Listing && r.Mirror == "" && r.Transfer == nil && r.Upgrade == nil && r.Usage == nil && r.Quota == nil && r.Transcript == nil
 	case OpEvalShow:
-		ok = r.Eval != nil && (req.Eval == "" || r.Eval.ID == req.Eval) && r.Snapshot == nil && r.Finish == nil && r.Hello == nil && r.Job == nil && !r.Listing && r.Mirror == "" && r.Transfer == nil && r.Upgrade == nil
+		ok = r.Eval != nil && (req.Eval == "" || r.Eval.ID == req.Eval) && r.Snapshot == nil && r.Finish == nil && r.Hello == nil && r.Job == nil && !r.Listing && r.Mirror == "" && r.Transfer == nil && r.Upgrade == nil && r.Usage == nil && r.Quota == nil && r.Transcript == nil
 	case OpSnapshot:
-		ok = r.Snapshot != nil && strings.HasPrefix(r.Snapshot.Ref, "refs/cflk/"+req.Job+"/snap/") && r.Finish == nil && r.Hello == nil && r.Job == nil && !r.Listing && r.Mirror == "" && r.Size == 0 && r.Transfer == nil && r.Upgrade == nil && r.Eval == nil
+		ok = r.Snapshot != nil && strings.HasPrefix(r.Snapshot.Ref, "refs/cflk/"+req.Job+"/snap/") && r.Finish == nil && r.Hello == nil && r.Job == nil && !r.Listing && r.Mirror == "" && r.Size == 0 && r.Transfer == nil && r.Upgrade == nil && r.Eval == nil && r.Usage == nil && r.Quota == nil && r.Transcript == nil
 	case OpPrepare, OpAbortTransfer:
 		ok = r.Transfer != nil && r.Transfer.ID == req.Transfer && r.Transfer.Gen == req.Gen &&
-			r.Hello == nil && r.Job == nil && !r.Listing && r.Mirror == "" && r.Size == 0 && r.Finish == nil && r.Upgrade == nil && r.Snapshot == nil && r.Eval == nil
+			r.Hello == nil && r.Job == nil && !r.Listing && r.Mirror == "" && r.Size == 0 && r.Finish == nil && r.Upgrade == nil && r.Snapshot == nil && r.Eval == nil && r.Usage == nil && r.Quota == nil && r.Transcript == nil
+	case OpUsage:
+		ok = r.Usage != nil && r.Hello == nil && r.Job == nil && !r.Listing && r.Mirror == "" && r.Size == 0 && r.Transfer == nil && r.Finish == nil && r.Quota == nil && r.Transcript == nil && r.Upgrade == nil && r.Snapshot == nil && r.Eval == nil
+	case OpTranscript:
+		ok = r.Transcript != nil && r.Hello == nil && r.Job == nil && !r.Listing && r.Mirror == "" && r.Transfer == nil && r.Finish == nil && r.Usage == nil && r.Quota == nil && r.Upgrade == nil && r.Snapshot == nil && r.Eval == nil &&
+			r.Transcript.advances(req.After)
+	case OpQuota:
+		ok = r.Quota != nil && r.Hello == nil && r.Job == nil && !r.Listing && r.Mirror == "" && r.Size == 0 && r.Transfer == nil && r.Finish == nil && r.Usage == nil && r.Transcript == nil && r.Upgrade == nil && r.Snapshot == nil && r.Eval == nil
 	}
 	if !ok {
 		return protocolf("the answer is not the one op %s asks for", req.Op)
@@ -1007,10 +1056,20 @@ func ReadResponse(r io.Reader) (Response, []byte, error) {
 	if err := resp.Validate(); err != nil {
 		return Response{}, nil, err
 	}
-	if resp.Listing {
+	switch {
+	case resp.Listing:
 		if resp.Jobs, err = decodeJobs(body); err != nil {
 			return Response{}, nil, err
 		}
+	case resp.Transcript != nil:
+		if resp.Transcript.Entries, err = decodeEntries(body); err != nil {
+			return Response{}, nil, err
+		}
+		if err := resp.Transcript.checkNotEmpty(); err != nil {
+			return Response{}, nil, err
+		}
+	}
+	if resp.Listing || resp.Transcript != nil {
 		if err := resp.Validate(); err != nil {
 			return Response{}, nil, err
 		}
@@ -1057,6 +1116,189 @@ func WriteResponse(w io.Writer, resp Response, body []byte) error {
 		}
 		resp.Listing, body = true, list
 	}
+	if resp.Transcript != nil {
+		if len(body) > 0 {
+			return protocolf("a transcript with a body of its own")
+		}
+		if err := resp.Transcript.checkNotEmpty(); err != nil {
+			return err
+		}
+		entries := resp.Transcript.Entries
+		if entries == nil {
+			entries = []transcript.Entry{}
+		}
+		page, err := json.Marshal(entries)
+		if err != nil {
+			return err
+		}
+		if len(page) > MaxBody {
+			return protocolf("transcript page of %d bytes", len(page))
+		}
+		body = page
+	}
 	resp.Size = int64(len(body))
 	return WriteFrame(w, resp, body)
+}
+
+// Usage is what the owner of a Job says its session spent: by model, when
+// Status is UsageOK; with why not when it is UsageNotObservable. A figure the
+// harness did not write is absent, never 0.
+type Usage struct {
+	Status string       `json:"status"`
+	Reason string       `json:"reason,omitempty"`
+	Models []UsageModel `json:"models,omitempty"`
+}
+
+// UsageModel is what a session spent with one model.
+type UsageModel struct {
+	Model      string `json:"model"`
+	Input      *int64 `json:"input,omitempty"`
+	Output     *int64 `json:"output,omitempty"`
+	CacheRead  *int64 `json:"cache_read,omitempty"`
+	CacheWrite *int64 `json:"cache_write,omitempty"`
+}
+
+// The statuses of a usage.
+const (
+	UsageOK            = "ok"
+	UsageNotObservable = "not_observable"
+)
+
+// Bounds of a usage: a peer's figures and names are printed, never interpreted.
+const (
+	MaxUsageModels = 16
+	maxUsageReason = 256
+)
+
+var modelPattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._:/@+-]{0,127}$`)
+
+// Validate bounds what a peer says a session spent.
+func (u Usage) Validate() error {
+	switch {
+	case u.Status != UsageOK && u.Status != UsageNotObservable:
+		return protocolf("usage status %q", u.Status)
+	case u.Status == UsageNotObservable && len(u.Models) > 0:
+		return protocolf("a usage that is not observable has figures")
+	case len(u.Models) > MaxUsageModels:
+		return protocolf("a usage of %d models", len(u.Models))
+	case len(u.Reason) > maxUsageReason || !utf8.ValidString(u.Reason):
+		return protocolf("usage reason is not valid")
+	}
+	for _, m := range u.Models {
+		if !modelPattern.MatchString(m.Model) {
+			return protocolf("%q is not a model name", m.Model)
+		}
+		for _, n := range []*int64{m.Input, m.Output, m.CacheRead, m.CacheWrite} {
+			if n != nil && *n < 0 {
+				return protocolf("model %s has a negative figure", m.Model)
+			}
+		}
+	}
+	return nil
+}
+
+// Quota is what a peer says the quota of its harnesses was when they last wrote
+// it: one entry per harness it has.
+type Quota struct {
+	Harnesses []HarnessQuota `json:"harnesses"`
+}
+
+// HarnessQuota is the quota of one harness: windows and when they were observed
+// when Status is QuotaOK; why not when it is not.
+type HarnessQuota struct {
+	Harness string `json:"harness"`
+	Status  string `json:"status"`
+	Reason  string `json:"reason,omitempty"`
+	// Source is where the figures come from: the files of the harness.
+	Source     string        `json:"source"`
+	Windows    []QuotaWindow `json:"windows,omitempty"`
+	ObservedAt string        `json:"observed_at,omitempty"`
+}
+
+// QuotaWindow is how full one window of a quota is. ResetsAt is RFC 3339; Clamped
+// says the file had more than 100 %.
+type QuotaWindow struct {
+	UsedPercent   float64 `json:"used_percent"`
+	WindowMinutes int     `json:"window_minutes"`
+	ResetsAt      string  `json:"resets_at,omitempty"`
+	Clamped       bool    `json:"clamped,omitempty"`
+}
+
+// The statuses of a quota, and where its figures come from.
+const (
+	QuotaOK            = "ok"
+	QuotaUnknown       = "unknown"
+	QuotaUnsupported   = "unsupported"
+	QuotaSourceHarness = "harness"
+)
+
+// Bounds of a quota: a peer's figures and texts are printed, never interpreted.
+const (
+	MaxQuotaHarnesses = 8
+	MaxQuotaWindows   = 4
+	maxQuotaReason    = 256
+	// maxWindowMinutes is a year.
+	maxWindowMinutes = 366 * 24 * 60
+)
+
+// Validate bounds what a peer says about its quota.
+func (q Quota) Validate() error {
+	if len(q.Harnesses) > MaxQuotaHarnesses {
+		return protocolf("a quota of %d harnesses", len(q.Harnesses))
+	}
+	for _, h := range q.Harnesses {
+		if err := h.validate(); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (h HarnessQuota) validate() error {
+	switch {
+	case !harnessPattern.MatchString(h.Harness):
+		return protocolf("quota: %q is not a harness name", h.Harness)
+	case h.Source != QuotaSourceHarness:
+		return protocolf("quota of %s: source %q", h.Harness, h.Source)
+	case len(h.Reason) > maxQuotaReason || !utf8.ValidString(h.Reason):
+		return protocolf("quota of %s: reason is not valid", h.Harness)
+	case len(h.Windows) > MaxQuotaWindows:
+		return protocolf("quota of %s: %d windows", h.Harness, len(h.Windows))
+	}
+	switch h.Status {
+	case QuotaOK:
+		if len(h.Windows) == 0 || h.ObservedAt == "" {
+			return protocolf("quota of %s: ok without windows or observed_at", h.Harness)
+		}
+	case QuotaUnknown, QuotaUnsupported:
+		if len(h.Windows) > 0 || h.Reason == "" {
+			return protocolf("quota of %s: %s with windows or without a reason", h.Harness, h.Status)
+		}
+	default:
+		return protocolf("quota of %s: status %q", h.Harness, h.Status)
+	}
+	if h.ObservedAt != "" {
+		if _, err := time.Parse(time.RFC3339, h.ObservedAt); err != nil {
+			return protocolf("quota of %s: observed_at is not RFC 3339", h.Harness)
+		}
+	}
+	for _, w := range h.Windows {
+		if err := w.validate(h.Harness); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (w QuotaWindow) validate(harness string) error {
+	// The negated comparison is also false for NaN.
+	if !(w.UsedPercent >= 0 && w.UsedPercent <= 100) || w.WindowMinutes <= 0 || w.WindowMinutes > maxWindowMinutes {
+		return protocolf("quota of %s: a window with %v %% over %d minutes", harness, w.UsedPercent, w.WindowMinutes)
+	}
+	if w.ResetsAt != "" {
+		if _, err := time.Parse(time.RFC3339, w.ResetsAt); err != nil {
+			return protocolf("quota of %s: resets_at is not RFC 3339", harness)
+		}
+	}
+	return nil
 }

@@ -53,7 +53,7 @@ func newMCPCommand(jobs cli.Jobs) *cobra.Command {
 			useLoginPath(cmd.Context()) // a client started from the desktop has a thinner PATH than the terminal's
 			if !overHTTP {
 				fmt.Fprintf(cmd.ErrOrStderr(), "cflk mcp: serving profile %s\n", p)
-				return mcp.Serve(cmd.Context(), mcp.NewServer(p, jobs, cmd.ErrOrStderr()), cmd.InOrStdin(), cmd.OutOrStdout())
+				return mcp.Serve(cmd.Context(), mcp.NewServer(mcp.Stdio, p, jobs, cmd.ErrOrStderr()), cmd.InOrStdin(), cmd.OutOrStdout())
 			}
 			token, err := mcpToken()
 			if err != nil {

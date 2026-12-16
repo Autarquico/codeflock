@@ -51,7 +51,7 @@ func (h testHost) Run(ctx context.Context, c harness.Cmd) (harness.CmdResult, er
 var allCaps = harness.Capabilities{
 	Modes:  []domain.Mode{domain.ModeHeadless, domain.ModeInteractive},
 	Resume: true, NativeCheckpoint: true, NeedsInputSignal: true, StructuredInput: true,
-	UsageEvents: true, ModelSelection: true, ConfigIsolation: true,
+	ModelSelection: true, ConfigIsolation: true,
 }
 
 // selfAdapter is an Adapter whose program is this test binary.
@@ -70,13 +70,12 @@ func TestAdapter_WithEverythingFalseDelegatesToUnsupported(t *testing.T) {
 		value any
 		err   error
 	}{
-		"Start":        pair(a.Start(ctx, host, run)),
-		"Resume":       pair(a.Resume(ctx, host, run, harness.Checkpoint{Harness: "fake", Format: fakeharness.CheckpointFormat, Data: []byte("s")})),
-		"Install":      pair(a.Install(ctx, host, harness.InstallOptions{DryRun: true})),
-		"Checkpoint":   pair(a.Checkpoint(ctx, host, h)),
-		"Stop":         {nil, a.Stop(ctx, host, h)},
-		"SendInput":    {nil, a.SendInput(ctx, host, h, harness.Input{Text: "x"})},
-		"CollectUsage": pair(a.CollectUsage(ctx, host, h)),
+		"Start":      pair(a.Start(ctx, host, run)),
+		"Resume":     pair(a.Resume(ctx, host, run, harness.Checkpoint{Harness: "fake", Format: fakeharness.CheckpointFormat, Data: []byte("s")})),
+		"Install":    pair(a.Install(ctx, host, harness.InstallOptions{DryRun: true})),
+		"Checkpoint": pair(a.Checkpoint(ctx, host, h)),
+		"Stop":       {nil, a.Stop(ctx, host, h)},
+		"SendInput":  {nil, a.SendInput(ctx, host, h, harness.Input{Text: "x"})},
 		"ApplyConfig TargetRun": pair(a.ApplyConfig(ctx, host, harness.NativeSnapshot{Harness: "fake", SchemaVersion: fakeharness.SchemaVersion},
 			harness.ApplyOptions{Target: harness.TargetRun{Dir: t.TempDir()}})),
 	} {
@@ -230,7 +229,6 @@ func TestAdapter_RunsTheProgramItLaunches(t *testing.T) {
 	recordPath := filepath.Join(runDir, "record.json")
 	scriptJSON := mustJSON(t, fakeharness.Script{Steps: []fakeharness.Step{
 		{Emit: &fakeharness.Line{Type: harness.EventSessionStarted, SessionID: "s1", Model: "m1"}},
-		{Emit: &fakeharness.Line{Type: harness.EventUsage, Usage: &fakeharness.Usage{InputTokens: ptr[int64](10), OutputTokens: ptr[int64](0)}}},
 		{Record: &fakeharness.Recorder{Path: recordPath}},
 		{Emit: &fakeharness.Line{Type: harness.EventResult, Result: &fakeharness.Result{Summary: "done"}}},
 	}})
@@ -273,13 +271,6 @@ func TestAdapter_RunsTheProgramItLaunches(t *testing.T) {
 	}
 
 	h := harness.Handle{RunID: run.RunID, Mode: run.Mode, RunDir: runDir, ConfigDir: cfg, OutputPath: run.OutputPath}
-	usage, err := a.CollectUsage(t.Context(), host, h)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(usage) != 1 || *usage[0].InputTokens != 10 || usage[0].OutputTokens == nil || *usage[0].OutputTokens != 0 || usage[0].CacheReadTokens != nil {
-		t.Errorf("usage = %+v, want input 10, output a known 0, cache read unknown", usage)
-	}
 	cp, err := a.Checkpoint(t.Context(), host, h)
 	if err != nil || string(cp.Data) != "s1" || cp.Harness != "fake" {
 		t.Fatalf("Checkpoint = %+v, %v", cp, err)
@@ -314,25 +305,6 @@ func TestAdapter_CheckpointWithoutASessionIsAnError(t *testing.T) {
 	}
 }
 
-func TestAdapter_CollectUsageReadsTheEventsPathAndNeverMakesUpUsage(t *testing.T) {
-	a := fakeharness.Adapter{Caps: allCaps}
-	dir := t.TempDir()
-	if _, err := a.CollectUsage(t.Context(), newHost(t), harness.Handle{OutputPath: filepath.Join(dir, "missing")}); err == nil {
-		t.Error("CollectUsage of a missing output = nil error")
-	}
-	events, output := filepath.Join(dir, "events.jsonl"), filepath.Join(dir, "output.log")
-	if err := os.WriteFile(output, []byte(`{"type":"usage","usage":{"input_tokens":5}}`+"\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(events, []byte("plain text\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	usage, err := a.CollectUsage(t.Context(), newHost(t), harness.Handle{OutputPath: output, EventsPath: events})
-	if err != nil || usage == nil || len(usage) != 0 {
-		t.Errorf("usage = %#v, %v; want none, from the events path, and no error", usage, err)
-	}
-}
-
 func TestAdapter_SendInputAppendsALineToTheInputFile(t *testing.T) {
 	a := fakeharness.Adapter{Caps: allCaps}
 	h := harness.Handle{RunDir: t.TempDir()}
@@ -350,7 +322,6 @@ func TestAdapter_SendInputAppendsALineToTheInputFile(t *testing.T) {
 const eventsJSONL = `{"type":"session_started","session_id":"s1","model":"m1","at":"2026-10-15T12:00:00Z"}
 not json at all
 {"type":"thinking"}
-{"type":"usage","model":"m1","usage":{"provider":"p","input_tokens":3,"cache_read_tokens":0}}
 {"type":"input_required","message":"continue?"}
 {"type":"error","message":"boom"}
 {"type":"result","result":{"failed":true,"summary":"no"}}
@@ -383,30 +354,26 @@ func TestAdapter_EventsParsesTheLinesOfTheProgramAndSkipsTheRest(t *testing.T) {
 	for _, ev := range got {
 		kinds = append(kinds, ev.Kind)
 	}
-	want := []harness.EventKind{harness.EventSessionStarted, harness.EventUsage, harness.EventInputRequired, harness.EventError, harness.EventResult}
+	want := []harness.EventKind{harness.EventSessionStarted, harness.EventInputRequired, harness.EventError, harness.EventResult}
 	if !slices.Equal(kinds, want) {
 		t.Fatalf("kinds = %v, want %v", kinds, want)
 	}
 	if got[0].SessionID != "s1" || !got[0].At.Equal(time.Date(2026, 10, 15, 12, 0, 0, 0, time.UTC)) {
 		t.Errorf("session_started = %+v", got[0])
 	}
-	u := got[1].Usage
-	if u == nil || u.Model != "m1" || u.Provider != "p" || *u.InputTokens != 3 || u.CacheReadTokens == nil || *u.CacheReadTokens != 0 || u.OutputTokens != nil {
-		t.Errorf("usage = %+v: want input 3, a known zero cache read and an unknown output", u)
+	if got[1].Message != "continue?" || got[2].Message != "boom" {
+		t.Errorf("messages = %q, %q", got[1].Message, got[2].Message)
 	}
-	if got[2].Message != "continue?" || got[3].Message != "boom" {
-		t.Errorf("messages = %q, %q", got[2].Message, got[3].Message)
-	}
-	if r := got[4].Result; r == nil || !r.Failed || r.Summary != "no" {
+	if r := got[3].Result; r == nil || !r.Failed || r.Summary != "no" {
 		t.Errorf("result = %+v", r)
 	}
 }
 
 func TestAdapter_EventsLeavesOutWhatItsCapabilitiesDoNotReport(t *testing.T) {
 	caps := allCaps
-	caps.UsageEvents, caps.NeedsInputSignal = false, false
+	caps.NeedsInputSignal = false
 	for _, ev := range collect(t, fakeharness.Adapter{Caps: caps}, eventsJSONL) {
-		if ev.Kind == harness.EventUsage || ev.Kind == harness.EventInputRequired {
+		if ev.Kind == harness.EventInputRequired {
 			t.Errorf("event %s without its capability", ev.Kind)
 		}
 	}

@@ -186,6 +186,8 @@ type PeerView struct {
 	Outdated  bool     `json:"outdated,omitempty"`
 	Harnesses []string `json:"harnesses,omitempty"`
 	Jobs      int      `json:"jobs"`
+	// Quota is the quota of its harnesses; absent when the peer did not answer.
+	Quota *Quota `json:"quota,omitempty"`
 	// Problem is why the peer did not answer.
 	Problem string `json:"problem,omitempty"`
 	// Probe is the command that asks the peer what the transport asks it: what to
@@ -231,6 +233,11 @@ type Jobs interface {
 	// Upgrade installs a release of cflk on peers; see UpgradeRequest.
 	Upgrade(ctx context.Context, req UpgradeRequest) ([]UpgradeResult, error)
 	Show(ctx context.Context, id string) (JobView, error)
+	// ShowUsage is Show with what the session of the Job spent, asked of its owner.
+	// A usage that cannot be had is a JobUsage with status error, not an error here.
+	ShowUsage(ctx context.Context, id string) (JobWithUsage, error)
+	// ListUsage is List with the usage of every Job listed.
+	ListUsage(ctx context.Context, peer string) (UsageList, error)
 	Stop(ctx context.Context, id string) (JobView, error)
 	Resume(ctx context.Context, id string) (JobView, error)
 	// ResumeForce resumes a Job here even if it is moving, which may leave two copies.
@@ -249,6 +256,9 @@ type Jobs interface {
 	EvalShow(ctx context.Context, id, eid string) (EvalView, error)
 	Fork(ctx context.Context, req ForkRequest) (JobView, error)
 	Screen(ctx context.Context, id string) (string, error)
+	// Transcript is the page of the conversation of the Job after the cursor (empty
+	// is the start), whether the Job is here or on a peer that shares it.
+	Transcript(ctx context.Context, id, after string) (TranscriptPage, error)
 	Send(ctx context.Context, id, text string) (JobView, error)
 	// Attach enters the terminal of the Job and returns when the person leaves it.
 	// Without a terminal it opens a window for it.
@@ -306,6 +316,9 @@ func newJobCmds(opts Options) []*cobra.Command {
 	ps := jobCmd(opts, "ps [--peer PEER]", "List the Jobs of every peer (or of one)", cobra.NoArgs,
 		func(cmd *cobra.Command, jobs Jobs, _ []string) error {
 			only, _ := cmd.Flags().GetString("peer")
+			if withUsage, _ := cmd.Flags().GetBool("usage"); withUsage {
+				return psUsage(cmd, jobs, only)
+			}
 			list, err := jobs.List(cmd.Context(), only)
 			if err != nil {
 				return err
@@ -320,6 +333,7 @@ func newJobCmds(opts Options) []*cobra.Command {
 		})
 
 	ps.Flags().String("peer", "", "only the Jobs of this peer")
+	ps.Flags().Bool("usage", false, "with --json, add to each Job the tokens its session spent, asked of its owner")
 
 	peers := jobCmd(opts, "peers", "List the peers, whether they answer, their harnesses and their Jobs", cobra.NoArgs,
 		func(cmd *cobra.Command, jobs Jobs, _ []string) error {
@@ -360,11 +374,11 @@ func newJobCmds(opts Options) []*cobra.Command {
 
 	show := jobCmd(opts, "show JOB", "Show a Job", cobra.ExactArgs(1),
 		func(cmd *cobra.Command, jobs Jobs, args []string) error {
-			v, err := jobs.Show(cmd.Context(), args[0])
+			v, err := jobs.ShowUsage(cmd.Context(), args[0])
 			if err != nil {
 				return err
 			}
-			return emitJob(cmd, v)
+			return emit(cmd, v, func(w io.Writer) error { return printJob(w, v.JobView, usageRows(v.Usage)...) })
 		})
 
 	stop := jobCmd(opts, "stop JOB", "Stop the agent of a Job; if a process survives the Job stays stopping", cobra.ExactArgs(1),
@@ -580,7 +594,7 @@ Work that moved to another peer, or was fetched by a finish, is theirs.`
 	fork.Flags().Bool("retry", false, "find a fork whose answer was lost, by its id")
 	fork.Flags().Bool("abort", false, "undo a fork: stop it and clean it, by its id")
 
-	return []*cobra.Command{run, ps, peers, show, stop, resume, move, pull, clean, diff, fork, newEvalCmd(opts), screen, send, attach, newPeerCmd(opts), newInternalCmd(opts)}
+	return []*cobra.Command{run, ps, peers, show, stop, resume, move, pull, clean, diff, fork, newEvalCmd(opts), screen, newTranscriptCmd(opts), send, attach, newPeerCmd(opts), newInternalCmd(opts)}
 }
 
 // evalPoll is how often `cflk eval --wait` asks how the eval goes.
@@ -760,22 +774,25 @@ func printJobs(w io.Writer, list JobList) error {
 	return nil
 }
 
-func printPeers(w io.Writer, peers []PeerView) error {
+func printPeers(w io.Writer, peers []PeerView) error { return printPeersAt(w, peers, time.Now()) }
+
+func printPeersAt(w io.Writer, peers []PeerView, now time.Time) error {
 	t := tabwriter.NewWriter(w, 0, 4, 2, ' ', 0)
-	fmt.Fprintln(t, "PEER\tSTATE\tVERSION\tHARNESSES\tJOBS\tPROBLEM")
+	fmt.Fprintln(t, "PEER\tSTATE\tVERSION\tHARNESSES\tJOBS\tQUOTA\tPROBLEM")
 	for _, p := range peers {
 		name, state, harnesses, jobs := printable(p.Name), "reachable", printable(strings.Join(p.Harnesses, ",")), fmt.Sprint(p.Jobs)
+		quota := quotaText(p.Quota, now)
 		problem := dash(printable(p.Problem))
 		if p.This {
 			name += " (this)"
 		}
 		switch {
 		case !p.Reachable:
-			state, harnesses, jobs = "unreachable", "-", "-"
+			state, harnesses, jobs, quota = "unreachable", "-", "-", "-"
 		case p.Outdated:
 			state = "outdated"
 		}
-		fmt.Fprintf(t, "%s\t%s\t%s\t%s\t%s\t%s\n", name, state, dash(printable(p.Version)), harnesses, jobs, problem)
+		fmt.Fprintf(t, "%s\t%s\t%s\t%s\t%s\t%s\t%s\n", name, state, dash(printable(p.Version)), harnesses, jobs, quota, problem)
 	}
 	return t.Flush()
 }
@@ -810,7 +827,26 @@ func printUpgrades(w io.Writer, results []UpgradeResult, dryRun bool) error {
 	return nil
 }
 
-func printJob(w io.Writer, j JobView) error {
+// psUsage is `ps --json --usage`. The figures are for programs: a table with
+// them would need a column per figure, so the flag asks for --json.
+func psUsage(cmd *cobra.Command, jobs Jobs, only string) error {
+	if on, _ := cmd.Flags().GetBool(flagJSON); !on {
+		return domain.NewError(domain.CodeInvalidRequest, "--usage goes with --json: the figures are in the JSON; `cflk show JOB` prints them for one Job", nil)
+	}
+	list, err := jobs.ListUsage(cmd.Context(), only)
+	if err != nil {
+		return err
+	}
+	if list.Jobs == nil {
+		list.Jobs = []JobWithUsage{}
+	}
+	if list.Unreachable == nil {
+		list.Unreachable = []UnreachablePeer{}
+	}
+	return encodeJSON(cmd.OutOrStdout(), list)
+}
+
+func printJob(w io.Writer, j JobView, extra ...[2]string) error {
 	t := tabwriter.NewWriter(w, 0, 4, 2, ' ', 0)
 	state := j.State
 	if j.MovedTo != "" {
@@ -840,8 +876,8 @@ func printJob(w io.Writer, j JobView) error {
 	if j.LastEval != "" {
 		rows = append(rows, [2]string{"last eval", fmt.Sprintf("%s over %.12s, %s", j.LastEval, j.LastEvalCommit, ageOf(j.LastEvalAt, time.Now()))})
 	}
-	for _, r := range rows {
-		fmt.Fprintf(t, "%s:\t%s\n", r[0], printable(r[1]))
+	for _, r := range append(rows, extra...) {
+		fmt.Fprintf(t, "%s:\t%s\n", printable(r[0]), printable(r[1]))
 	}
 	return t.Flush()
 }

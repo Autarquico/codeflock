@@ -21,7 +21,7 @@
 //   - ApplyConfig returns an [ApplyResult], which names the auth links it
 //     made, the only symlinks a configuration digest leaves out, and the auth
 //     copies, the only regular files it leaves out (see [AuthSyncer]).
-//   - CollectUsage, Checkpoint and SendInput receive the [Handle] too.
+//   - Checkpoint and SendInput receive the [Handle] too.
 //   - There is one interface. An adapter embeds [Unsupported] and implements
 //     what it supports; [Capabilities] declares it, and [Capabilities.Modes]
 //     is the only source of the modes it supports.

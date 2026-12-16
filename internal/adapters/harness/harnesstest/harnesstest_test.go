@@ -22,7 +22,7 @@ func TestMain(m *testing.M) {
 var everyCap = harness.Capabilities{
 	Modes:  []domain.Mode{domain.ModeHeadless, domain.ModeInteractive},
 	Resume: true, NativeCheckpoint: true, NeedsInputSignal: true, StructuredInput: true,
-	UsageEvents: true, ModelSelection: true, ConfigIsolation: true,
+	ModelSelection: true, ConfigIsolation: true,
 }
 
 // noCap is no capability at all, but the one mode a harness must have.
@@ -45,17 +45,12 @@ const (
 	secretName  = "FAKE_RUN_KEY"
 )
 
-func ptr(v int64) *int64 { return &v }
-
 // The lines the fakeharness emits, in the smoke Run and in the recording.
 var lines = []fakeharness.Line{
 	{Type: harness.EventSessionStarted, SessionID: session, Model: model},
-	{Type: harness.EventUsage, Usage: &fakeharness.Usage{Provider: "fake", Model: model, InputTokens: ptr(120), OutputTokens: ptr(0)}},
 	{Type: harness.EventInputRequired, Message: "proceed?"},
 	{Type: harness.EventResult, Result: &fakeharness.Result{Summary: "done"}},
 }
-
-var usage = harness.UsageEvent{Provider: "fake", Model: model, InputTokens: ptr(120), OutputTokens: ptr(0)}
 
 func script(t *testing.T) []byte {
 	t.Helper()
@@ -91,9 +86,6 @@ func write(t *testing.T, path string, content []byte, perm os.FileMode) {
 // this test binary behind a shell script.
 func fakeFixture(caps harness.Capabilities) harnesstest.Fixture {
 	expect := []harness.Event{{Kind: harness.EventSessionStarted, SessionID: session, Model: model}}
-	if caps.UsageEvents {
-		expect = append(expect, harness.Event{Kind: harness.EventUsage, Usage: &usage})
-	}
 	if caps.NeedsInputSignal {
 		expect = append(expect, harness.Event{Kind: harness.EventInputRequired, Message: "proceed?"})
 	}
@@ -145,7 +137,6 @@ func fakeFixture(caps harness.Capabilities) harnesstest.Fixture {
 			write(t, h.OutputPath, out, 0o600)
 		},
 		ExpectEvents: expect,
-		ExpectUsage:  []harness.UsageEvent{usage},
 		ResumeFrom:   []harness.Checkpoint{{Harness: fakeharness.DefaultID, Format: fakeharness.CheckpointFormat, Data: []byte("another-session")}},
 	}
 }

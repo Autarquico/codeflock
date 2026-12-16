@@ -130,6 +130,7 @@ type movePeer struct {
 	*localJobs
 	name   string
 	home   string
+	config string // the config file of this peer: it does not exist until a test writes it
 	faults *crashFaults
 	have   bool // the harness is installed
 	broken atomic.Bool
@@ -172,11 +173,11 @@ func newMoveNet(t *testing.T, steps []fakeharness.Step, names ...string) *moveNe
 	}
 	seq := new(int)
 	for _, name := range names {
-		mp := &movePeer{name: name, home: t.TempDir(), faults: &crashFaults{}, have: true}
+		mp := &movePeer{name: name, home: t.TempDir(), config: filepath.Join(t.TempDir(), "config.toml"), faults: &crashFaults{}, have: true}
 		ss := sessions.New()
 		ss.ConfigDirs = map[string]string{claude.ID: mp.home}
 		mp.localJobs = newLocalJobs("/cflk", overrides{
-			name: name, root: shortDir(t), share: t.TempDir(), sessions: ss, faults: mp.faults,
+			name: name, root: shortDir(t), share: t.TempDir(), config: mp.config, sessions: ss, faults: mp.faults,
 			installed: func(string) bool { return mp.have },
 			agents: map[string]runner.Agent{
 				claude.ID: moveAgent{script: script, home: mp.home, peer: name, log: n.log, seq: seq, broken: &mp.broken},

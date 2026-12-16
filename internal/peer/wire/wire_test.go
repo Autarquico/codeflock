@@ -3,6 +3,8 @@ package wire
 import (
 	"bytes"
 	"errors"
+	"math"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -439,3 +441,197 @@ func TestAForkSessionNamesTheForkAndItsTransfer(t *testing.T) {
 		t.Error("a Job that is not the fork of the Job asked was taken")
 	}
 }
+
+func TestAUsageRequestNeedsTheJobAndAGenerationAndNothingElse(t *testing.T) {
+	if err := (Request{Op: OpUsage, Job: testJob, Gen: 1}).Validate(); err != nil {
+		t.Fatal(err)
+	}
+	for name, req := range map[string]Request{
+		"without gen":   {Op: OpUsage, Job: testJob},
+		"gen zero":      {Op: OpUsage, Job: testJob, Gen: 0},
+		"negative gen":  {Op: OpUsage, Job: testJob, Gen: -1},
+		"without job":   {Op: OpUsage, Gen: 1},
+		"with a target": {Op: OpUsage, Job: testJob, Gen: 1, To: "mac-mini"},
+	} {
+		if err := req.Validate(); !errors.Is(err, ErrProtocol) {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+}
+
+func TestAUsageAnswerWithinTheBoundsIsTheOneUsageAsksFor(t *testing.T) {
+	req := Request{Op: OpUsage, Job: testJob, Gen: 1}
+	ok := usageResponse(Usage{Status: UsageOK, Models: []UsageModel{{Model: "claude-opus-5-5", Input: n64(0), Output: n64(7)}}})
+	if err := ok.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	if err := ok.Expect(req); err != nil {
+		t.Fatal(err)
+	}
+	not := usageResponse(Usage{Status: UsageNotObservable, Reason: "the Job has no session"})
+	if err := not.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	if err := not.Expect(req); err != nil {
+		t.Fatal(err)
+	}
+	if err := ok.Expect(Request{Op: OpShow, Job: testJob}); err == nil {
+		t.Error("a usage answers a show")
+	}
+	if err := (Response{Job: &JobView{ID: testJob}}).Expect(req); err == nil {
+		t.Error("a Job answers a usage")
+	}
+	if err := (Response{}).Expect(req); err == nil {
+		t.Error("nothing answers a usage")
+	}
+}
+
+func TestAUsageAnswerOutOfBoundsIsAProtocolError(t *testing.T) {
+	var many []UsageModel
+	for i := range MaxUsageModels + 1 {
+		many = append(many, UsageModel{Model: "model-" + string(rune('a'+i))})
+	}
+	bad := map[string]Usage{
+		"17 models":                {Status: UsageOK, Models: many},
+		"a negative figure":        {Status: UsageOK, Models: []UsageModel{{Model: "m", Output: n64(-1)}}},
+		"models when not observed": {Status: UsageNotObservable, Models: []UsageModel{{Model: "m"}}},
+		"an unknown status":        {Status: "maybe"},
+		"a model with a newline":   {Status: UsageOK, Models: []UsageModel{{Model: "m\nx"}}},
+		"a model too long":         {Status: UsageOK, Models: []UsageModel{{Model: strings.Repeat("a", 129)}}},
+		"a reason too long":        {Status: UsageNotObservable, Reason: strings.Repeat("a", 257)},
+	}
+	for name, u := range bad {
+		if err := usageResponse(u).Validate(); !errors.Is(err, ErrProtocol) {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	if err := usageResponse(Usage{Status: UsageOK, Models: many[:MaxUsageModels]}).Validate(); err != nil {
+		t.Errorf("16 models: %v", err)
+	}
+}
+
+func TestAUsageAnswerCannotCarryAnotherResult(t *testing.T) {
+	r := usageResponse(Usage{Status: UsageOK})
+	r.Job = &JobView{ID: testJob}
+	if err := r.Validate(); !errors.Is(err, ErrProtocol) {
+		t.Errorf("got %v", err)
+	}
+}
+
+func okQuota() HarnessQuota {
+	return HarnessQuota{
+		Harness: "codex", Status: QuotaOK, Source: QuotaSourceHarness, ObservedAt: "2026-01-02T11:00:00Z",
+		Windows: []QuotaWindow{{UsedPercent: 71, WindowMinutes: 10080, ResetsAt: "2026-01-09T00:00:00Z"}, {UsedPercent: 100, WindowMinutes: 300, Clamped: true}},
+	}
+}
+
+func TestAQuotaRequestTakesNothing(t *testing.T) {
+	if err := (Request{Op: OpQuota}).Validate(); err != nil {
+		t.Fatal(err)
+	}
+	for name, req := range map[string]Request{
+		"a job": {Op: OpQuota, Job: testJob},
+		"a gen": {Op: OpQuota, Gen: 1},
+		"a to":  {Op: OpQuota, To: "mini"},
+	} {
+		if err := req.Validate(); !errors.Is(err, ErrProtocol) {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+}
+
+func TestAQuotaAnswerWithinTheBoundsIsTheOneQuotaAsksFor(t *testing.T) {
+	req := Request{Op: OpQuota}
+	r := quotaResponse(okQuota(),
+		HarnessQuota{Harness: "claude", Status: QuotaUnsupported, Reason: "Claude Code no escribe su cuota", Source: QuotaSourceHarness},
+		HarnessQuota{Harness: "other", Status: QuotaUnknown, Reason: "formato desconocido", Source: QuotaSourceHarness})
+	if err := r.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.Expect(req); err != nil {
+		t.Fatal(err)
+	}
+	if err := quotaResponse().Validate(); err != nil {
+		t.Errorf("a peer with no harness: %v", err)
+	}
+	if err := r.Expect(Request{Op: OpHello}); err == nil {
+		t.Error("a quota answers a hello")
+	}
+	if err := (Response{Hello: &Hello{Name: "x"}}).Expect(req); err == nil {
+		t.Error("a hello answers a quota")
+	}
+	if err := (Response{}).Expect(req); err == nil {
+		t.Error("nothing answers a quota")
+	}
+}
+
+// Scenario: Respuesta fuera de límites.
+func TestAQuotaAnswerOutOfBoundsIsAProtocolError(t *testing.T) {
+	with := func(f func(*HarnessQuota)) HarnessQuota { h := okQuota(); f(&h); return h }
+	var nine []HarnessQuota
+	for i := range MaxQuotaHarnesses + 1 {
+		nine = append(nine, HarnessQuota{Harness: "h" + string(rune('a'+i)), Status: QuotaUnsupported, Reason: "r", Source: QuotaSourceHarness})
+	}
+	bad := map[string][]HarnessQuota{
+		"9 harnesses":                  nine,
+		"5 windows":                    {with(func(h *HarnessQuota) { h.Windows = slices.Repeat(h.Windows[:1], 5) })},
+		"140 %":                        {with(func(h *HarnessQuota) { h.Windows[0].UsedPercent = 140 })},
+		"a negative %":                 {with(func(h *HarnessQuota) { h.Windows[0].UsedPercent = -1 })},
+		"NaN":                          {with(func(h *HarnessQuota) { h.Windows[0].UsedPercent = math.NaN() })},
+		"a window of 0 minutes":        {with(func(h *HarnessQuota) { h.Windows[0].WindowMinutes = 0 })},
+		"ok without windows":           {with(func(h *HarnessQuota) { h.Windows = nil })},
+		"ok without observed_at":       {with(func(h *HarnessQuota) { h.ObservedAt = "" })},
+		"observed_at not RFC 3339":     {with(func(h *HarnessQuota) { h.ObservedAt = "2026-01-02 11:00:00" })},
+		"resets_at not RFC 3339":       {with(func(h *HarnessQuota) { h.Windows[0].ResetsAt = "1767229200" })},
+		"unknown with windows":         {{Harness: "codex", Status: QuotaUnknown, Reason: "r", Source: QuotaSourceHarness, Windows: okQuota().Windows}},
+		"unknown without a reason":     {{Harness: "codex", Status: QuotaUnknown, Source: QuotaSourceHarness}},
+		"unsupported without a reason": {{Harness: "claude", Status: QuotaUnsupported, Source: QuotaSourceHarness}},
+		"unsupported with windows":     {{Harness: "claude", Status: QuotaUnsupported, Reason: "r", Source: QuotaSourceHarness, Windows: okQuota().Windows}},
+		"a reason of 257 bytes":        {{Harness: "codex", Status: QuotaUnknown, Reason: strings.Repeat("a", 257), Source: QuotaSourceHarness}},
+		"a reason of 129 two-byte":     {{Harness: "codex", Status: QuotaUnknown, Reason: strings.Repeat("é", 129), Source: QuotaSourceHarness}},
+		"a reason that is not UTF-8":   {{Harness: "codex", Status: QuotaUnknown, Reason: "\xff", Source: QuotaSourceHarness}},
+		"an unknown status":            {with(func(h *HarnessQuota) { h.Status = "maybe" })},
+		"another source":               {with(func(h *HarnessQuota) { h.Source = "api" })},
+		"a harness name with a space":  {with(func(h *HarnessQuota) { h.Harness = "co dex" })},
+	}
+	for name, hs := range bad {
+		if err := quotaResponse(hs...).Validate(); !errors.Is(err, ErrProtocol) {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	atTheLimit := with(func(h *HarnessQuota) { h.Windows = slices.Repeat(h.Windows[:1], MaxQuotaWindows) })
+	reason := HarnessQuota{Harness: "codex", Status: QuotaUnknown, Reason: strings.Repeat("é", 128), Source: QuotaSourceHarness}
+	if err := quotaResponse(append(nine[:MaxQuotaHarnesses-2:MaxQuotaHarnesses-2], atTheLimit, reason)...).Validate(); err != nil {
+		t.Errorf("8 harnesses, 4 windows, a reason of 256 bytes: %v", err)
+	}
+}
+
+func TestAQuotaAnswerCannotCarryAnotherResult(t *testing.T) {
+	r := quotaResponse(okQuota())
+	r.Job = &JobView{ID: testJob}
+	if err := r.Validate(); !errors.Is(err, ErrProtocol) {
+		t.Errorf("got %v", err)
+	}
+}
+
+func TestAQuotaThatArrivesOutOfBoundsIsRefusedWhenItIsDecoded(t *testing.T) {
+	for name, line := range map[string]string{
+		"140 %":                 `{"quota":{"harnesses":[{"harness":"codex","status":"ok","source":"harness","observed_at":"2026-01-02T11:00:00Z","windows":[{"used_percent":140,"window_minutes":300}]}]}}`,
+		"a date that is a time": `{"quota":{"harnesses":[{"harness":"codex","status":"ok","source":"harness","observed_at":"1767229200","windows":[{"used_percent":1,"window_minutes":300}]}]}}`,
+		"ok without windows":    `{"quota":{"harnesses":[{"harness":"codex","status":"ok","source":"harness","observed_at":"2026-01-02T11:00:00Z"}]}}`,
+	} {
+		if _, _, err := ReadResponse(strings.NewReader(line + "\n")); !errors.Is(err, ErrProtocol) {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	ok := `{"quota":{"harnesses":[{"harness":"codex","status":"ok","source":"harness","observed_at":"2026-01-02T11:00:00Z","windows":[{"used_percent":40,"window_minutes":300}]}]}}`
+	if resp, _, err := ReadResponse(strings.NewReader(ok + "\n")); err != nil || resp.Quota == nil {
+		t.Errorf("a valid quota: %+v %v", resp, err)
+	}
+}
+
+func usageResponse(u Usage) Response { return Response{Usage: &u} }
+
+func n64(v int64) *int64 { return &v }
+
+func quotaResponse(h ...HarnessQuota) Response { return Response{Quota: &Quota{Harnesses: h}} }

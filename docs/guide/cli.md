@@ -11,12 +11,13 @@ A `<job>` is an id like `job-abcde23456`. Commands on a remote Job carry the gen
 
 | Command | What it does |
 | --- | --- |
-| `cflk peers` | Peers, whether they answer, harnesses and number of Jobs |
+| `cflk peers [--json]` | Peers, whether they answer, their version, harnesses, number of Jobs and the quota of each harness (`QUOTA`; `quota` in `--json`) |
 | `cflk peers upgrade` | Install a release of `cflk` on peers |
-| `cflk ps [--peer p]` | Jobs of all peers, or one |
-| `cflk show <job>` | One Job |
+| `cflk ps [--peer p] [--json --usage]` | Jobs of all peers, or one. With `--json --usage` each Job also has `usage`, asked of its owner (at most 4 at once per peer); `--usage` without `--json` is refused |
+| `cflk show <job>` | One Job, with a `tokens` row: the total and one per model the session spent; `no observable (<reason>)` when the session cannot be read, `error (<reason>)` when its owner did not answer |
 | `cflk run [--on p\|any] [--harness h] [--branch b] -- "prompt"` | Start a Job on the current branch |
 | `cflk screen <job>` | What its terminal shows now |
+| `cflk transcript <job> [--follow] [--json] [--tools]` | The conversation of a Job: each message and tool call with its time, role and text, one JSON object per line with `--json`. A Job on another peer needs its owner to allow it with `[transcript] share = true` in `~/.config/cflk/config.toml` (`CF_TRANSCRIPT_NOT_SHARED` otherwise); a Job of this peer always works. `--follow` asks again every second while the Job runs or waits, and keeps following while it moves, then stops with a message saying where it landed (a round that falls in the brief window between the stop and the `moving` mark ends like a plain stop, without saying where); Ctrl-C does not touch the Job. `--tools` counts the calls by tool and outcome (ok, error, unknown) instead. A call whose result came on a later page prints with outcome `unknown`, and its result follows on its own line. If the owner's session changes under the reading, it starts over (printing again) at most 3 times |
 | `cflk send <job> "text"` | Type into the agent |
 | `cflk attach <job> [--read-only]` | Enter it |
 | `cflk stop <job>`, `cflk resume <job>` | Stop it, resume it on the same peer |
@@ -42,6 +43,9 @@ A `<job>` is an id like `job-abcde23456`. Commands on a remote Job carry the gen
 Lists the machines tagged `tag:cflk` in `tailscale status --json`, plus those in `peers = [...]` of `~/.config/cflk/config.toml` (`[cflk_path]` says where `cflk` is on a peer, see [Getting started](../getting-started/)). A peer answers if `cflk peer hello` replies over ssh. `cflk ps` and `cflk peers` show an unreachable peer as `unreachable`, in under 5 seconds.
 
 Peers talk only to peers of their own minor version (0.6.x with 0.6.x). A peer of another one shows as `outdated`, with its version and how to update it, and gets no Jobs or orders: `cflk run --on any` skips it and `cflk move` refuses it before stopping the agent. A local build (`dev`) talks to every version.
+
+
+`QUOTA` is the last quota each harness wrote on that peer, read from its files: nothing is asked of any provider and no harness is started. For Codex it comes from the `rate_limits` of its rollouts (the 20 written last, the last MiB of each), as `codex 71%/7d 42%/5h · hace 3 min`: the fullest window first, a window already reset as `reiniciada`, an observation older than an hour as `vieja hace 3 h`. What a Job brought when it moved from another peer is left out, as it is another account's, so a peer that has not run a turn since says `unknown`. Claude Code writes no quota locally: `unsupported`. A peer that does not answer has `-`; one whose quota answer is not valid has `unknown` with the reason. The quota belongs to the account, not to the peer, and is the best that can be read, not a guarantee.
 
 ## `cflk peers upgrade`
 

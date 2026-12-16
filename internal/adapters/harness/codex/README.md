@@ -89,15 +89,8 @@ The adapter of the Codex CLI (OpenAI). A Run gets it when it asks for
    not JSON, are cut or of an unknown type are skipped. `SendInput` and the
    input signal are unsupported.
 
-7. **Model and usage.** `ModelSelection` and `UsageEvents` are declared; the
-   model goes with `-m`. No event carries the model, so it stays empty.
-   `CollectUsage` reads `events.jsonl` and gives one usage per
-   `turn.completed`: `InputTokens` is `input_tokens` without
-   `cached_input_tokens` (Codex counts the cache inside the input, §14.4 does
-   not), `CacheReadTokens` is `cached_input_tokens`, `CacheWriteTokens` is
-   `cache_write_input_tokens` and `OutputTokens` is `output_tokens`, which
-   already holds `reasoning_output_tokens`. What Codex does not report stays
-   unknown, never zero; a Run without usage reports none.
+7. **Model.** `ModelSelection` is declared; the model goes with `-m`. No
+   event carries the model, so it stays empty. The Controller reads no usage.
 
 8. **Checkpoint and handoff.** `Checkpoint` is unsupported: a handoff carries
    what the Run left in the worktree. `Stop` is unsupported: the only stop is

@@ -24,7 +24,7 @@ func collect(t *testing.T, in string) []harness.Event {
 	return evs
 }
 
-func TestScenario_Usage(t *testing.T) {
+func TestScenario_Stream(t *testing.T) {
 	f, err := os.Open("testdata/exec-0.160.1.jsonl")
 	if err != nil {
 		t.Fatal(err)
@@ -38,28 +38,17 @@ func TestScenario_Usage(t *testing.T) {
 	for ev := range ch {
 		evs = append(evs, ev)
 	}
-	if len(evs) != 4 {
+	if len(evs) != 3 {
 		t.Fatalf("events = %+v", evs)
+	}
+	if evs[0].Kind != harness.EventSessionStarted || evs[0].SessionID != "01a1819d-734d-7a60-88f8-293969dcf0bd" {
+		t.Errorf("session = %+v", evs[0])
 	}
 	if evs[1].Kind != harness.EventAgentMessage || evs[1].Message != "ok" {
 		t.Errorf("agent message = %+v", evs[1])
 	}
-	evs = append(evs[:1], evs[2:]...)
-	if evs[0].Kind != harness.EventSessionStarted || evs[0].SessionID != "01a1819d-734d-7a60-88f8-293969dcf0bd" {
-		t.Errorf("session = %+v", evs[0])
-	}
-	u := evs[1].Usage
-	if evs[1].Kind != harness.EventUsage || u == nil || *u.InputTokens != 10326 || *u.CacheReadTokens != 7168 ||
-		*u.CacheWriteTokens != 0 || *u.OutputTokens != 5 || u.RequestCount != nil || u.Model != "" || evs[1].Model != "" {
-		t.Errorf("usage = %+v", evs[1])
-	}
 	if r := evs[2].Result; evs[2].Kind != harness.EventResult || r == nil || r.Failed || r.Summary != "ok" {
 		t.Errorf("result = %+v", evs[2])
-	}
-
-	got, err := codex.Adapter{}.CollectUsage(t.Context(), nil, harness.Handle{EventsPath: "testdata/exec-0.160.1.jsonl"})
-	if err != nil || len(got) != 1 || *got[0].InputTokens != 10326 || *got[0].CacheReadTokens != 7168 || *got[0].OutputTokens != 5 {
-		t.Errorf("CollectUsage = %+v, %v", got, err)
 	}
 }
 

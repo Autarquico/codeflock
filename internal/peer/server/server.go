@@ -128,6 +128,13 @@ type Local interface {
 	Stop(ctx context.Context, id string, gen int) (wire.JobView, error)
 	Resume(ctx context.Context, id string, gen int, force bool) (wire.JobView, error)
 	Screen(ctx context.Context, id string) (string, error)
+	// Usage is what the session of the Job spent; it checks gen under the lock of the Job.
+	Usage(ctx context.Context, id string, gen int) (wire.Usage, error)
+	// Transcript is the page of the conversation of the Job after the cursor, if
+	// this peer shares its transcripts; it checks gen under the lock of the Job.
+	Transcript(ctx context.Context, id string, gen int, after string) (wire.Transcript, error)
+	// Quota is the quota of the harnesses of this peer, as their files last said it.
+	Quota(ctx context.Context) (wire.Quota, error)
 	Send(ctx context.Context, id string, gen int, text string) (wire.JobView, error)
 	// RunFromMirror starts the Job of a delegation.
 	RunFromMirror(ctx context.Context, in RunInput) (wire.JobView, error)
@@ -244,6 +251,15 @@ func (s Server) dispatch(ctx context.Context, req wire.Request, body []byte) (wi
 		return wire.Response{Jobs: views}, nil, nil
 	case wire.OpShow:
 		return one(s.Local.Show(ctx, req.Job))
+	case wire.OpUsage:
+		u, err := s.Local.Usage(ctx, req.Job, req.Gen)
+		return wire.Response{Usage: &u}, nil, err
+	case wire.OpTranscript:
+		t, err := s.Local.Transcript(ctx, req.Job, req.Gen, req.After)
+		return wire.Response{Transcript: &t}, nil, err
+	case wire.OpQuota:
+		q, err := s.Local.Quota(ctx)
+		return wire.Response{Quota: &q}, nil, err
 	case wire.OpStop:
 		return one(s.Local.Stop(ctx, req.Job, req.Gen))
 	case wire.OpResume:
