@@ -65,7 +65,7 @@ Settings > Pages > Source: **GitHub Actions**. `pages.yml` publica el sitio cuan
 
 ## 5. Hacer el tag
 
-Con el commit ya en `main` y todos los checks requeridos de `ci.yml` en verde (`packaging/release/required-checks.txt`):
+Con el commit ya en `main` y todos los checks requeridos de `ci.yml` en verde (`packaging/release/required-checks.txt`), desde el clon del repo `Autarquico/codeflock` (con `origin` apuntando a él):
 
 ```sh
 git switch main && git pull --ff-only
@@ -218,8 +218,8 @@ gh release download vX.Y.Z -R Autarquico/codeflock -p 'checksums.txt*' --dir "$f
 echo "$f/codeflock.rb"
 ```
 
-`checksums.txt` y `checksums.txt.sig` deben estar juntos; `$repo/install.sh` es el del repo en el commit del tag
-(nunca el de la release; tras una revocación, el de `main`). El script
+`checksums.txt` y `checksums.txt.sig` deben estar juntos; `$repo/install.sh` es el del repo en el commit del tag,
+nunca el de la release (tras una revocación, ver §8). El script
 verifica la firma antes de leer nada y rechaza versiones con sufijo, plataformas que faltan o repetidas, y una
 cabecera distinta de `vX.Y.Z`. No emite nada si falla.
 
