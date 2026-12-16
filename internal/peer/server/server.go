@@ -5,6 +5,7 @@ package server
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -58,6 +59,7 @@ type PrepareInput struct {
 	CreatedBy string
 	CreatedAt string
 	History   []wire.HistoryEntry
+	Base      string
 }
 
 // TransferInput names a movement the destination was told about.
@@ -74,6 +76,22 @@ type FinishInput struct {
 	Gen     int
 	To      string
 	ToNames []string // other names of To, tried when it is not known
+}
+
+// SnapshotInput is a Job whose owner is asked for a snapshot of its worktree;
+// To is the peer whose mirror gets it.
+type SnapshotInput struct {
+	Job     string
+	Gen     int
+	To      string
+	ToNames []string
+}
+
+// EvalInput is an eval of a Job: what to run, from the body of the request.
+type EvalInput struct {
+	Job   string
+	Gen   int
+	Order wire.EvalOrder
 }
 
 // FinishNotice names a finish the owner has under way: the notice that its
@@ -111,6 +129,11 @@ type Local interface {
 	AbortTransfer(ctx context.Context, in TransferInput) (wire.Transfer, error)
 	// Finish stops and seals the Job, writes `finishing` and sends the commit to In.To.
 	Finish(ctx context.Context, in FinishInput) (wire.Finish, error)
+	// Snapshot captures a Job's worktree, without stopping it, into the mirror of To.
+	Snapshot(ctx context.Context, in SnapshotInput) (wire.Snapshot, error)
+	// Eval starts an eval of a Job; EvalShow says how one went, with the end of its log.
+	Eval(ctx context.Context, in EvalInput) (wire.Eval, error)
+	EvalShow(ctx context.Context, id, eval string) (wire.Eval, []byte, error)
 	// FinishDone marks done the Job whose finish arrived; FinishAbort gives the finish up.
 	FinishDone(ctx context.Context, in FinishNotice) (wire.JobView, error)
 	FinishAbort(ctx context.Context, in FinishNotice) (wire.JobView, error)
@@ -228,7 +251,7 @@ func (s Server) dispatch(ctx context.Context, req wire.Request, body []byte) (wi
 	case wire.OpPrepare:
 		t, err := s.Local.Prepare(ctx, PrepareInput{
 			Job: req.Job, Gen: req.Gen, Transfer: req.Transfer, Harness: req.Harness, Repo: req.Repo,
-			Commit: req.Commit, CreatedBy: req.CreatedBy, CreatedAt: req.CreatedAt, History: req.History,
+			Commit: req.Commit, CreatedBy: req.CreatedBy, CreatedAt: req.CreatedAt, History: req.History, Base: req.Base,
 		}, body)
 		return wire.Response{Transfer: &t}, nil, err
 	case wire.OpActivate:
@@ -243,6 +266,19 @@ func (s Server) dispatch(ctx context.Context, req wire.Request, body []byte) (wi
 		return one(s.Local.FinishDone(ctx, FinishNotice{Job: req.Job, Gen: req.Gen, Finish: req.Finish}))
 	case wire.OpFinishAbort:
 		return one(s.Local.FinishAbort(ctx, FinishNotice{Job: req.Job, Gen: req.Gen, Finish: req.Finish}))
+	case wire.OpEval:
+		var order wire.EvalOrder
+		if err := json.Unmarshal(body, &order); err != nil {
+			return wire.Response{}, nil, domain.NewError(domain.CodeInvalidRequest, "the body of an eval is not an order: "+err.Error(), nil)
+		}
+		e, err := s.Local.Eval(ctx, EvalInput{Job: req.Job, Gen: req.Gen, Order: order})
+		return wire.Response{Eval: &e}, nil, err
+	case wire.OpEvalShow:
+		e, tail, err := s.Local.EvalShow(ctx, req.Job, req.Eval)
+		return wire.Response{Eval: &e}, tail, err
+	case wire.OpSnapshot:
+		snap, err := s.Local.Snapshot(ctx, SnapshotInput{Job: req.Job, Gen: req.Gen, To: req.To, ToNames: req.ToNames})
+		return wire.Response{Snapshot: &snap}, nil, err
 	}
 	return wire.Response{}, nil, domain.NewError(domain.CodeInvalidRequest, "unknown op", nil)
 }

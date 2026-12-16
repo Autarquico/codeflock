@@ -43,6 +43,7 @@ func run() int {
 		Notify:      codexNotify,
 		Hook:        hookWaiting,
 		Notice:      runNotice,
+		EvalRunner:  runEval,
 		PeerServe:   local.servePeer,
 		PeerAttach:  local.attachPeer,
 		Interactive: func() bool { return isTerminal(os.Stdin) && isTerminal(os.Stderr) },

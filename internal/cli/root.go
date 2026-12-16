@@ -44,6 +44,8 @@ type Options struct {
 	// Notice the detached process that tells the person (`cflk internal notice`).
 	Hook   func(event, launchDir string) error
 	Notice func(launchDir, event, key string) error
+	// EvalRunner is `cflk internal eval DIR`: the process of an eval.
+	EvalRunner func(evalDir string) error
 	// PeerServe answers one request of another peer read from stdin on stdout
 	// (`cflk peer`), and PeerAttach enters a Job's terminal for it
 	// (`cflk peer attach`). Both are what `ssh <peer> cflk peer` runs.
@@ -80,11 +82,23 @@ func RunContextWith(ctx context.Context, opts Options, args []string, stdin io.R
 	root.InitDefaultCompletionCmd()
 	reportUsageAsInvalidRequest(root)
 	if err := root.ExecuteContext(ctx); err != nil {
+		var quiet exitCode
+		if errors.As(err, &quiet) {
+			return int(quiet)
+		}
 		debug, _ := root.PersistentFlags().GetBool(flagDebug)
 		return report(stdout, stderr, err, jsonRequested(root, args), debug)
 	}
 	return 0
 }
+
+// exitCode ends a command that already said what happened with that code,
+// printing nothing more: `cflk eval --wait` of an eval that did not pass.
+type exitCode int
+
+func (c exitCode) Error() string { return fmt.Sprintf("exit %d", int(c)) }
+
+func exitWith(code int) error { return exitCode(code) }
 
 // jsonRequested also looks at the raw arguments: a usage error can stop flag
 // parsing before --json was read, and its report must still be JSON.

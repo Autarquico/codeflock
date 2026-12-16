@@ -37,6 +37,7 @@ const (
 	CodeRepoConfigInvalid        Code = "CF_REPO_CONFIG_INVALID"
 	CodeIdempotencyMismatch      Code = "CF_IDEMPOTENCY_MISMATCH"
 	CodeInProgress               Code = "CF_IN_PROGRESS"
+	CodeEvalFailed               Code = "CF_EVAL_FAILED"
 	CodeCursorExpired            Code = "CF_CURSOR_EXPIRED"
 	CodeConfirmationStale        Code = "CF_CONFIRMATION_STALE"
 	CodeNotImplemented           Code = "CF_NOT_IMPLEMENTED"
@@ -86,6 +87,7 @@ var exitCodes = map[Code]int{
 	CodeDependencyCycle:          4,
 	CodeCursorExpired:            4,
 	CodePolicyDenied:             5,
+	CodeEvalFailed:               5,
 	CodeBudgetExceeded:           5,
 	CodeSecretUnavailable:        5,
 	CodeControllerUnreachable:    6,

@@ -5,14 +5,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"log/slog"
-	"os"
-	"path/filepath"
 	"strings"
 	"time"
 
 	"github.com/Autarquico/codeflock/internal/cli"
-	"github.com/Autarquico/codeflock/internal/config"
 	"github.com/Autarquico/codeflock/internal/domain"
 	"github.com/Autarquico/codeflock/internal/peer/discovery"
 	"github.com/Autarquico/codeflock/internal/peer/job"
@@ -20,7 +16,6 @@ import (
 	"github.com/Autarquico/codeflock/internal/peer/runner"
 	"github.com/Autarquico/codeflock/internal/peer/server"
 	"github.com/Autarquico/codeflock/internal/peer/wire"
-	"github.com/Autarquico/codeflock/internal/worker/gitops"
 )
 
 // This file is the source of a movement: the peer that owns the Job stops it,
@@ -129,6 +124,9 @@ func (p *peer) stopAndReserve(ctx context.Context, in server.MoveInput, to strin
 		return job.Job{}, nil, err
 	}
 	defer release()
+	if err := p.refuseDuringEval(in.Job, "move"); err != nil {
+		return job.Job{}, nil, err
+	}
 	if err := p.runner.Stop(ctx, in.Job, runner.Expect(in.Gen)); err != nil {
 		return job.Job{}, nil, mapErr(err)
 	}
@@ -174,10 +172,6 @@ func (p *peer) reserve(ctx context.Context, in server.MoveInput, to string) (job
 		if j.State != job.Stopped {
 			return domain.NewError(domain.CodeInvalidTransition, fmt.Sprintf("job %s is %s, not stopped: it cannot be moved until `cflk stop` ends its agent", j.ID, j.State), nil)
 		}
-		wt := p.store.WorktreeDir(j.ID, j.Gen)
-		if err := cleanSubmodules(ctx, wt); err != nil {
-			return err
-		}
 		commit, err := p.seal(ctx, *j)
 		if err != nil {
 			return fmt.Errorf("sealing the work of job %s: %w", j.ID, err)
@@ -212,19 +206,7 @@ func (p *peer) exportSession(ctx context.Context, j job.Job) ([]byte, error) {
 // in the repository of the worktree. The branch and the files of the worktree
 // are not touched: a movement that is given up leaves the Job as it was.
 func (p *peer) seal(ctx context.Context, j job.Job) (string, error) {
-	wt := p.store.WorktreeDir(j.ID, j.Gen)
-	if err := os.MkdirAll(filepath.Join(p.root, "worker"), 0o700); err != nil {
-		return "", err
-	}
-	g, err := gitops.New(ctx, gitops.Options{Paths: config.Paths{DataDir: p.root}, Log: slog.New(slog.DiscardHandler)})
-	if err != nil {
-		return "", err
-	}
-	head, err := g.Head(ctx, wt)
-	if err != nil {
-		return "", err
-	}
-	sealed, err := g.Snapshot(ctx, wt, gitops.SnapshotIntent{Project: j.ID, ParentOID: head, At: time.Now(), Exclude: config.DefaultCheckpointExclude()}, gitops.Forbidden{})
+	commit, err := p.capture(ctx, j)
 	if err != nil {
 		return "", err
 	}
@@ -232,10 +214,10 @@ func (p *peer) seal(ctx context.Context, j job.Job) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	if _, err := git(ctx, wt, "update-ref", ref, sealed.Commit); err != nil {
+	if _, err := git(ctx, p.store.WorktreeDir(j.ID, j.Gen), "update-ref", ref, commit); err != nil {
 		return "", err
 	}
-	return sealed.Commit, nil
+	return commit, nil
 }
 
 // cleanSubmodules refuses a worktree with a submodule that has changes of its
@@ -247,7 +229,7 @@ func cleanSubmodules(ctx context.Context, wt string) error {
 	}
 	for line := range strings.SplitSeq(out, "\n") {
 		if sub, path, ok := changedEntry(line); ok && len(sub) == 4 && sub[0] == 'S' && (sub[2] == 'M' || sub[3] == 'U') {
-			return domain.NewError(domain.CodeInvalidTransition, fmt.Sprintf("the submodule %s has changes that a move would not take: commit or discard them first", path), nil)
+			return domain.NewError(domain.CodeInvalidTransition, fmt.Sprintf("the submodule %s has changes of its own that would not travel with the work of the Job (a move, a finish, a diff or an eval): commit or discard them first", path), nil)
 		}
 	}
 	return nil
@@ -294,7 +276,7 @@ func (l *localJobs) deliver(ctx context.Context, p *peer, target discovery.Peer,
 	}
 	if _, _, err := l.order(ctx, target, prepareTimeout, wire.Request{
 		Op: wire.OpPrepare, Job: j.ID, Gen: mv.Gen, Transfer: mv.Transfer, Harness: harness, Repo: j.Repo, Commit: mv.Commit,
-		CreatedBy: j.CreatedBy, CreatedAt: j.CreatedAt, History: wireHistory(j.History),
+		CreatedBy: j.CreatedBy, CreatedAt: j.CreatedAt, History: wireHistory(j.History), Base: j.BaseCommit,
 	}, archive); err != nil {
 		return cli.JobView{}, stuck(j, target, err)
 	}

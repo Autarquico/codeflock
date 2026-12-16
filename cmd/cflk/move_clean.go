@@ -44,6 +44,9 @@ func (l *localJobs) Clean(ctx context.Context, id string, force bool) (cli.JobVi
 	var out job.Job
 	err = p.store.WithLock(id, func(j *job.Job) error {
 		out = *j
+		if err := p.refuseDuringEval(j.ID, "clean"); err != nil {
+			return err
+		}
 		if j.State != job.Moved && j.State != job.Done && j.State != job.Stopped {
 			return domain.NewError(domain.CodeInvalidTransition, fmt.Sprintf("job %s is %s: only a Job that moved, is done or is stopped can be cleaned", j.ID, j.State), nil)
 		}
@@ -56,6 +59,9 @@ func (l *localJobs) Clean(ctx context.Context, id string, force bool) (cli.JobVi
 			}
 		}
 		if err := p.removeWork(ctx, *j); err != nil {
+			return err
+		}
+		if err := p.removeEvals(ctx, j.ID); err != nil {
 			return err
 		}
 		if j.State != job.Moved {

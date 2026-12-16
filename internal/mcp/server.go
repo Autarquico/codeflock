@@ -47,6 +47,7 @@ type Jobs interface {
 	Run(ctx context.Context, req cli.RunRequest) (cli.JobView, error)
 	List(ctx context.Context, peer string) (cli.JobList, error)
 	Peers(ctx context.Context) ([]cli.PeerView, error)
+	Diff(ctx context.Context, req cli.DiffRequest) (cli.DiffResult, error)
 	Show(ctx context.Context, id string) (cli.JobView, error)
 	Stop(ctx context.Context, id string) (cli.JobView, error)
 	Resume(ctx context.Context, id string) (cli.JobView, error)
@@ -55,6 +56,8 @@ type Jobs interface {
 	Move(ctx context.Context, req cli.MoveRequest) (cli.JobView, error)
 	Pull(ctx context.Context, req cli.PullRequest) (cli.JobView, error)
 	Clean(ctx context.Context, id string, force bool) (cli.JobView, error)
+	Eval(ctx context.Context, req cli.EvalRequest) (cli.EvalView, error)
+	EvalShow(ctx context.Context, id, eid string) (cli.EvalView, error)
 	// Attach opens a window attached to the Job: the server has no terminal.
 	Attach(ctx context.Context, id string, readOnly bool) error
 }

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"io"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -218,7 +219,7 @@ func TestListsAreArraysWhenEmpty(t *testing.T) {
 // The read profile has no tool that changes anything, and asking for one is an unknown tool.
 func TestReadProfileExposesOnlyReadTools(t *testing.T) {
 	s := connect(t, mcp.Read, &fakeJobs{})
-	want := []string{"jobs_attach", "jobs_get", "jobs_list", "jobs_screen", "peers_list"}
+	want := []string{"jobs_attach", "jobs_diff", "jobs_eval_get", "jobs_get", "jobs_list", "jobs_screen", "peers_list"}
 	if got := toolNames(t, s); !slices.Equal(got, want) {
 		t.Errorf("tools = %v, want %v", got, want)
 	}
@@ -230,7 +231,7 @@ func TestReadProfileExposesOnlyReadTools(t *testing.T) {
 }
 
 func TestWriteProfileExposesEveryTool(t *testing.T) {
-	want := []string{"jobs_attach", "jobs_clean", "jobs_get", "jobs_list", "jobs_move", "jobs_pull", "jobs_resume", "jobs_run", "jobs_screen", "jobs_send", "jobs_stop", "peers_list"}
+	want := []string{"jobs_attach", "jobs_clean", "jobs_diff", "jobs_eval", "jobs_eval_get", "jobs_get", "jobs_list", "jobs_move", "jobs_pull", "jobs_resume", "jobs_run", "jobs_screen", "jobs_send", "jobs_stop", "peers_list"}
 	if got := toolNames(t, connect(t, mcp.Write, &fakeJobs{})); !slices.Equal(got, want) {
 		t.Errorf("tools = %v, want %v", got, want)
 	}
@@ -315,7 +316,7 @@ func TestMovePullAndCleanMapToTheirRequests(t *testing.T) {
 	call(t, s, "jobs_pull", map[string]any{"job": id, "finish": true, "push": true})
 	call(t, s, "jobs_pull", map[string]any{"job": id, "finish": true, "abort": true})
 	wantPulls := []cli.PullRequest{{ID: id}, {ID: id, Finish: true, Push: true}, {ID: id, Finish: true, Abort: true}}
-	if !slices.Equal(f.pulls, wantPulls) {
+	if !reflect.DeepEqual(f.pulls, wantPulls) {
 		t.Errorf("pulls = %+v", f.pulls)
 	}
 
@@ -357,4 +358,16 @@ func TestErrorTextReachesTheModelWithoutBidiOrZeroWidthCharacters(t *testing.T) 
 	if got["message"] != "mac-mini: knil down" || got["details"].(map[string]any)["cause"] != "ab" {
 		t.Errorf("format characters survive: %q", got)
 	}
+}
+
+func (f *fakeJobs) Diff(_ context.Context, r cli.DiffRequest) (cli.DiffResult, error) {
+	return cli.DiffResult{Jobs: []cli.JobView{{ID: r.A, State: f.state}}, Diff: " notes.txt | 1 +"}, nil
+}
+
+func (f *fakeJobs) Eval(_ context.Context, r cli.EvalRequest) (cli.EvalView, error) {
+	return cli.EvalView{Job: r.ID, ID: "ev-0000000000001", Status: "running", Argv: r.Argv}, nil
+}
+
+func (f *fakeJobs) EvalShow(_ context.Context, id, _ string) (cli.EvalView, error) {
+	return cli.EvalView{Job: id, ID: "ev-0000000000001", Status: "passed", Log: "ok"}, nil
 }

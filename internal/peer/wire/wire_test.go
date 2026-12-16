@@ -289,3 +289,93 @@ func TestAViewThatNamesAPullRequestIsRefused(t *testing.T) {
 		t.Error("a peer named a pull request")
 	}
 }
+
+func TestASnapshotNamesItsJobAndThePeerThatGetsIt(t *testing.T) {
+	ok := Request{Op: OpSnapshot, Job: "job-aaaaaaaaaa", Gen: 1, To: "laptop"}
+	if err := ok.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	for name, r := range map[string]Request{
+		"no peer":          {Op: OpSnapshot, Job: "job-aaaaaaaaaa", Gen: 1},
+		"no gen":           {Op: OpSnapshot, Job: "job-aaaaaaaaaa", To: "laptop"},
+		"a base":           {Op: OpSnapshot, Job: "job-aaaaaaaaaa", Gen: 1, To: "laptop", Base: strings.Repeat("a", 40)},
+		"a date on a stop": {Op: OpStop, Job: "job-aaaaaaaaaa", CreatedAt: "2026-12-15T10:00:00Z"},
+	} {
+		if err := r.Validate(); err == nil {
+			t.Errorf("%s was taken", name)
+		}
+	}
+	snap := Response{Snapshot: &Snapshot{Commit: strings.Repeat("a", 40), Base: strings.Repeat("b", 40), Ref: "refs/cflk/job-aaaaaaaaaa/snap/x"}}
+	if err := snap.Validate(); err != nil || snap.Expect(ok) != nil {
+		t.Errorf("snapshot answer: %v / %v", err, snap.Expect(ok))
+	}
+	if (Response{Finish: &Finish{ID: "x"}}).Expect(ok) == nil {
+		t.Error("a finish answered a snapshot")
+	}
+	if (JobView{ID: "job-aaaaaaaaaa", State: "running", Base: "nope"}).Validate() == nil {
+		t.Error("a view with a base that is not a commit")
+	}
+}
+
+func TestASnapshotAnswerNamesARefOfTheJobAsked(t *testing.T) {
+	req := Request{Op: OpSnapshot, Job: "job-aaaaaaaaaa", Gen: 1, To: "laptop"}
+	other := Response{Snapshot: &Snapshot{Commit: strings.Repeat("a", 40), Base: strings.Repeat("b", 40), Ref: "refs/cflk/job-bbbbbbbbbb/snap/x"}}
+	if other.Expect(req) == nil {
+		t.Error("a ref of another Job was taken")
+	}
+	branch := Response{Snapshot: &Snapshot{Commit: strings.Repeat("a", 40), Base: strings.Repeat("b", 40), Ref: "refs/heads/main"}}
+	if branch.Expect(req) == nil {
+		t.Error("a branch was taken as a snapshot")
+	}
+}
+
+func TestAnEvalCarriesItsOrderAndAnswersWithTheEval(t *testing.T) {
+	order := Request{Op: OpEval, Job: "job-aaaaaaaaaa", Gen: 1, Size: 10}
+	if err := order.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	show := Request{Op: OpEvalShow, Job: "job-aaaaaaaaaa", Eval: "ev-0000000000001"}
+	if err := show.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	for name, r := range map[string]Request{
+		"an eval without gen":    {Op: OpEval, Job: "job-aaaaaaaaaa", Size: 10},
+		"an eval naming an eval": {Op: OpEval, Job: "job-aaaaaaaaaa", Gen: 1, Eval: "ev-0000000000001"},
+		"an eval id with a path": {Op: OpEvalShow, Job: "job-aaaaaaaaaa", Eval: "../x"},
+		"a stop naming an eval":  {Op: OpStop, Job: "job-aaaaaaaaaa", Eval: "ev-0000000000001"},
+	} {
+		if r.Validate() == nil {
+			t.Errorf("%s was taken", name)
+		}
+	}
+	ok := Response{Eval: &Eval{ID: "ev-0000000000001", Status: "running", Commit: strings.Repeat("a", 40)}}
+	if err := ok.Validate(); err != nil || ok.Expect(order) != nil || ok.Expect(show) != nil {
+		t.Errorf("an eval answer: %v / %v / %v", err, ok.Expect(order), ok.Expect(show))
+	}
+	other := Response{Eval: &Eval{ID: "ev-0000000000002", Status: "passed"}}
+	if other.Expect(show) == nil {
+		t.Error("eval-show answered with another eval")
+	}
+	if (Response{Eval: &Eval{ID: "ev-0000000000001", Status: "won"}}).Validate() == nil {
+		t.Error("an unknown status")
+	}
+	if (Response{Snapshot: &Snapshot{Commit: strings.Repeat("a", 40), Base: strings.Repeat("a", 40), Ref: "refs/cflk/job-aaaaaaaaaa/snap/x"}}).Expect(order) == nil {
+		t.Error("a snapshot answered an eval")
+	}
+}
+
+func TestAViewSaysItsLastEvalWithinBounds(t *testing.T) {
+	ok := JobView{ID: "job-aaaaaaaaaa", State: "running", LastEval: "passed", LastEvalCommit: strings.Repeat("a", 40), LastEvalAt: "2026-12-15T10:00:00Z"}
+	if err := ok.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	for name, v := range map[string]JobView{
+		"a status": {ID: "job-aaaaaaaaaa", State: "running", LastEval: "great"},
+		"a commit": {ID: "job-aaaaaaaaaa", State: "running", LastEvalCommit: "HEAD"},
+		"a time":   {ID: "job-aaaaaaaaaa", State: "running", LastEvalAt: "yesterday"},
+	} {
+		if v.Validate() == nil {
+			t.Errorf("%s that is not one was taken", name)
+		}
+	}
+}

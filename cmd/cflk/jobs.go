@@ -12,6 +12,7 @@ import (
 	"runtime"
 	"strings"
 	"sync"
+	"time"
 
 	"golang.org/x/sys/unix"
 
@@ -76,6 +77,8 @@ type overrides struct {
 	name, root, share string
 	agents            map[string]runner.Agent
 	wrapper           func(launchDir string) []string
+	// evaluator is the argv of the process of an eval (`cflk internal eval DIR`).
+	evaluator func(evalDir string) []string
 	// sessions, installed, faults and stopper stand in for the conversations of the
 	// machine, its harness binaries, the failures of a movement and the end of a process group.
 	sessions  *sessions.Local
@@ -230,6 +233,7 @@ func (p *peer) start(ctx context.Context, sp startSpec) (cli.JobView, error) {
 	proto := job.Job{
 		Repo: sp.repo, Harness: sp.harness, Gen: 1, Peer: p.name, State: job.Stopped, CreatedBy: sp.createdBy,
 		CreatedAt: job.Now(), History: []job.Entry{{Gen: 1, Peer: p.name, Commit: sp.commit, At: job.Now()}},
+		BaseCommit: sp.commit,
 	}
 	create := p.store.Create
 	if sp.id != "" {
@@ -524,7 +528,29 @@ func view(j job.Job, problem string) cli.JobView {
 	if j.State == job.Finishing && j.Finish != nil {
 		v.FinishID = j.Finish.ID
 	}
+	v.Base = baseOf(j)
+	if e := j.LastEval; e != nil {
+		v.LastEval, v.LastEvalCommit, v.LastEvalAt = e.Status, e.Commit, timeText(e.At)
+	}
 	return v
+}
+
+// baseOf is the commit the Job started from: for a Job of 0.6, which did not
+// keep it, the oldest of its history, which is the start unless it moved more
+// than wire.MaxHistory times.
+func baseOf(j job.Job) string {
+	if j.BaseCommit != "" || len(j.History) == 0 {
+		return j.BaseCommit
+	}
+	return j.History[0].Commit
+}
+
+// timeText is t as the wire carries it; empty for a zero time.
+func timeText(t time.Time) string {
+	if t.IsZero() {
+		return ""
+	}
+	return t.UTC().Format(time.RFC3339)
 }
 
 func invalid(format string, args ...any) error {

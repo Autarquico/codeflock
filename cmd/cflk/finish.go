@@ -6,11 +6,13 @@ import (
 	"fmt"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/Autarquico/codeflock/internal/cli"
 	"github.com/Autarquico/codeflock/internal/domain"
 	"github.com/Autarquico/codeflock/internal/peer/checkout"
 	"github.com/Autarquico/codeflock/internal/peer/discovery"
+	"github.com/Autarquico/codeflock/internal/peer/eval"
 	"github.com/Autarquico/codeflock/internal/peer/job"
 	"github.com/Autarquico/codeflock/internal/peer/remote"
 	"github.com/Autarquico/codeflock/internal/peer/runner"
@@ -66,11 +68,8 @@ func (l *localJobs) finish(ctx context.Context, in server.FinishInput) (wire.Fin
 	case job.Moving:
 		return wire.Finish{}, movingError(j)
 	default:
-		if err := cleanSubmodules(ctx, p.store.WorktreeDir(j.ID, j.Gen)); err != nil {
+		if err := p.stopForFinish(ctx, j, in.Gen); err != nil {
 			return wire.Finish{}, err
-		}
-		if err := p.runner.Stop(ctx, in.Job, runner.Expect(in.Gen)); err != nil {
-			return wire.Finish{}, mapErr(err)
 		}
 	}
 	sealed, err := p.sealFinish(ctx, in)
@@ -87,6 +86,24 @@ func (l *localJobs) finish(ctx context.Context, in server.FinishInput) (wire.Fin
 	return out, nil
 }
 
+// stopForFinish stops the agent of a Job a finish takes, holding the start lock
+// an eval takes too: no eval starts between the look for one and the stop, and
+// once stopped the Job is no longer one an eval starts on.
+func (p *peer) stopForFinish(ctx context.Context, j job.Job, gen int) error {
+	release, err := p.store.LockStart(j.ID)
+	if err != nil {
+		return err
+	}
+	defer release()
+	if err := p.refuseDuringEval(j.ID, "finish"); err != nil {
+		return err
+	}
+	if err := cleanSubmodules(ctx, p.store.WorktreeDir(j.ID, j.Gen)); err != nil {
+		return err
+	}
+	return mapErr(p.runner.Stop(ctx, j.ID, runner.Expect(gen)))
+}
+
 // sealFinish is steps 1 to 2 of a finish under the Job's lock: the work is sealed
 // into a commit and `finishing` is written with it. A Job that is finishing
 // already (or done by a finish) is returned as it is.
@@ -96,15 +113,17 @@ func (p *peer) sealFinish(ctx context.Context, in server.FinishInput) (job.Job, 
 		if err := j.ExpectGen(in.Gen); err != nil {
 			return err
 		}
+		if j.State != job.Done { // finishing too: the eval may be the one of this finish
+			if err := p.refuseDuringEval(j.ID, "finish"); err != nil {
+				return err
+			}
+		}
 		switch {
 		case j.Finish != nil && (j.State == job.Finishing || j.State == job.Done):
 			out = *j
 			return nil
 		case j.State != job.Stopped:
 			return domain.NewError(domain.CodeInvalidTransition, fmt.Sprintf("job %s is %s, not stopped: it cannot be finished until `cflk stop` ends its agent", j.ID, j.State), nil)
-		}
-		if err := cleanSubmodules(ctx, p.store.WorktreeDir(j.ID, j.Gen)); err != nil {
-			return err
 		}
 		commit, err := p.seal(ctx, *j)
 		if err != nil {
@@ -196,6 +215,11 @@ func (l *localJobs) endFinish(_ context.Context, in server.FinishNotice, to job.
 		if j.State != job.Finishing || j.Finish == nil || j.Finish.ID != in.Finish {
 			return domain.NewError(domain.CodeInvalidTransition, fmt.Sprintf("job %s is %s: that is not the finish in progress", j.ID, j.State), nil)
 		}
+		if to == job.Done {
+			if err := p.refuseDuringEval(j.ID, "finish"); err != nil {
+				return err
+			}
+		}
 		if err := j.Transition(to); err != nil {
 			return err
 		}
@@ -222,6 +246,14 @@ func (f *fleet) Pull(ctx context.Context, req cli.PullRequest) (cli.JobView, err
 	if !wire.ValidName(self) {
 		return cli.JobView{}, invalid("the name of this machine, %q, cannot travel to a peer: use letters, digits, '.', '_' and '-'", self)
 	}
+	if len(req.Eval) > 0 || req.EvalTimeout != 0 { // before anything stops: an order the owner refuses would cost the finish
+		if !req.Finish || req.Abort || len(req.Eval) == 0 || req.Eval[0] == "" {
+			return cli.JobView{}, invalid("--eval goes with --finish (not --abort), and a command after --")
+		}
+		if _, err := eval.CheckTimeout(req.EvalTimeout); err != nil {
+			return cli.JobView{}, invalid("%v", err)
+		}
+	}
 	o, err := f.locate(ctx, req.ID)
 	if err != nil {
 		return cli.JobView{}, err
@@ -239,7 +271,7 @@ func (f *fleet) Pull(ctx context.Context, req cli.PullRequest) (cli.JobView, err
 		}
 	}
 	if req.Finish {
-		v, fin, err := f.finish(ctx, o, me, names, req.Push || req.PR != nil)
+		v, fin, err := f.finish(ctx, o, me, names, req.Push || req.PR != nil, wire.EvalOrder{Argv: req.Eval, Timeout: int(req.EvalTimeout / time.Second)})
 		if err != nil || req.PR == nil {
 			return v, err
 		}
@@ -251,13 +283,13 @@ func (f *fleet) Pull(ctx context.Context, req cli.PullRequest) (cli.JobView, err
 
 // finish asks the owner for the finish and brings its commit to the repository of
 // the current directory as the branch cflk/<id>.
-func (f *fleet) finish(ctx context.Context, o owner, self string, names []string, push bool) (cli.JobView, finished, error) {
-	v, fin, err := f.finishOnce(ctx, o, self, names, push)
+func (f *fleet) finish(ctx context.Context, o owner, self string, names []string, push bool, check wire.EvalOrder) (cli.JobView, finished, error) {
+	v, fin, err := f.finishOnce(ctx, o, self, names, push, check)
 	fin.view = v
 	return v, fin, err
 }
 
-func (f *fleet) finishOnce(ctx context.Context, o owner, self string, names []string, push bool) (cli.JobView, finished, error) {
+func (f *fleet) finishOnce(ctx context.Context, o owner, self string, names []string, push bool, check wire.EvalOrder) (cli.JobView, finished, error) {
 	src, err := sourceOf(ctx, "")
 	if err != nil {
 		return cli.JobView{}, finished{}, err
@@ -289,6 +321,11 @@ func (f *fleet) finishOnce(ctx context.Context, o owner, self string, names []st
 		v, err := finishedAlready(ctx, src.dir, o.view, branch, info.Commit, push)
 		return v, fin, err
 	}
+	if len(check.Argv) > 0 {
+		if err := f.evalFinish(ctx, o, info, check); err != nil {
+			return cli.JobView{}, finished{}, err
+		}
+	}
 	if err := p.releaseBranch(ctx, src.dir, o.view.ID, branch); err != nil {
 		return cli.JobView{}, finished{}, finishStuck(o.view.ID, err)
 	}
@@ -317,6 +354,47 @@ func (f *fleet) finishOnce(ctx context.Context, o owner, self string, names []st
 	}
 	return cli.JobView(*resp.Job), fin, dropSealRef(ctx, src.dir, o.view.ID, o.view.Gen+1)
 }
+
+// evalFinish evaluates the commit a finish sealed, before anything is brought
+// here, and waits for the result. One that does not pass gives the finish up:
+// the Job goes back to stopped, as with `pull --finish --abort`.
+func (f *fleet) evalFinish(ctx context.Context, o owner, info wire.Finish, check wire.EvalOrder) error {
+	check.Finish = info.ID
+	o.view.FinishID = info.ID
+	giveUp := func(why error) error {
+		if _, err := f.abortFinish(context.WithoutCancel(ctx), o); err != nil {
+			return fmt.Errorf("%w; and the finish could not be given up: %w (`cflk pull --finish --abort %s`)", why, err, o.view.ID)
+		}
+		return why
+	}
+	started, err := f.evalOrder(ctx, o, check)
+	if err != nil {
+		return giveUp(err)
+	}
+	// Whoever cannot see the eval to its end leaves the Job finishing and says so.
+	pending := func(why error) error {
+		return fmt.Errorf("%w: the eval %s goes on and the Job stays finishing: `cflk eval %s --show %s` says how it ended; "+
+			"if it passed, `cflk pull --finish %s` brings the work, otherwise `cflk pull --finish --abort %s`", why, started.ID, o.view.ID, started.ID, o.view.ID, o.view.ID)
+	}
+	v := started
+	for v.Status == eval.Running {
+		select {
+		case <-ctx.Done():
+			return pending(ctx.Err())
+		case <-time.After(evalFinishPoll):
+		}
+		if v, err = f.EvalShow(ctx, o.view.ID, started.ID); err != nil {
+			return pending(err)
+		}
+	}
+	if v.Status != eval.Passed {
+		return giveUp(domain.NewError(domain.CodeEvalFailed, fmt.Sprintf("the eval %s of what job %s would bring is %s: nothing was brought and the Job is stopped again (`cflk eval %s --show %s`)", v.ID, o.view.ID, v.Status, o.view.ID, v.ID), nil))
+	}
+	return nil
+}
+
+// evalFinishPoll is how often a finish asks how its eval goes.
+var evalFinishPoll = time.Second
 
 // abortFinish asks the owner to leave `finishing`. It only counts when the owner answers.
 func (f *fleet) abortFinish(ctx context.Context, o owner) (cli.JobView, error) {

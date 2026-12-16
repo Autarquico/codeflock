@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 	"text/tabwriter"
+	"time"
 
 	"github.com/spf13/cobra"
 
@@ -41,6 +42,12 @@ type JobView struct {
 	History   []domain.HistoryStep `json:"history,omitempty"`
 	// PR is the pull request a `pull --finish --pr` opened or found.
 	PR string `json:"pr,omitempty"`
+	// Base is the commit the Job started from.
+	Base string `json:"base,omitempty"`
+	// LastEval is the status of the last eval of the Job, over LastEvalCommit, ended at LastEvalAt (RFC 3339).
+	LastEval       string `json:"last_eval,omitempty"`
+	LastEvalCommit string `json:"last_eval_commit,omitempty"`
+	LastEvalAt     string `json:"last_eval_at,omitempty"`
 }
 
 // UnreachablePeer is a peer that did not answer a listing, and why.
@@ -93,6 +100,10 @@ type PullRequest struct {
 	Finish, Push, Abort bool
 	// PR, with Finish, also opens the pull request of the branch (and pushes it).
 	PR *PROptions
+	// Eval is a command (argv, no shell) run over what the finish brings before
+	// it is brought, for at most EvalTimeout: if it does not pass, nothing is.
+	Eval        []string
+	EvalTimeout time.Duration
 }
 
 // PROptions is the pull request of a finish: its title (the branch when empty),
@@ -106,6 +117,52 @@ type PROptions struct {
 	Strategy string
 	Now      bool
 }
+
+// DiffRequest compares the work of Job A with where it started, or, with B,
+// with the work of B; Patch asks for the changes, not only their summary.
+type DiffRequest struct {
+	A, B  string
+	Patch bool
+}
+
+// DiffResult is the Jobs compared and the diff between the commits From and To.
+type DiffResult struct {
+	Jobs []JobView `json:"jobs"`
+	From string    `json:"from"`
+	To   string    `json:"to"`
+	Diff string    `json:"diff"`
+	// ApproxBase says the Job did not keep its base (it is of 0.6): From is
+	// the oldest commit of its history.
+	ApproxBase bool `json:"approx_base,omitempty"`
+}
+
+// EvalRequest runs Argv over a snapshot of the work of Job ID, without a
+// shell, for at most Timeout (zero is the default of its owner).
+type EvalRequest struct {
+	ID      string
+	Argv    []string
+	Timeout time.Duration
+}
+
+// EvalView is an eval of a Job: what ran, over which commit, and how it went.
+// Log is the end of its log, when it was asked for.
+type EvalView struct {
+	Job       string   `json:"job"`
+	Peer      string   `json:"peer"`
+	ID        string   `json:"id"`
+	Status    string   `json:"status"`
+	Commit    string   `json:"commit,omitempty"`
+	Argv      []string `json:"argv,omitempty"`
+	ExitCode  *int     `json:"exit_code,omitempty"`
+	StartedAt string   `json:"started_at,omitempty"`
+	EndedAt   string   `json:"ended_at,omitempty"`
+	Survivors bool     `json:"survivors,omitempty"`
+	Problem   string   `json:"problem,omitempty"`
+	Log       string   `json:"log,omitempty"`
+}
+
+// Exit codes of `cflk eval --wait` and `--show` for an eval that ended.
+var evalExit = map[string]int{"passed": 0, "failed": 1, "timeout": 124, "error": 125}
 
 // PeerView is a peer as `cflk peers` shows it.
 type PeerView struct {
@@ -175,6 +232,11 @@ type Jobs interface {
 	// Clean deletes what is left of a moved, done or stopped Job on this peer.
 	// Clean refuses a Job whose work nothing retrieved, unless force.
 	Clean(ctx context.Context, id string, force bool) (JobView, error)
+	// Diff compares the work of Jobs, captured without stopping them.
+	Diff(ctx context.Context, req DiffRequest) (DiffResult, error)
+	// Eval starts an eval of a Job; EvalShow is one (the last when eid is empty).
+	Eval(ctx context.Context, req EvalRequest) (EvalView, error)
+	EvalShow(ctx context.Context, id, eid string) (EvalView, error)
 	Screen(ctx context.Context, id string) (string, error)
 	Send(ctx context.Context, id, text string) (JobView, error)
 	// Attach enters the terminal of the Job and returns when the person leaves it.
@@ -344,11 +406,23 @@ func newJobCmds(opts Options) []*cobra.Command {
 	move.Flags().Bool("retry", false, "repeat a move that was left unconfirmed (moving) with the same transfer")
 	move.Flags().Bool("abort", false, "give up a move that was left unconfirmed: the Job goes back to stopped here")
 
-	pull := jobCmd(opts, "pull JOB | pull --finish [--push] JOB | pull --finish --abort JOB",
-		"Bring a Job here: move it to this peer, or stop it and take its branch cflk/<id> into this repository", cobra.ExactArgs(1),
+	pull := jobCmd(opts, "pull JOB | pull --finish [--push] JOB [--eval -- COMMAND…] | pull --finish --abort JOB",
+		"Bring a Job here: move it to this peer, or stop it and take its branch cflk/<id> into this repository", cobra.MinimumNArgs(1),
 		func(cmd *cobra.Command, jobs Jobs, args []string) error {
 			f := cmd.Flags()
 			req := PullRequest{ID: args[0]}
+			withEval, _ := f.GetBool("eval")
+			switch dash := cmd.ArgsLenAtDash(); {
+			case withEval && (dash != 1 || len(args) < 2):
+				return domain.NewError(domain.CodeInvalidRequest, "say what to run after --: cflk pull --finish JOB --eval -- COMMAND [ARGS]", nil)
+			case !withEval && len(args) > 1:
+				return domain.NewError(domain.CodeInvalidRequest, "pull takes one Job; a command after -- goes with --eval", nil)
+			case !withEval && f.Changed("eval-timeout"):
+				return domain.NewError(domain.CodeInvalidRequest, "--eval-timeout goes with --eval", nil)
+			case withEval:
+				req.Eval = args[1:]
+				req.EvalTimeout, _ = f.GetDuration("eval-timeout") // bounded where the eval is ordered
+			}
 			req.Finish, _ = f.GetBool("finish")
 			req.Push, _ = f.GetBool("push")
 			req.Abort, _ = f.GetBool("abort")
@@ -385,6 +459,8 @@ func newJobCmds(opts Options) []*cobra.Command {
 	pull.Flags().Bool("merge", false, "with --finish, also merge the pull request once its checks pass, bound to the sealed commit; asks first, on a terminal only")
 	pull.Flags().String("strategy", "squash", "with --merge: squash, merge or rebase")
 	pull.Flags().Bool("now", false, "with --merge, merge without waiting for the checks (auto-merge off)")
+	pull.Flags().Bool("eval", false, "with --finish, run the command after -- over what it would bring, first: if it does not pass, nothing is brought")
+	pull.Flags().Duration("eval-timeout", 0, "how long the --eval command may take, up to 2h (default 10m)")
 
 	clean := jobCmd(opts, "clean JOB", "Delete what is left on this peer of a moved, done or stopped Job (worktrees, trust, mirror refs)", cobra.ExactArgs(1),
 		func(cmd *cobra.Command, jobs Jobs, args []string) error {
@@ -436,7 +512,169 @@ Work that moved to another peer, or was fetched by a finish, is theirs.`
 		})
 	attach.Flags().Bool("read-only", false, "what you type does not reach the agent")
 
-	return []*cobra.Command{run, ps, peers, show, stop, resume, move, pull, clean, screen, send, attach, newPeerCmd(opts), newInternalCmd(opts)}
+	diff := jobCmd(opts, "diff JOB [JOB] [--patch]",
+		"Compare the work of a Job with where it started, or of two Jobs of one repository, without stopping them", cobra.RangeArgs(1, 2),
+		func(cmd *cobra.Command, jobs Jobs, args []string) error {
+			req := DiffRequest{A: args[0]}
+			if len(args) == 2 {
+				req.B = args[1]
+			}
+			req.Patch, _ = cmd.Flags().GetBool("patch")
+			res, err := jobs.Diff(cmd.Context(), req)
+			if err != nil {
+				return err
+			}
+			return emit(cmd, res, func(w io.Writer) error { return printDiff(w, res, time.Now()) })
+		})
+	diff.Flags().Bool("patch", false, "the changes themselves, not only which files changed and how much")
+
+	return []*cobra.Command{run, ps, peers, show, stop, resume, move, pull, clean, diff, newEvalCmd(opts), screen, send, attach, newPeerCmd(opts), newInternalCmd(opts)}
+}
+
+// evalPoll is how often `cflk eval --wait` asks how the eval goes.
+var evalPoll = 2 * time.Second
+
+func newEvalCmd(opts Options) *cobra.Command {
+	cmd := jobCmd(opts, "eval JOB [--wait] [--timeout 10m] -- COMMAND [ARGS] | eval JOB --show [EVAL]",
+		"Run a command over a snapshot of the work of a Job, in a worktree of its own, on its peer", cobra.MinimumNArgs(1),
+		func(cmd *cobra.Command, jobs Jobs, args []string) error {
+			f := cmd.Flags()
+			show, _ := f.GetBool("show")
+			wait, _ := f.GetBool("wait")
+			timeout, _ := f.GetDuration("timeout")
+			dash := cmd.ArgsLenAtDash()
+			if show {
+				if dash >= 0 || len(args) > 2 || wait || f.Changed("timeout") {
+					return domain.NewError(domain.CodeInvalidRequest, "--show takes a Job and, optionally, the id of one of its evals", nil)
+				}
+				eid := ""
+				if len(args) == 2 {
+					eid = args[1]
+				}
+				v, err := jobs.EvalShow(cmd.Context(), args[0], eid)
+				if err != nil {
+					return err
+				}
+				return emitEval(cmd, v)
+			}
+			if f.Changed("timeout") && timeout < time.Second {
+				return domain.NewError(domain.CodeInvalidRequest, "--timeout is at least 1s", nil)
+			}
+			if dash != 1 || len(args) < 2 {
+				return domain.NewError(domain.CodeInvalidRequest, "say what to run after --: cflk eval JOB -- COMMAND [ARGS]", nil)
+			}
+			v, err := jobs.Eval(cmd.Context(), EvalRequest{ID: args[0], Argv: args[1:], Timeout: timeout})
+			if err != nil {
+				return err
+			}
+			if !wait {
+				return emit(cmd, v, func(w io.Writer) error {
+					_, err := fmt.Fprintf(w, "eval %s of %s started on %s over %.12s\nsee it with: cflk eval %s --show %s\n", v.ID, v.Job, v.Peer, v.Commit, v.Job, v.ID)
+					return err
+				})
+			}
+			for v.Status == "running" {
+				select {
+				case <-cmd.Context().Done():
+					return cmd.Context().Err()
+				case <-time.After(evalPoll):
+				}
+				if v, err = jobs.EvalShow(cmd.Context(), args[0], v.ID); err != nil {
+					return err
+				}
+			}
+			return emitEval(cmd, v)
+		})
+	f := cmd.Flags()
+	f.Bool("wait", false, "wait for it to end, print the end of its log and exit with 0 (passed), 1 (failed), 124 (timeout) or 125 (error)")
+	f.Duration("timeout", 0, "how long it may take, up to 2h (default 10m)")
+	f.Bool("show", false, "show an eval of the Job (the last one without an id)")
+	return cmd
+}
+
+// emitEval prints an eval and, when it has ended, exits with the code of its result.
+func emitEval(cmd *cobra.Command, v EvalView) error {
+	if err := emit(cmd, v, func(w io.Writer) error { return printEval(w, v) }); err != nil {
+		return err
+	}
+	if code, ok := evalExit[v.Status]; ok && code != 0 {
+		return exitWith(code)
+	}
+	return nil
+}
+
+func printEval(w io.Writer, v EvalView) error {
+	exit := "-"
+	if v.ExitCode != nil {
+		exit = fmt.Sprint(*v.ExitCode)
+	}
+	if _, err := fmt.Fprintf(w, "eval %s of %s on %s: %s (exit %s)\ncommit %.12s, %s\nran: %s\n", v.ID, v.Job, v.Peer, v.Status, exit, v.Commit, span(v.StartedAt, v.EndedAt), strings.Join(v.Argv, " ")); err != nil {
+		return err
+	}
+	if v.Survivors {
+		fmt.Fprintln(w, "some of its processes outlived the kill at its timeout")
+	}
+	if v.Problem != "" {
+		fmt.Fprintln(w, "problem:", v.Problem)
+	}
+	if v.Log != "" {
+		_, err := fmt.Fprintf(w, "\n%s", v.Log)
+		return err
+	}
+	return nil
+}
+
+// span is when an eval started and how long it took (or has been running).
+func span(start, end string) string {
+	s, err := time.Parse(time.RFC3339, start)
+	if err != nil {
+		return "not started"
+	}
+	e, err := time.Parse(time.RFC3339, end)
+	if err != nil {
+		return "started " + s.Local().Format("2006-01-02 15:04") + ", running"
+	}
+	return "started " + s.Local().Format("2006-01-02 15:04") + ", took " + e.Sub(s).Round(time.Second).String()
+}
+
+// printDiff is a line per Job compared (where it runs, its state and how long
+// it has been at it) and then the diff.
+func printDiff(w io.Writer, res DiffResult, now time.Time) error {
+	tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
+	fmt.Fprintln(tw, "JOB\tPEER\tHARNESS\tSTATE\tAGE\tLAST EVAL")
+	for _, v := range res.Jobs {
+		last := "-"
+		if v.LastEval != "" {
+			last = fmt.Sprintf("%s over %.12s", v.LastEval, v.LastEvalCommit)
+		}
+		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\n", v.ID, v.Peer, v.Harness, v.State, ageOf(v.CreatedAt, now), last)
+	}
+	if err := tw.Flush(); err != nil {
+		return err
+	}
+	from := "its base"
+	if res.ApproxBase {
+		from = "the oldest commit it remembers (approximate base: a Job of 0.6)"
+	}
+	if len(res.Jobs) == 2 {
+		from = res.Jobs[0].ID
+	}
+	diff := res.Diff
+	if diff == "" {
+		diff = "(no changes)"
+	}
+	_, err := fmt.Fprintf(w, "\n%s against %s (%.12s..%.12s):\n%s\n", res.Jobs[len(res.Jobs)-1].ID, from, res.From, res.To, diff)
+	return err
+}
+
+// ageOf is how long ago an RFC 3339 time was, to the minute; "-" when the Job
+// does not know when it was created (it is of 0.6).
+func ageOf(at string, now time.Time) string {
+	t, err := time.Parse(time.RFC3339, at)
+	if err != nil {
+		return "-"
+	}
+	return now.Sub(t).Truncate(time.Minute).String()
 }
 
 func printJobs(w io.Writer, list JobList) error {
@@ -547,6 +785,9 @@ func printJob(w io.Writer, j JobView) error {
 	if j.Problem != "" {
 		rows = append(rows, [2]string{"problem", j.Problem})
 	}
+	if j.LastEval != "" {
+		rows = append(rows, [2]string{"last eval", fmt.Sprintf("%s over %.12s, %s", j.LastEval, j.LastEvalCommit, ageOf(j.LastEvalAt, time.Now()))})
+	}
 	for _, r := range rows {
 		fmt.Fprintf(t, "%s:\t%s\n", r[0], printable(r[1]))
 	}
@@ -594,7 +835,16 @@ func newInternalCmd(opts Options) *cobra.Command {
 		},
 	}
 	internal := &cobra.Command{Use: "internal", Hidden: true}
-	internal.AddCommand(wrapper, notify, hook, notice)
+	evalRun := &cobra.Command{
+		Use: "eval EVAL_DIR", Args: cobra.ExactArgs(1),
+		RunE: func(_ *cobra.Command, args []string) error {
+			if opts.EvalRunner == nil {
+				return domain.NewError(domain.CodeNotImplemented, "this build cannot run evals", nil)
+			}
+			return opts.EvalRunner(args[0])
+		},
+	}
+	internal.AddCommand(wrapper, notify, hook, notice, evalRun)
 	return internal
 }
 

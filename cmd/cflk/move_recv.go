@@ -49,6 +49,7 @@ type prepared struct {
 	CreatedBy string              `json:"created_by"`
 	CreatedAt string              `json:"created_at,omitempty"`
 	History   []wire.HistoryEntry `json:"history,omitempty"`
+	Base      string              `json:"base,omitempty"`
 }
 
 func readPrepared(dir string) (prepared, bool, error) {
@@ -133,7 +134,7 @@ func (l *localJobs) prepare(ctx context.Context, in server.PrepareInput, archive
 	if oid, err := git(ctx, mirror, "rev-parse", "--verify", "--end-of-options", ref+"^{commit}"); err != nil || oid != in.Commit {
 		return out, invalid("%s is not at %s in the mirror of %s: push the code first", ref, in.Commit, in.Repo)
 	}
-	want := prepared{Transfer: in.Transfer, Gen: in.Gen, Commit: in.Commit, Repo: in.Repo, Harness: in.Harness, CreatedBy: in.CreatedBy, CreatedAt: in.CreatedAt, History: in.History}
+	want := prepared{Transfer: in.Transfer, Gen: in.Gen, Commit: in.Commit, Repo: in.Repo, Harness: in.Harness, CreatedBy: in.CreatedBy, CreatedAt: in.CreatedAt, History: in.History, Base: in.Base}
 	wt := p.store.WorktreeDir(in.Job, in.Gen)
 	switch have, found, err := readPrepared(dir); {
 	case err != nil:
@@ -183,7 +184,8 @@ func (l *localJobs) prepare(ctx context.Context, in server.PrepareInput, archive
 
 func equalPrepared(a, b prepared) bool {
 	return a.Transfer == b.Transfer && a.Gen == b.Gen && a.Commit == b.Commit && a.Repo == b.Repo &&
-		a.Harness == b.Harness && a.CreatedBy == b.CreatedBy && a.CreatedAt == b.CreatedAt && slices.Equal(a.History, b.History)
+		a.Harness == b.Harness && a.CreatedBy == b.CreatedBy && a.CreatedAt == b.CreatedAt && slices.Equal(a.History, b.History) &&
+		a.Base == b.Base
 }
 
 // supersede gives up the transfers of the Job that were prepared for this
@@ -327,6 +329,7 @@ func (l *localJobs) activate(ctx context.Context, in server.TransferInput) (wire
 		if j.CreatedAt == "" {
 			j.CreatedAt = rec.CreatedAt
 		}
+		j.BaseCommit = rec.Base
 		j.Peer, j.Gen, j.State, j.SessionID = p.name, in.Gen, job.Stopped, imported.SessionID
 		j.Launch, j.Move, j.MovedTo, j.Finish, j.StoppingFrom, j.ArrivedBy = nil, nil, nil, nil, "", in.Transfer
 		j.History = append(historyOf(rec.History), job.Entry{Gen: in.Gen, Peer: p.name, Commit: rec.Commit, At: job.Now()})

@@ -46,6 +46,11 @@ type Job struct {
 	// in UTC); empty in a Job recorded before 0.6.
 	CreatedAt string  `json:"created_at,omitempty"`
 	History   []Entry `json:"history,omitempty"`
+	// BaseCommit is the commit the Job started from, kept whole across moves;
+	// a Job recorded before 0.7 has none.
+	BaseCommit string `json:"base_commit,omitempty"`
+	// LastEval is the last eval of the Job that ended on this peer.
+	LastEval *EvalNote `json:"last_eval,omitempty"`
 
 	// StoppingFrom is the state the Job was in when the Stop that is under way
 	// began, so that a retry of it knows what it was cutting short.
@@ -137,4 +142,13 @@ func (j Job) OwnedGen(peer string, gen int) bool {
 		}
 	}
 	return false
+}
+
+// EvalNote is what a Job keeps of an eval: which, how it went, over which
+// commit and when it ended.
+type EvalNote struct {
+	ID     string    `json:"id"`
+	Status string    `json:"status"`
+	Commit string    `json:"commit"`
+	At     time.Time `json:"at"`
 }

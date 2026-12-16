@@ -94,6 +94,18 @@ func (s peerService) Finish(ctx context.Context, in server.FinishInput) (wire.Fi
 	return s.l.finish(ctx, in)
 }
 
+func (s peerService) Eval(ctx context.Context, in server.EvalInput) (wire.Eval, error) {
+	return s.l.evalStart(ctx, in)
+}
+
+func (s peerService) EvalShow(ctx context.Context, id, eval string) (wire.Eval, []byte, error) {
+	return s.l.evalShow(ctx, id, eval)
+}
+
+func (s peerService) Snapshot(ctx context.Context, in server.SnapshotInput) (wire.Snapshot, error) {
+	return s.l.snapshot(ctx, in)
+}
+
 func (s peerService) FinishDone(ctx context.Context, in server.FinishNotice) (wire.JobView, error) {
 	v, err := s.l.finishDone(ctx, in)
 	return wire.JobView(v), err
@@ -119,6 +131,11 @@ func (s peerService) Mirror(ctx context.Context, repo string) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	return p.ensureMirror(ctx, repo)
+}
+
+// ensureMirror makes sure the bare mirror of repo exists and returns where it is.
+func (p *peer) ensureMirror(ctx context.Context, repo string) (string, error) {
 	dir := p.mirrorDir(repo)
 	if _, err := os.Stat(filepath.Join(dir, "HEAD")); err == nil {
 		return dir, nil

@@ -28,6 +28,9 @@ const asWrapper = "CF_TEST_AS_WRAPPER"
 // asNotify makes it the notify program of Codex: marker, session file and payload are its arguments.
 const asNotify = "CF_TEST_AS_NOTIFY"
 
+// asEvaluator makes it the process of an eval, as `cflk internal eval DIR` is.
+const asEvaluator = "CF_TEST_AS_EVALUATOR"
+
 func TestMain(m *testing.M) {
 	fakeharness.RunIfRequested()
 	if os.Getenv(asNotify) != "" && len(os.Args) == 4 {
@@ -40,6 +43,14 @@ func TestMain(m *testing.M) {
 	if len(os.Args) == 6 && os.Args[1] == "internal" && os.Args[2] == "notice" {
 		// spawnNotice runs os.Executable, which in a test is this binary.
 		if err := runNotice(os.Args[3], os.Args[4], os.Args[5]); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		os.Exit(0)
+	}
+	if dir := os.Getenv(asEvaluator); dir != "" {
+		_ = os.Unsetenv(asEvaluator)
+		if err := runEval(dir); err != nil {
 			fmt.Fprintln(os.Stderr, err)
 			os.Exit(1)
 		}
