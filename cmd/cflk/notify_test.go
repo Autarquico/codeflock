@@ -356,7 +356,11 @@ func previewOf(t *testing.T, question string) []byte {
 
 func TestNotifyTestSaysWhichChannelWorked(t *testing.T) {
 	ntfy := newNtfy(t, func(w http.ResponseWriter) { w.WriteHeader(http.StatusForbidden) })
-	notifyConfig(t, `ntfy = "`+ntfy.url+`"`+"\nhook = [\"/bin/true\"]\n")
+	ok := filepath.Join(t.TempDir(), "ok")
+	if err := os.WriteFile(ok, []byte("#!/bin/sh\n"), 0o700); err != nil { //nolint:gosec // an executable stub of a test
+		t.Fatal(err)
+	}
+	notifyConfig(t, `ntfy = "`+ntfy.url+`"`+"\nhook = [\""+ok+"\"]\n")
 	cmd := newNotifyCommand()
 	var buf strings.Builder
 	cmd.SetOut(&buf)

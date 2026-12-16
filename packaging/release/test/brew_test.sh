@@ -137,6 +137,8 @@ TestScenario_FormulaDerivada_brewAudit() {
 	tap=cflk-test/audit$$
 	brew tap-new --no-git "$tap" >/dev/null 2>&1 || fail "brew tap-new"
 	trap 'brew untap --force "$tap" >/dev/null 2>&1 || true' EXIT
+	# Homebrew 5 loads formulae only from taps it was told to trust.
+	if brew trust --help >/dev/null 2>&1; then brew trust "$tap" >/dev/null 2>&1 || fail "brew trust"; fi
 	cp "$T/out" "$(brew --repository "$tap")/Formula/codeflock.rb"
 	brew audit --strict "$tap/codeflock" >"$T/audit" 2>&1 || { sed 's/^/    | /' "$T/audit"; fail "brew audit --strict"; }
 	got=$(brew info --json=v2 "$tap/codeflock" | python3 -I -c 'import json,sys; print(json.load(sys.stdin)["formulae"][0]["versions"]["stable"])')

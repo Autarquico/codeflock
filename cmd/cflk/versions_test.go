@@ -113,6 +113,7 @@ func TestALocalBuildTalksToEveryVersion(t *testing.T) {
 }
 
 func TestRunOnAnyGoesOnlyToAPeerOfThisMinorVersion(t *testing.T) {
+	stubHarnessesOnPath(t)
 	remoteVersion(t, "0.6.0")
 	n := newMoveNet(t, []fakeharness.Step{neverEnds}, "laptop", "new")
 	n.dialer.Peers["new"] = peerOf("new", "0.7.0") // no Jobs: the fewest
