@@ -40,6 +40,10 @@ type Options struct {
 	// Notify is the program Codex runs at the end of a turn (`cflk internal notify`).
 	Wrapper func(launchDir string) error
 	Notify  func(marker, sessionFile, payload string) error
+	// Hook is the hook of a harness (`cflk internal hook waiting LAUNCHDIR`), and
+	// Notice the detached process that tells the person (`cflk internal notice`).
+	Hook   func(event, launchDir string) error
+	Notice func(launchDir, event, key string) error
 	// PeerServe answers one request of another peer read from stdin on stdout
 	// (`cflk peer`), and PeerAttach enters a Job's terminal for it
 	// (`cflk peer attach`). Both are what `ssh <peer> cflk peer` runs.

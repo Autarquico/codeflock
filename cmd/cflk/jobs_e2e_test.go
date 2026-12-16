@@ -37,9 +37,17 @@ func TestMain(m *testing.M) {
 		}
 		os.Exit(0)
 	}
+	if len(os.Args) == 6 && os.Args[1] == "internal" && os.Args[2] == "notice" {
+		// spawnNotice runs os.Executable, which in a test is this binary.
+		if err := runNotice(os.Args[3], os.Args[4], os.Args[5]); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		os.Exit(0)
+	}
 	if dir := os.Getenv(asWrapper); dir != "" {
 		_ = os.Unsetenv(asWrapper)
-		if err := runner.RunWrapper(dir); err != nil {
+		if err := runWrapper(dir); err != nil {
 			fmt.Fprintln(os.Stderr, err)
 			os.Exit(1)
 		}

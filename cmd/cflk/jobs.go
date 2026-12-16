@@ -143,6 +143,8 @@ func openPeer(exe string, over overrides) (*peer, error) {
 			Store: store, Host: host, Tmux: rt,
 			Wrapper:   wrapper,
 			NotifyCmd: []string{exe, "internal", "notify"},
+			HookCmd:   []string{exe, "internal", "hook", "waiting"},
+			OnWaiting: func(launchDir, turn string) { spawnNotice(launchDir, launchWaiting, turn) },
 			Agents:    over.agents,
 			Stopper:   over.stopper,
 		}),
@@ -595,7 +597,3 @@ func windowArgv(c cfruntime.Command) []string {
 
 // runWrapper is `cflk internal wrapper`: execwrap on a launch directory, in the
 // terminal of the launch.
-func runWrapper(dir string) error {
-	useToolDirs()
-	return runner.RunWrapper(dir)
-}

@@ -28,7 +28,7 @@ func TestMain(m *testing.M) {
 	}
 	if dir := os.Getenv(asWrapper); dir != "" {
 		_ = os.Unsetenv(asWrapper)
-		if err := runner.RunWrapper(dir); err != nil {
+		if err := runner.RunWrapper(dir, nil); err != nil {
 			fmt.Fprintln(os.Stderr, err)
 			os.Exit(1)
 		}

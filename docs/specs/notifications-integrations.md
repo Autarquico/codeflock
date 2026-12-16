@@ -43,7 +43,7 @@ Son ellos los que avisan. Decisión (2026-12-15): los canales son **ntfy** y un 
     - el hook `Stop` de Claude, que pasa a ser `cflk internal hook waiting <launchdir>`;
     - `HandleNotify` de Codex;
     - el camino que en el arranque escribe el marcador de un turno que acabó antes de conocer la sesión (`runner.go`, `.turns`).
-  - **done / failed:** el wrapper, después de escribir `exit`, reconcilia el Job bajo su candado. Solo avisa si queda `done` o `failed`. Un Job parado a propósito, por `stop`, `move` o `pull --finish` (estado `stopping`, `moving` o `finishing`, o `StoppingFrom` puesto), no avisa.
+  - **done / failed:** el wrapper, en cuanto `exit` está escrito (también cuando acaba matando su grupo o no pudo arrancar el agente), lanza el aviso. Este lee `job.json` y `exit`: avisa `done` con código 0 y `failed` con otro código, una señal o un error del wrapper. Un Job parado a propósito, por `stop`, `move` o `pull --finish` (estado `stopping`, `moving` o `finishing`, `StoppingFrom` o `Finish` puestos), no avisa por su salida. (Decisión 2026-12-15: se lee en lugar de reconciliar bajo el candado; el resultado es el mismo y el aviso no toma el candado del Job.)
   - **done por `pull --finish`:** avisa `finishDone`, una sola vez aunque el acuse se repita.
 - **Un aviso por turno:**
   - Cada vez que se pone el marcador `waiting`, lleva un id de turno nuevo.
@@ -53,7 +53,7 @@ Son ellos los que avisan. Decisión (2026-12-15): los canales son **ntfy** y un 
   - `done`/`failed` se reclaman igual, con `notified/exit`.
 - **Lo que lleva el aviso:**
   - Job, peer, repo, rama, harness y estado; el código de salida si es `failed`.
-  - Con `preview = true`, la última línea no vacía de la pantalla, pasada por `support/redact` con los valores de las credenciales que el Job tiene en su entorno (las variables de login de Claude y Codex que conserva el wrapper). Si la captura o el filtrado fallan, el aviso sale sin vista previa.
+  - Con `preview = true`, la última línea no vacía de la pantalla, sin secuencias de escape y pasada por `support/redact`. Si un valor de las credenciales del Job (las variables de login de Claude y Codex de su entorno) está en cualquier parte de la pantalla, aunque lo corte un salto de línea, un borde o una elipsis, el aviso sale sin vista previa; también el turno que marca el propio arranque, que no tiene el entorno del Job. Si la captura falla, el aviso sale sin vista previa.
   - A ntfy llega como título y cuerpo. Al hook, como JSON por stdin, con argv fijo y sin shell.
 - **Aislado del Job:**
   - El aviso sale de un proceso aparte (sesión nueva, stdio a `/dev/null`).

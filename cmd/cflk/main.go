@@ -18,7 +18,6 @@ import (
 	"github.com/Autarquico/codeflock/internal/cli"
 	"github.com/Autarquico/codeflock/internal/config"
 	"github.com/Autarquico/codeflock/internal/peer/remote"
-	"github.com/Autarquico/codeflock/internal/peer/runner"
 	"github.com/Autarquico/codeflock/internal/worker/doctor"
 )
 
@@ -39,9 +38,11 @@ func run() int {
 	return cli.ExecuteWith(cli.Options{
 		Doctor:     checkWithPeers(jobs),
 		Jobs:       jobs,
-		Commands:   []*cobra.Command{newMCPCommand(jobs), newTUICommand()},
+		Commands:   []*cobra.Command{newMCPCommand(jobs), newTUICommand(), newNotifyCommand()},
 		Wrapper:    runWrapper,
-		Notify:     runner.HandleNotify,
+		Notify:     codexNotify,
+		Hook:       hookWaiting,
+		Notice:     runNotice,
 		PeerServe:  local.servePeer,
 		PeerAttach: local.attachPeer,
 	})

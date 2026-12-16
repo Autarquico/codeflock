@@ -53,6 +53,13 @@ type Config struct {
 	// the JSON of the notification, and the launch the marker and the session file
 	// before it. The program calls HandleNotify.
 	NotifyCmd []string
+	// HookCmd is the argv Claude's Stop hook runs, with the launch directory appended: it
+	// writes the marker and tells the person (`cflk internal hook waiting`).
+	// Empty, the hook only writes the marker.
+	HookCmd []string
+	// OnWaiting is told when the launch itself marks a turn that ended before it
+	// knew its session; nil tells nobody.
+	OnWaiting func(launchDir, turn string)
 	// Agents adds to, or replaces, the harnesses the Runner knows (claude-code and codex).
 	Agents map[string]Agent
 	// Stopper ends the groups of launches; its zero value is the default.
@@ -157,7 +164,7 @@ func (r *Runner) Launch(ctx context.Context, id, prompt string, opts ...Option) 
 			Waiting:   r.cfg.Store.WaitingPath(j.ID, l.ID),
 			SessionID: j.SessionID,
 			Prompt:    prompt,
-			NotifyCmd: r.cfg.NotifyCmd,
+			NotifyCmd: r.cfg.NotifyCmd, HookCmd: r.cfg.HookCmd, OnWaiting: r.cfg.OnWaiting,
 		}
 		in.SessionFile = filepath.Join(in.LaunchDir, SessionFile)
 		// A session known before the start (Claude names it) is on disk with the
@@ -302,7 +309,7 @@ func recordSession(in Input, session string) error {
 	if err := writeSession(in.SessionFile, session); err != nil {
 		return err
 	}
-	return markTurnsEndedBefore(in.Waiting, in.SessionFile, session)
+	return markTurnsEndedBefore(in.Waiting, in.SessionFile, session, in.OnWaiting)
 }
 
 // importSession gives a Job that lacks a session the one its current launch
@@ -330,6 +337,7 @@ func (r *Runner) importSession(ctx context.Context, j *job.Job) error {
 	}
 	in := Input{
 		Job: *j, Worktree: r.cfg.Store.WorktreeDir(j.ID, j.Gen), LaunchDir: launchDir,
+		// No OnWaiting: a session imported late may be long past the turn it marks.
 		Waiting: r.cfg.Store.WaitingPath(j.ID, j.Launch.ID), SessionFile: file,
 	}
 	session, err := r.discover(ctx, agent, in, r.cfg.Store.ExitPath(j.ID, j.Launch.ID), started.StartedAt)

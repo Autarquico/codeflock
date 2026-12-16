@@ -50,6 +50,9 @@ type Options struct {
 	// wire the terminal, which it does once the capture filter acknowledged.
 	// Zero is GateTimeout.
 	GateTimeout time.Duration
+	// AfterExit is told once the exit of the harness is on disk, before the
+	// wrapper ends, even when it ends by killing its own group.
+	AfterExit func()
 
 	// openEvents opens events.jsonl; tests inject a sink that fails. Nil opens the file.
 	openEvents func(path string) (eventsSink, error)
@@ -135,8 +138,11 @@ func (w *wrapper) grace() time.Duration {
 // fail leaves an exit.json that says why nothing ran, and returns the same cause.
 func (w *wrapper) fail(format string, args ...any) error {
 	msg := fmt.Sprintf(format, args...)
-	return errors.Join(errors.New("execwrap: "+msg),
-		Write(w.o.RunDir, ExitFile, Exit{ExitedAt: w.clock.Now(), Cause: CauseExit, Error: msg}))
+	err := Write(w.o.RunDir, ExitFile, Exit{ExitedAt: w.clock.Now(), Cause: CauseExit, Error: msg})
+	if err == nil {
+		w.exited()
+	}
+	return errors.Join(errors.New("execwrap: "+msg), err)
 }
 
 func (w *wrapper) run() error {
@@ -238,7 +244,17 @@ func (w *wrapper) finish(log *os.File, copied <-chan struct{}, exit Exit) error 
 		return w.fail("capturing the output: %v", err)
 	}
 	exit.ExitedAt = w.clock.Now()
-	return Write(w.o.RunDir, ExitFile, exit)
+	if err := Write(w.o.RunDir, ExitFile, exit); err != nil {
+		return err
+	}
+	w.exited()
+	return nil
+}
+
+func (w *wrapper) exited() {
+	if w.o.AfterExit != nil {
+		w.o.AfterExit()
+	}
 }
 
 // secretEnv is the environment of the SecretEnv of the launch, resolved now,
@@ -586,6 +602,8 @@ func (w *wrapper) count() int { return GroupOthers(w.pgid, w.self) }
 func (w *wrapper) endByKillingGroup(log *os.File, copied <-chan struct{}, exit Exit) error {
 	if err := Write(w.o.RunDir, ExitFile, w.sealed(log, copied, exit)); err != nil {
 		fmt.Fprintf(os.Stderr, "cflk worker exec: writing the exit: %v; killing the group all the same\n", err)
+	} else {
+		w.exited()
 	}
 	w.killGroup()
 	return nil

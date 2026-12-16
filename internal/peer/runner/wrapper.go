@@ -49,8 +49,9 @@ func ScrubAgentSession() {
 
 // RunWrapper is the body of `cflk internal wrapper`: it cleans the environment,
 // right before the harness inherits it, whoever launched the Job (and whatever
-// the environment of the tmux server), and runs execwrap on the launch directory.
-func RunWrapper(dir string) error {
+// the environment of the tmux server), and runs execwrap on the launch
+// directory. afterExit, if any, is told once the exit is on disk.
+func RunWrapper(dir string, afterExit func()) error {
 	ScrubAgentSession()
-	return execwrap.Run(execwrap.Options{RunDir: dir, Stdin: os.Stdin, Stdout: os.Stdout, Stderr: os.Stderr})
+	return execwrap.Run(execwrap.Options{RunDir: dir, Stdin: os.Stdin, Stdout: os.Stdout, Stderr: os.Stderr, AfterExit: afterExit})
 }

@@ -7,6 +7,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/Autarquico/codeflock/internal/peer/runner"
@@ -72,7 +73,7 @@ func TestATurnThatEndsBeforeTheSessionIsKnownMarksTheJobWaitingOnceItIs(t *testi
 		if err := os.WriteFile(sessionFile, []byte(job), 0o600); err != nil {
 			t.Fatal(err)
 		}
-		if err := runner.MarkTurnsEndedBefore(marker, sessionFile, job); err != nil {
+		if err := runner.MarkTurnsEndedBefore(marker, sessionFile, job, nil); err != nil {
 			t.Fatal(err)
 		}
 		if !exists(marker) {
@@ -87,7 +88,7 @@ func TestATurnThatEndsBeforeTheSessionIsKnownMarksTheJobWaitingOnceItIs(t *testi
 		if err := os.WriteFile(sessionFile, []byte(job), 0o600); err != nil {
 			t.Fatal(err)
 		}
-		if err := runner.MarkTurnsEndedBefore(marker, sessionFile, job); err != nil {
+		if err := runner.MarkTurnsEndedBefore(marker, sessionFile, job, nil); err != nil {
 			t.Fatal(err)
 		}
 		if exists(marker) {
@@ -99,12 +100,18 @@ func TestATurnThatEndsBeforeTheSessionIsKnownMarksTheJobWaitingOnceItIs(t *testi
 // The hooks of a Claude launch are plain shell commands: Stop sets the marker and
 // UserPromptSubmit removes it, whatever the path holds.
 func TestClaudeSettingsHooksSetAndClearTheMarker(t *testing.T) {
+	for _, hookCmd := range [][]string{nil, {"/bin/sh", "-c", `touch "$1/waiting"`, "hook"}} {
+		claudeHooksSetAndClear(t, hookCmd)
+	}
+}
+
+func claudeHooksSetAndClear(t *testing.T, hookCmd []string) {
 	dir := filepath.Join(t.TempDir(), "it's a dir")
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		t.Fatal(err)
 	}
 	marker, settings := filepath.Join(dir, "waiting"), filepath.Join(dir, runner.ClaudeSettingsFile)
-	if err := runner.WriteClaudeSettings(settings, marker); err != nil {
+	if err := runner.WriteClaudeSettings(settings, marker, dir, hookCmd); err != nil {
 		t.Fatal(err)
 	}
 	hooks := runner.ReadHooks(t, settings)
@@ -126,5 +133,68 @@ func TestClaudeSettingsHooksSetAndClearTheMarker(t *testing.T) {
 	}
 	if strings.Contains(strings.Join(hooks["Notification"], ""), "waiting") {
 		t.Error("Notification must not be a hook")
+	}
+}
+
+func TestOnlyTheHookThatWritesTheMarkerStartsATurn(t *testing.T) {
+	marker := filepath.Join(t.TempDir(), "waiting")
+	results := make(chan bool, 8)
+	var wg sync.WaitGroup
+	for range 8 {
+		wg.Go(func() {
+			created, err := runner.MarkWaiting(marker)
+			if err != nil {
+				t.Error(err)
+			}
+			results <- created
+		})
+	}
+	wg.Wait()
+	close(results)
+	turns := 0
+	for created := range results {
+		if created {
+			turns++
+		}
+	}
+	if turns != 1 {
+		t.Errorf("%d hooks started a turn", turns)
+	}
+}
+
+func TestATurnEndedBeforeTheSessionWasKnownIsTold(t *testing.T) {
+	dir := t.TempDir()
+	marker, sessionFile := filepath.Join(dir, "waiting"), filepath.Join(dir, "session")
+	if _, err := runner.NotifyTurn(marker, sessionFile, `{"type":"agent-turn-complete","thread-id":"t1","turn-id":"turn-1"}`); err != nil {
+		t.Fatal(err)
+	}
+	var told []string
+	if err := runner.MarkTurnsEndedBefore(marker, sessionFile, "t1", func(launchDir, turn string) { told = append(told, launchDir+"|"+turn) }); err != nil {
+		t.Fatal(err)
+	}
+	if len(told) != 1 || told[0] != dir+"|turn-1" { // the key Codex's notify would claim
+		t.Errorf("told = %v", told)
+	}
+}
+
+func TestEachTurnOfCodexHasItsOwnKey(t *testing.T) {
+	dir := t.TempDir()
+	marker, sessionFile := filepath.Join(dir, "waiting"), filepath.Join(dir, "session")
+	if err := os.WriteFile(sessionFile, []byte("t1\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	key := func(payload string) string {
+		k, err := runner.NotifyTurn(marker, sessionFile, payload)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return k
+	}
+	a := key(`{"type":"agent-turn-complete","thread-id":"t1","turn-id":"turn-a"}`)
+	again := key(`{"type":"agent-turn-complete","thread-id":"t1","turn-id":"turn-a"}`)
+	b := key(`{"type":"agent-turn-complete","thread-id":"t1","turn-id":"turn-b"}`)
+	other := key(`{"type":"agent-turn-complete","thread-id":"other","turn-id":"turn-c"}`)
+	if a != "turn-a" || again != a || b != "turn-b" || other != "" {
+		t.Errorf("keys = %q %q %q %q", a, again, b, other)
 	}
 }
