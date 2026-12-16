@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -97,7 +98,7 @@ func TestInstallWithoutTheToolWritesNothing(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
 	var r recorded
-	if _, err := installMCP(t.Context(), r.run, claudeClient, "user", mcp.Write, false); err == nil || !strings.Contains(err.Error(), "not in PATH") {
+	if _, err := installMCP(t.Context(), r.run, claudeClient, "user", mcp.Write, false); err == nil || !strings.Contains(err.Error(), "not in PATH") || !strings.Contains(err.Error(), "alias") {
 		t.Errorf("err = %v", err)
 	}
 	if _, err := os.Stat(filepath.Join(home, ".claude")); err == nil || len(r.calls) != 0 {
@@ -416,6 +417,8 @@ func TestUninstallOfNothingRegisteredSucceeds(t *testing.T) {
 	}
 }
 
+// withCodex adds a `codex` to the PATH and the configuration that its
+// `mcp add` would have written.
 func withCodex(t *testing.T) (home string) {
 	t.Helper()
 	home = withFakeClaude(t)
@@ -423,7 +426,222 @@ func withCodex(t *testing.T) (home string) {
 	if err := os.WriteFile(filepath.Join(bin, "codex"), []byte("#!/bin/sh\n"), 0o755); err != nil { //nolint:gosec // a fake program for the test
 		t.Fatal(err)
 	}
+	t.Setenv("CODEX_HOME", filepath.Join(home, ".codex"))
+	writeFile(t, codexConfig(), "[mcp_servers.cflk]\ncommand = \"cflk\"\n")
 	return home
+}
+
+func writeFile(t *testing.T, path, body string) {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil { //nolint:gosec // test dir
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestInstallSetsTheToolTimeoutOfCodex(t *testing.T) {
+	withCodex(t)
+	var r recorded
+	res, err := installMCP(t.Context(), r.run, codexClient, "user", mcp.Write, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, _ := os.ReadFile(codexConfig())
+	want := fmt.Sprintf("[mcp_servers.cflk]\ntool_timeout_sec = %d\ncommand = \"cflk\"\n", toolTimeoutSeconds)
+	if string(got) != want || len(res.Settings) != 1 {
+		t.Errorf("config = %q, settings %v", got, res.Settings)
+	}
+	if toolTimeoutSeconds <= 60 {
+		t.Errorf("toolTimeoutSeconds = %d, no more than what Codex allows by default", toolTimeoutSeconds)
+	}
+
+	r = recorded{}
+	if res, err = installMCP(t.Context(), r.run, claudeClient, "user", mcp.Write, false); err != nil || res.Settings != nil {
+		t.Errorf("Claude Code gets no setting: %v %v", err, res.Settings)
+	}
+}
+
+func TestSetToolTimeout(t *testing.T) {
+	for name, tc := range map[string]struct{ in, want string }{
+		"another table after": {
+			in:   "model = \"x\"\n\n[mcp_servers.cflk]\ncommand = \"cflk\"\n\n[mcp_servers.other]\ncommand = \"o\"\n",
+			want: "model = \"x\"\n\n[mcp_servers.cflk]\ntool_timeout_sec = 9\ncommand = \"cflk\"\n\n[mcp_servers.other]\ncommand = \"o\"\n",
+		},
+		"CRLF without a final newline": {
+			in:   "[mcp_servers.cflk]\r\ncommand = \"cflk\"",
+			want: "[mcp_servers.cflk]\r\ntool_timeout_sec = 9\r\ncommand = \"cflk\"",
+		},
+		"a BOM and a quoted table name": {
+			in:   "\xef\xbb\xbf[mcp_servers.\"cflk\"]\ncommand = \"cflk\"\n",
+			want: "\xef\xbb\xbf[mcp_servers.\"cflk\"]\ntool_timeout_sec = 9\ncommand = \"cflk\"\n",
+		},
+		"a literal key someone set stays": {
+			in:   "[mcp_servers.'cflk']\n'tool_timeout_sec' = 30\n",
+			want: "[mcp_servers.'cflk']\n'tool_timeout_sec' = 30\n",
+		},
+		"a value someone set stays": {
+			in:   "[mcp_servers.cflk]\ncommand = \"cflk\"\n\"tool_timeout_sec\" = 30\n",
+			want: "[mcp_servers.cflk]\ncommand = \"cflk\"\n\"tool_timeout_sec\" = 30\n",
+		},
+		"the key of another table does not count": {
+			in:   "[mcp_servers.other]\ntool_timeout_sec = 30\n[mcp_servers.cflk]\n",
+			want: "[mcp_servers.other]\ntool_timeout_sec = 30\n[mcp_servers.cflk]\ntool_timeout_sec = 9\n",
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "config.toml")
+			writeFile(t, path, tc.in)
+			if err := setToolTimeout(path, 9); err != nil {
+				t.Fatal(err)
+			}
+			if got, _ := os.ReadFile(path); string(got) != tc.want { //nolint:gosec // test file
+				t.Errorf("got  %q\nwant %q", got, tc.want)
+			}
+		})
+	}
+	path := filepath.Join(t.TempDir(), "config.toml")
+	writeFile(t, path, "[mcp_servers.other]\n")
+	if err := setToolTimeout(path, 9); err == nil {
+		t.Error("a file without the table of cflk was accepted")
+	}
+}
+
+// codexAdd is `codex mcp add` as it touches the configuration: the table of
+// the server is written anew, without what was in it before.
+func codexAdd(r *recorded) execCommand {
+	return func(ctx context.Context, name string, args ...string) ([]byte, error) {
+		out, err := r.run(ctx, name, args...)
+		if args[1] == "add" {
+			if err := os.WriteFile(codexConfig(), []byte("[mcp_servers.cflk]\ncommand = \"cflk\"\n"), 0o600); err != nil {
+				return nil, err
+			}
+		}
+		return out, err
+	}
+}
+
+func TestReinstallKeepsAToolTimeoutSomeoneSet(t *testing.T) {
+	withCodex(t)
+	writeFile(t, codexConfig(), "[mcp_servers.cflk]\ncommand = \"cflk\"\ntool_timeout_sec = 12_340\n")
+	var r recorded
+	res, err := installMCP(t.Context(), codexAdd(&r), codexClient, "user", mcp.Write, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := os.ReadFile(codexConfig()); !strings.Contains(string(got), "tool_timeout_sec = 12340\n") || !strings.Contains(res.Settings[0], "= 12340 ") {
+		t.Errorf("config = %q, settings %v", got, res.Settings)
+	}
+}
+
+func TestInstallWritesTheSkillsEvenIfTheTimeoutCannotBeSet(t *testing.T) {
+	home := withCodex(t)
+	writeFile(t, codexConfig(), "[mcp_servers.other]\n") // as if codex mcp add wrote elsewhere
+	var r recorded
+	_, err := installMCP(t.Context(), r.run, codexClient, "user", mcp.Write, false)
+	if err == nil || !strings.Contains(err.Error(), "skills written") {
+		t.Fatalf("err = %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(home, ".agents", "skills", "codeflock", "SKILL.md")); err != nil {
+		t.Errorf("the skill was not written: %v", err)
+	}
+}
+
+func TestSetToolTimeoutWritesThroughALinkedConfig(t *testing.T) {
+	dir := t.TempDir()
+	target := filepath.Join(dir, "dotfiles", "config.toml")
+	writeFile(t, target, "[mcp_servers.cflk]\n")
+	link := filepath.Join(dir, "config.toml")
+	if err := os.Symlink(target, link); err != nil {
+		t.Fatal(err)
+	}
+	if err := setToolTimeout(link, 9); err != nil {
+		t.Fatal(err)
+	}
+	if fi, err := os.Lstat(link); err != nil || fi.Mode()&os.ModeSymlink == 0 {
+		t.Errorf("the link was replaced: %v", err)
+	}
+	if got, _ := os.ReadFile(target); string(got) != "[mcp_servers.cflk]\ntool_timeout_sec = 9\n" { //nolint:gosec // test file
+		t.Errorf("target = %q", got)
+	}
+}
+
+// With --scope user, ~/.claude is often a link the user made (dotfiles): it is
+// followed; only the skill directory and its SKILL.md must not be links.
+func TestUserScopeGoesThroughALinkedClaudeDirectory(t *testing.T) {
+	home := withFakeClaude(t)
+	dotfiles := t.TempDir()
+	if err := os.Symlink(dotfiles, filepath.Join(home, ".claude")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := installMCP(t.Context(), (&fakeTool{}).run, claudeClient, "user", mcp.Write, false); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(dotfiles, "skills", "codeflock", "SKILL.md")); err != nil {
+		t.Fatalf("not written through ~/.claude: %v", err)
+	}
+	if _, err := uninstallMCP(t.Context(), (&fakeTool{}).run, claudeClient, "user", false); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(dotfiles, "skills", "codeflock")); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("the skill is still there: %v", err)
+	}
+	if _, err := os.Lstat(filepath.Join(home, ".claude")); err != nil {
+		t.Errorf("~/.claude was removed: %v", err)
+	}
+}
+
+// With --scope project .claude and .claude/skills belong to the repository: a
+// link there would send the skills, or their removal, somewhere else.
+func TestProjectScopeDoesNotGoThroughALinkedClaudeDirectory(t *testing.T) {
+	withFakeClaude(t)
+	repo, elsewhere := t.TempDir(), t.TempDir()
+	if err := os.Symlink(elsewhere, filepath.Join(repo, ".claude")); err != nil {
+		t.Fatal(err)
+	}
+	inRepo(t, repo)
+	var r recorded
+	if _, err := installMCP(t.Context(), r.run, claudeClient, "project", mcp.Write, false); err == nil || len(r.calls) != 0 {
+		t.Fatalf("install went through the link: %v, ran %v", err, r.calls)
+	}
+	if entries, _ := os.ReadDir(elsewhere); len(entries) != 0 {
+		t.Errorf("written through the link: %v", entries)
+	}
+}
+
+func TestProjectUninstallLeavesNoEmptyDirectories(t *testing.T) {
+	withFakeClaude(t)
+	repo := t.TempDir()
+	inRepo(t, repo)
+	if _, err := installMCP(t.Context(), (&fakeTool{}).run, claudeClient, "project", mcp.Write, false); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := uninstallMCP(t.Context(), (&fakeTool{}).run, claudeClient, "project", false); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(repo, ".claude")); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf(".claude is still there: %v", err)
+	}
+
+	// Anything else in .claude keeps it.
+	writeFile(t, filepath.Join(repo, ".claude", "settings.json"), "{}")
+	if _, err := installMCP(t.Context(), (&fakeTool{}).run, claudeClient, "project", mcp.Write, false); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := uninstallMCP(t.Context(), (&fakeTool{}).run, claudeClient, "project", false); err != nil {
+		t.Fatal(err)
+	}
+	if entries, _ := os.ReadDir(filepath.Join(repo, ".claude")); len(entries) != 1 {
+		t.Errorf(".claude = %v, want only settings.json", entries)
+	}
+}
+
+func inRepo(t *testing.T, repo string) {
+	t.Helper()
+	repoRootWas := repoRoot
+	repoRoot = func(context.Context) (string, error) { return repo, nil }
+	t.Cleanup(func() { repoRoot = repoRootWas })
 }
 
 func mustLook(t *testing.T, name string) string {
@@ -619,5 +837,17 @@ func TestUninstallKeepsAForeignSkillAndRemovesTheRest(t *testing.T) {
 	}
 	if b, _ := os.ReadFile(mine); string(b) != "my own /workers" { //nolint:gosec // test file
 		t.Errorf("the foreign skill changed: %q", b)
+	}
+}
+
+func TestReinstallRaisesAToolTimeoutShorterThanItsOwn(t *testing.T) {
+	withCodex(t)
+	writeFile(t, codexConfig(), "[mcp_servers.cflk]\ncommand = \"cflk\"\ntool_timeout_sec = 120\n")
+	var r recorded
+	if _, err := installMCP(t.Context(), codexAdd(&r), codexClient, "user", mcp.Write, false); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := os.ReadFile(codexConfig()); !strings.Contains(string(got), fmt.Sprintf("tool_timeout_sec = %d\n", toolTimeoutSeconds)) {
+		t.Errorf("config = %q", got)
 	}
 }

@@ -33,7 +33,14 @@ type mcpClient struct {
 	scoped bool
 	hint   string
 	skills []string // the skills install writes for this tool
+	// timeoutKey says whether the tool cuts a tool call unless its configuration
+	// says otherwise (Codex: a minute), so install sets toolTimeoutKey.
+	timeoutKey bool
 }
+
+// notAnAlias is said when the CLI of a tool is not found: cflk runs the
+// program itself, so an alias or a function of the shell does not count.
+const notAnAlias = " (an alias or a shell function does not count: cflk runs the program itself)"
 
 var (
 	claudeClient = mcpClient{
@@ -44,7 +51,7 @@ var (
 	codexClient = mcpClient{
 		name: "codex", skillsDir: filepath.Join(".agents", "skills"),
 		hint:   "install Codex (npm install -g @openai/codex) and run this again",
-		skills: skills.Codex,
+		skills: skills.Codex, timeoutKey: true,
 	}
 )
 
@@ -60,13 +67,21 @@ type mcpInstall struct {
 	// registration of ours that it can write again exists: remove it.
 	Fallback [][]string   `json:"fallback,omitempty"`
 	Skills   []skillState `json:"skills"`
-	Note     string       `json:"note,omitempty"`
+	// Settings are what install set in the tool's own configuration besides the
+	// registration, as `key = value in file`.
+	Settings []string `json:"settings,omitempty"`
+	Note     string   `json:"note,omitempty"`
 }
 
 type skillState struct {
 	Name  string `json:"name"`
 	Path  string `json:"path"`
 	State string `json:"state"` // written, current, removed, kept or absent
+	// guard is the directory under which no part of Path may be a symlink: the
+	// repository with --scope project, where .claude and .claude/skills are the
+	// repository's; the skills directory with --scope user, where ~/.claude is
+	// often a link the user made on purpose.
+	guard string
 }
 
 // execCommand runs a program and returns its combined output; tests replace it.
@@ -305,7 +320,11 @@ func (c mcpClient) skillPaths(ctx context.Context, scope string) ([]skillState, 
 	}
 	out := make([]skillState, len(c.skills))
 	for i, name := range c.skills {
-		out[i] = skillState{Name: name, Path: filepath.Join(base, c.skillsDir, name, "SKILL.md")}
+		guard := filepath.Join(base, c.skillsDir)
+		if scope == "project" {
+			guard = base
+		}
+		out[i] = skillState{Name: name, Path: filepath.Join(base, c.skillsDir, name, "SKILL.md"), guard: guard}
 	}
 	return out, nil
 }
@@ -325,7 +344,7 @@ func installMCP(ctx context.Context, run execCommand, c mcpClient, scope string,
 		return res, err
 	}
 	if _, err := exec.LookPath(c.name); err != nil && !dryRun {
-		return res, domain.NewError(domain.CodeInvalidRequest, fmt.Sprintf("%s is not in PATH: %s", c.name, c.hint), nil)
+		return res, domain.NewError(domain.CodeInvalidRequest, fmt.Sprintf("%s is not in PATH%s: %s", c.name, notAnAlias, c.hint), nil)
 	}
 	// Every skill is read before anything is touched: one that cflk did not
 	// write stops the whole install, so nothing is left half done.
@@ -335,7 +354,7 @@ func installMCP(ctx context.Context, run execCommand, c mcpClient, scope string,
 		if want[i], err = skills.Render(s.Name, buildinfo.Get().Version); err != nil {
 			return res, err
 		}
-		have, linked, err := readSkill(s.Path)
+		have, linked, err := readSkill(s.guard, s.Path)
 		if err != nil {
 			return res, err
 		}
@@ -356,12 +375,27 @@ func installMCP(ctx context.Context, run execCommand, c mcpClient, scope string,
 	} else {
 		res.Note = codexProjectNote
 	}
+	// A longer timeout that someone set survives the remove and add of a
+	// reinstall; a shorter one, maybe written by an older cflk, is raised.
+	timeout := toolTimeoutSeconds
+	if c.timeoutKey && c.managesServer(scope) {
+		if kept, ok := readToolTimeout(codexConfig()); ok {
+			timeout = max(kept, toolTimeoutSeconds)
+		}
+		res.Settings = []string{fmt.Sprintf("%s = %d in %s", toolTimeoutKey, timeout, codexConfig())}
+	}
 	if dryRun {
 		return res, nil
 	}
+	var timeoutErr error
 	if c.managesServer(scope) {
 		if err := register(ctx, &res, run, c, scope, add); err != nil {
 			return res, err
+		}
+		if c.timeoutKey {
+			if err := setToolTimeout(codexConfig(), timeout); err != nil {
+				timeoutErr = fmt.Errorf("the server was registered and the skills written, but %s could not be set, so Codex cuts calls longer than a minute: %w; run this again once fixed", toolTimeoutKey, err)
+			}
 		}
 	}
 	for i, s := range res.Skills {
@@ -375,7 +409,7 @@ func installMCP(ctx context.Context, run execCommand, c mcpClient, scope string,
 			return res, err
 		}
 	}
-	return res, nil
+	return res, timeoutErr
 }
 
 // register adds the server. A registration called cflk that exists is
@@ -444,7 +478,7 @@ func uninstallMCP(ctx context.Context, run execCommand, c mcpClient, scope strin
 	}
 	for i := range res.Skills {
 		s := &res.Skills[i]
-		have, linked, err := readSkill(s.Path)
+		have, linked, err := readSkill(s.guard, s.Path)
 		if err != nil {
 			return res, err
 		}
@@ -484,7 +518,7 @@ func uninstallMCP(ctx context.Context, run execCommand, c mcpClient, scope strin
 			errs = append(errs, err)
 			continue
 		}
-		_ = os.Remove(filepath.Dir(s.Path)) // only when it is empty
+		removeEmptyDirs(filepath.Dir(s.Path), s.guard)
 	}
 	return res, errors.Join(errs...)
 }
@@ -492,7 +526,7 @@ func uninstallMCP(ctx context.Context, run execCommand, c mcpClient, scope strin
 // removeServer removes the registration if it is ours; none registered is done.
 func removeServer(ctx context.Context, res *mcpInstall, run execCommand, c mcpClient, scope string) error {
 	if _, err := exec.LookPath(c.name); err != nil {
-		return domain.NewError(domain.CodeInvalidRequest, fmt.Sprintf("%s is not in PATH, so its registration of %s was not removed: %s", c.name, mcpServerName, c.hint), nil)
+		return domain.NewError(domain.CodeInvalidRequest, fmt.Sprintf("%s is not in PATH%s, so its registration of %s was not removed: %s", c.name, notAnAlias, mcpServerName, c.hint), nil)
 	}
 	do := func(argv []string) ([]byte, error) {
 		res.Commands = append(res.Commands, argv)
@@ -515,13 +549,29 @@ func removeServer(ctx context.Context, res *mcpInstall, run execCommand, c mcpCl
 	return nil
 }
 
-// readSkill is the content of a SKILL.md, nil when there is none.
+// removeEmptyDirs removes dir and each parent of it below guard while they are
+// empty: the skill directory, and with --scope project the skills directory and
+// its parent (.claude or .agents).
+func removeEmptyDirs(dir, guard string) {
+	for ; dir != guard && strings.HasPrefix(dir, guard+string(filepath.Separator)); dir = filepath.Dir(dir) {
+		if os.Remove(dir) != nil { // not empty, or not ours to remove
+			return
+		}
+	}
+}
+
 // readSkill is the SKILL.md at path, nil if there is none. linked says that it,
-// or the directory of the skill, is a symlink: cflk writes neither, so what is
-// there is someone else's, and writing or removing through it would land
+// or a directory between guard and it, is a symlink: cflk writes none of them, so
+// what is there is someone else's, and writing or removing through it would land
 // elsewhere.
-func readSkill(path string) (content []byte, linked bool, err error) {
-	for _, p := range []string{filepath.Dir(path), path} {
+func readSkill(guard, path string) (content []byte, linked bool, err error) {
+	rel, err := filepath.Rel(guard, path)
+	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+		return nil, false, fmt.Errorf("%s is not under %s", path, guard)
+	}
+	p := guard
+	for _, part := range strings.Split(rel, string(filepath.Separator)) {
+		p = filepath.Join(p, part)
 		fi, err := os.Lstat(p)
 		switch {
 		case errors.Is(err, fs.ErrNotExist):
@@ -562,6 +612,11 @@ func writeMCP(w io.Writer, res mcpInstall, verb string) error {
 	}
 	for _, s := range res.Skills {
 		if _, err := fmt.Fprintf(w, "  skill %s %s: %s\n", s.Name, s.State, s.Path); err != nil {
+			return err
+		}
+	}
+	for _, setting := range res.Settings {
+		if _, err := fmt.Fprintf(w, "  set %s\n", setting); err != nil {
 			return err
 		}
 	}
