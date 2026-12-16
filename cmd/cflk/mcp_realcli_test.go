@@ -32,11 +32,11 @@ func TestRealMCPInstallAndUninstall(t *testing.T) {
 				t.Fatal(err)
 			}
 
-			res, err := installMCP(t.Context(), realExec, c, "user", mcp.Read, false)
+			res, err := installMCP(t.Context(), realExec, c, "user", mcp.Read, "", false)
 			if err != nil {
 				t.Fatal(err)
 			}
-			if again, err := installMCP(t.Context(), realExec, c, "user", mcp.Write, false); err != nil {
+			if again, err := installMCP(t.Context(), realExec, c, "user", mcp.Write, "", false); err != nil {
 				t.Fatalf("install again with another profile: %v (first: %+v)", err, res)
 			} else if strings.Contains(states(again), "written") {
 				t.Errorf("the skills were written twice: %s", states(again))
@@ -49,7 +49,7 @@ func TestRealMCPInstallAndUninstall(t *testing.T) {
 				t.Errorf("%s does not see the tool timeout:\n%s", c.name, out)
 			}
 
-			if _, err := uninstallMCP(t.Context(), realExec, c, "user", false); err != nil {
+			if _, err := uninstallMCP(t.Context(), realExec, c, "user", "", false); err != nil {
 				t.Fatal(err)
 			}
 			if out, err := exec.CommandContext(t.Context(), c.name, c.getArgs()[1:]...).CombinedOutput(); err == nil || !notFound(out) { //nolint:gosec // the real CLI
