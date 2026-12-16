@@ -3,8 +3,8 @@ name: ci
 on:
   push:
     branches: [main, next]
+  # Every PR, stacked ones included: a PR onto another branch gets the same checks as one onto main.
   pull_request:
-    branches: [main, next]
 
 permissions:
   contents: read
