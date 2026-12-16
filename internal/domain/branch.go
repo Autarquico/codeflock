@@ -30,7 +30,7 @@ func RunBranch(stored, taskName string, task, run ShortID) string {
 }
 
 // ValidRefComponent reports whether s can be one component of a git ref, by the
-// rules of git-check-ref-format that matter for the names CodeFabric builds.
+// rules of git-check-ref-format that matter for the names Code Flock builds.
 func ValidRefComponent(s string) bool {
 	switch {
 	case s == "", strings.HasPrefix(s, "."), strings.HasSuffix(s, "."), strings.HasSuffix(s, ".lock"):
@@ -43,7 +43,7 @@ func ValidRefComponent(s string) bool {
 	})
 }
 
-// ValidBranch reports whether name is a full branch name of CodeFabric's shape:
+// ValidBranch reports whether name is a full branch name of Code Flock's shape:
 // cf/<task>/<run>, with every component a valid ref component.
 func ValidBranch(name string) bool {
 	parts := strings.Split(name, "/")

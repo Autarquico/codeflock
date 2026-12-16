@@ -1,5 +1,5 @@
 ---
-codename: codefabric
+codename: codeflock
 title: "Adapters de OpenCode y Pi"
 type: task
 status: draft

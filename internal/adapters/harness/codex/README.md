@@ -2,7 +2,7 @@
 
 The adapter of the Codex CLI (OpenAI). A Run gets it when it asks for
 `requirements.harness: codex`. This file documents it as §7.3 of
-`docs/codefabric-spec.md` asks every adapter to. Verified against
+`docs/codefabric-spec.md` (the Controller-era specification) asks every adapter to. Verified against
 `codex-cli 0.160.1`.
 
 1. **Installation.** `Detect` looks for `codex` in the PATH of the host

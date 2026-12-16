@@ -1,5 +1,5 @@
 ---
-codename: codefabric
+codename: codeflock
 title: E2E del TUI
 type: task
 status: shipped

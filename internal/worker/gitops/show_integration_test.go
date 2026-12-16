@@ -57,14 +57,14 @@ func TestEnsureSourceFetchesTheCommitAndMakesNoWorktree(t *testing.T) {
 
 func TestShowTellsAbsentFromPresentFromBroken(t *testing.T) {
 	r := newRig(t)
-	commit := r.source4(map[string]string{".codefabric/project.yaml": "evaluation: {}\n", "dir/x": "x"})
+	commit := r.source4(map[string]string{".cflk/project.yaml": "evaluation: {}\n", "dir/x": "x"})
 	r.ensure(commit)
 
-	data, found, err := r.g.Show(t.Context(), project, commit, ".codefabric/project.yaml")
+	data, found, err := r.g.Show(t.Context(), project, commit, ".cflk/project.yaml")
 	if err != nil || !found || string(data) != "evaluation: {}\n" {
 		t.Fatalf("Show = %q, %v, %v", data, found, err)
 	}
-	if data, found, err := r.g.Show(t.Context(), project, commit, ".codefabric/nothing.yaml"); err != nil || found || data != nil {
+	if data, found, err := r.g.Show(t.Context(), project, commit, ".cflk/nothing.yaml"); err != nil || found || data != nil {
 		t.Errorf("an absent file: %q, %v, %v", data, found, err)
 	}
 	if _, found, err := r.g.Show(t.Context(), project, commit, "dir"); err == nil || !found {

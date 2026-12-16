@@ -194,8 +194,8 @@ func (g *Git) commitWorktree(ctx context.Context, worktree, parent string, at ti
 	}
 	date := fmt.Sprintf("@%d +0000", at.Unix())
 	commitEnv := append(slices.Clone(env),
-		"GIT_AUTHOR_NAME=CodeFabric", "GIT_AUTHOR_EMAIL=codefabric@localhost", "GIT_AUTHOR_DATE="+date,
-		"GIT_COMMITTER_NAME=CodeFabric", "GIT_COMMITTER_EMAIL=codefabric@localhost", "GIT_COMMITTER_DATE="+date)
+		"GIT_AUTHOR_NAME=Code Flock", "GIT_AUTHOR_EMAIL=cflk@localhost", "GIT_AUTHOR_DATE="+date,
+		"GIT_COMMITTER_NAME=Code Flock", "GIT_COMMITTER_EMAIL=cflk@localhost", "GIT_COMMITTER_DATE="+date)
 	return run(cmd{env: commitEnv, args: g.hardened("commit-tree", tree, "-p", parent, "-m", message)})
 }
 

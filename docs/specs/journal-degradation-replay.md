@@ -1,5 +1,5 @@
 ---
-codename: codefabric
+codename: codeflock
 title: Degradación del journal y replay
 type: task
 status: shipped

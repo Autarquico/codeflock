@@ -66,8 +66,8 @@ func fleet() *fakeJobs {
 	return &fakeJobs{
 		list: cli.JobList{
 			Jobs: []cli.JobView{
-				{ID: "j-01", Peer: "mac", Repo: "codefabric", Branch: "cflk/j-01", Harness: "claude", State: "waiting", Gen: 1},
-				{ID: "j-02", Peer: "mac", Repo: "codefabric", Branch: "cflk/j-02", Harness: "codex", State: "running", Gen: 1},
+				{ID: "j-01", Peer: "mac", Repo: "codeflock", Branch: "cflk/j-01", Harness: "claude", State: "waiting", Gen: 1},
+				{ID: "j-02", Peer: "mac", Repo: "codeflock", Branch: "cflk/j-02", Harness: "codex", State: "running", Gen: 1},
 				{ID: "j-03", Peer: "pi", Repo: "site", Branch: "cflk/j-03", Harness: "claude", State: "stopped", Gen: 2, Problem: "peer slow"},
 			},
 			Unreachable: []cli.UnreachablePeer{{Peer: "nas", Problem: "ssh: timeout"}},

@@ -2,7 +2,7 @@
 
 The adapter of Claude Code (Anthropic). A Run gets it when it asks for
 `requirements.harness: claude-code`. This file documents it as §7.3 of
-`docs/codefabric-spec.md` asks every adapter to. Verified against
+`docs/codefabric-spec.md` (the Controller-era specification) asks every adapter to. Verified against
 `2.1.314 (Claude Code)`.
 
 Registered in the binaries: `cmd/cf` and the Worker daemon

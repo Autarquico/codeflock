@@ -2,12 +2,12 @@
 
 ## Workflow
 
-1. Every non-trivial change starts from a spec in `docs/specs/<slug>.md` (managed with `/pm`, see `AGENT.md`): context, scope, Given/When/Then scenarios and references to `docs/codefabric-spec.md`. The spec is linked to an issue on the [project board](https://github.com/orgs/Autarquico/projects/5).
+1. Every non-trivial change starts from a spec in `docs/specs/<slug>.md` (managed with `/pm`, see `AGENT.md`): context, scope and Given/When/Then scenarios. The spec is linked to an issue on the [project board](https://github.com/orgs/Autarquico/projects/5).
 2. Branch from `main`, open a PR that closes the issue.
 3. Each scenario of the spec has at least one test named `TestScenario_<Slug>_<Description>`.
 4. CI must be green: lint, unit (Linux and macOS, with `-race`), integration, cross-build, govulncheck.
 
-The product specification is [`docs/codefabric-spec.md`](docs/codefabric-spec.md). Changes that contradict it update the spec in the same PR.
+The product is described by [the spec of the peer network](docs/specs/p2p-peers.md) and [the roadmap](docs/ROADMAP.md); changes that contradict them update them in the same PR. [`docs/codefabric-spec.md`](docs/codefabric-spec.md) is the specification of the Controller era, kept as a record.
 
 ## Layering
 

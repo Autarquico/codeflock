@@ -1,5 +1,5 @@
 ---
-codename: codefabric
+codename: codeflock
 title: Input estructurado para Codex vía app-server
 type: task
 status: draft
