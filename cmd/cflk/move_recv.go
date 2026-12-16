@@ -157,7 +157,7 @@ func (l *localJobs) prepare(ctx context.Context, in server.PrepareInput, archive
 			return out, nil // prepared already: nothing changes
 		}
 	}
-	if err := refuseWithoutLogin(in.Harness); err != nil {
+	if err := p.refuseWithoutLogin(ctx, in.Harness); err != nil {
 		return out, err
 	}
 	if err := p.supersede(in.Job, in.Gen, in.Transfer); err != nil {
@@ -298,7 +298,8 @@ func (l *localJobs) activate(ctx context.Context, in server.TransferInput) (wire
 			cur, err := p.runner.Reconcile(ctx, in.Job)
 			return wire.JobView(view(cur, "")), mapErr(err)
 		}
-		if problem := loginProblem(j.Harness); problem != "" {
+		// The probe without the cancel of the request, as in refuseWithoutLogin.
+		if problem := p.login(context.WithoutCancel(ctx), j.Harness); problem != "" {
 			return wire.JobView(view(j, problem)), nil
 		}
 		return l.launchArrived(ctx, p, in) // written, never launched: a crash between the two
@@ -315,7 +316,7 @@ func (l *localJobs) activate(ctx context.Context, in server.TransferInput) (wire
 	if !p.installed(rec.Harness) {
 		return wire.JobView{}, p.refuse(ctx, in, mirror, fmt.Errorf("%s is not installed on %s", rec.Harness, p.name))
 	}
-	if err := refuseWithoutLogin(rec.Harness); err != nil {
+	if err := p.refuseWithoutLogin(ctx, rec.Harness); err != nil {
 		return wire.JobView{}, p.refuse(ctx, in, mirror, err)
 	}
 	archive, err := os.ReadFile(filepath.Join(dir, sessionFile)) //nolint:gosec // a file of this peer

@@ -13,7 +13,7 @@ TARGETS  := linux/amd64 linux/arm64 darwin/amd64 darwin/arm64
 
 export CGO_ENABLED := 0
 
-.PHONY: build test test-race test-integration lint fmt cover cross release-snapshot test-installer clean
+.PHONY: build test test-race test-integration test-timing lint fmt cover cross release-snapshot test-installer clean
 
 build:
 	go build -trimpath -ldflags '$(LDFLAGS)' -o bin/cflk ./cmd/cflk
@@ -28,6 +28,12 @@ test-race:
 
 test-integration:
 	CGO_ENABLED=1 go test -race -tags integration -count=1 -timeout 15m ./...
+
+# The tests that compare wall-clock times (build tag timing, files *_timing_test.go), alone and
+# without -race: inside the parallel suite a busy machine trips them. A new one goes in a
+# *_timing_test.go and in the -run and packages below.
+test-timing:
+	go test -tags timing -count=1 -run 'NotQuadratic' ./internal/domain
 
 lint:
 	$(GOLANGCI_LINT) run

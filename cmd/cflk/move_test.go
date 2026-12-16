@@ -178,7 +178,7 @@ func newMoveNet(t *testing.T, steps []fakeharness.Step, names ...string) *moveNe
 		ss.ConfigDirs = map[string]string{claude.ID: mp.home}
 		mp.localJobs = newLocalJobs("/cflk", overrides{
 			name: name, root: shortDir(t), share: t.TempDir(), config: mp.config, sessions: ss, faults: mp.faults,
-			installed: func(string) bool { return mp.have },
+			installed: func(string) bool { return mp.have }, login: loggedIn,
 			agents: map[string]runner.Agent{
 				claude.ID: moveAgent{script: script, home: mp.home, peer: name, log: n.log, seq: seq, broken: &mp.broken},
 				codex.ID:  moveAgent{script: script, home: mp.home, peer: name, log: n.log, seq: seq, broken: &mp.broken},

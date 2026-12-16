@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -55,7 +56,6 @@ var neverEnds = fakeharness.Step{WaitFile: &fakeharness.WaitFile{Path: "/nonexis
 // named "hung" accepts the connection and never answers; "off" is offline.
 func newTestFleet(t *testing.T, steps []fakeharness.Step, names ...string) testFleet {
 	t.Helper()
-	stubHarnessesOnPath(t)
 	repoWithOrigin(t)
 	tf := testFleet{dialer: &remotetest.Dialer{Peers: map[string]remotetest.ServeFunc{}}, windows: &windowLog{}, peers: map[string]*localJobs{}, codexHome: t.TempDir()}
 	t.Setenv("CODEX_HOME", tf.codexHome)
@@ -87,18 +87,11 @@ func newTestFleet(t *testing.T, steps []fakeharness.Step, names ...string) testF
 	return tf
 }
 
-// stubHarnessesOnPath puts a claude and a codex on the PATH, which is what a
-// peer's hello reports as its harnesses.
-func stubHarnessesOnPath(t *testing.T) {
-	t.Helper()
-	dir := t.TempDir()
-	for _, name := range []string{"claude", "codex"} {
-		if err := os.WriteFile(filepath.Join(dir, name), []byte("#!/bin/sh\n"), 0o700); err != nil { //nolint:gosec // an executable stub of a test
-			t.Fatal(err)
-		}
-	}
-	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
-}
+// everyHarness and loggedIn stand in for a machine with claude and codex
+// installed and logged in, whatever the machine running the test has.
+func everyHarness(string) bool { return true }
+
+func loggedIn(context.Context, string) string { return "" }
 
 func TestPsShowsTheJobsOfThePeersThatAnswerAndMarksTheRestUnreachableInTime(t *testing.T) {
 	tf := newTestFleet(t, []fakeharness.Step{neverEnds}, "mac-mini", "hung", "off")
@@ -519,5 +512,25 @@ func TestPsOfAnotherPeerShowsNoLocalJobsWhenThatPeerOutlastsTheBudget(t *testing
 	list, err := tf.List(t.Context(), "hung")
 	if err != nil || len(list.Jobs) != 0 || len(list.Unreachable) != 1 {
 		t.Fatalf("ps --peer hung = %+v, %v", list, err)
+	}
+}
+
+// A peer says which harnesses it has from what it was built with, not from the
+// PATH of the machine that runs it.
+func TestHelloSaysTheHarnessesOfThePeerNotOfTheMachine(t *testing.T) {
+	t.Setenv("PATH", t.TempDir()) // neither claude nor codex here
+	l := quotaPeer(t, t.TempDir(), "claude", "codex")
+	l.over.login = func(_ context.Context, harness string) string {
+		if harness == "claude" {
+			return "its login was rejected"
+		}
+		return ""
+	}
+	h, err := (peerService{l}).Hello(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(h.Harnesses, []string{"codex"}) {
+		t.Errorf("harnesses = %v, want codex (installed and logged in)", h.Harnesses)
 	}
 }

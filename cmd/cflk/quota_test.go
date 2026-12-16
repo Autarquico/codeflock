@@ -54,7 +54,7 @@ func quotaPeer(t *testing.T, codexHome string, have ...string) *localJobs {
 	ss.ConfigDirs = map[string]string{codex.ID: codexHome}
 	return newLocalJobs("/cflk", overrides{
 		name: "laptop", root: shortDir(t), share: t.TempDir(), sessions: ss,
-		installed: func(name string) bool { return slices.Contains(have, name) },
+		installed: func(name string) bool { return slices.Contains(have, name) }, login: loggedIn,
 	})
 }
 

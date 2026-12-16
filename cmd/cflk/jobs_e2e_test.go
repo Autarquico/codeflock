@@ -142,7 +142,7 @@ func peerWrappedBy(t *testing.T, name, exe string, agent func(script string) fak
 	if _, err := exec.LookPath("tmux"); err != nil {
 		t.Skip("tmux is not installed")
 	}
-	over := overrides{name: name, share: t.TempDir()}
+	over := overrides{name: name, share: t.TempDir(), installed: everyHarness, login: loggedIn}
 	if name == "" {
 		t.Setenv(stateDirVar, t.TempDir())
 	} else {

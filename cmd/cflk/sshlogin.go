@@ -14,8 +14,8 @@ import (
 	"github.com/Autarquico/codeflock/internal/domain"
 )
 
-// loginProblem says why a harness (by name or id) cannot authenticate in this
-// process, or "".
+// loginProblemCtx says why a harness (by name or id) cannot authenticate in this
+// process, or "". The probe ends with ctx.
 //
 // On macOS Claude Code keeps its login in the keychain, which a process started
 // from an ssh session cannot read: a Job a peer starts here would open "Not
@@ -27,9 +27,6 @@ import (
 // Past that, `claude auth status` has the last word, but only a login it reports
 // closed or expired is a problem: a probe that fails or times out proves nothing
 // (see claudeLoginProblem), so it never takes away a harness that may well work.
-func loginProblem(harness string) string { return loginProblemCtx(context.Background(), harness) }
-
-// loginProblemCtx is loginProblem for a request: the probe ends with ctx.
 func loginProblemCtx(ctx context.Context, harness string) string {
 	if harnessIDs[harness] != claude.ID {
 		return ""
@@ -132,8 +129,10 @@ func keychainProblem() string {
 func overSSH() bool { return os.Getenv("SSH_CONNECTION") != "" }
 
 // refuseWithoutLogin is the error for starting a harness here that cannot log in.
-func refuseWithoutLogin(harness string) error {
-	if problem := loginProblem(harness); problem != "" {
+func (p *peer) refuseWithoutLogin(ctx context.Context, harness string) error {
+	// Without the cancel of the request: a caller that hangs up does not turn the
+	// probe into an unverified login, which would let the launch through.
+	if problem := p.login(context.WithoutCancel(ctx), harness); problem != "" {
 		return domain.NewError(domain.CodeHarnessUnavailable, fmt.Sprintf("peer %s: %s", hostname(), problem), nil)
 	}
 	return nil
