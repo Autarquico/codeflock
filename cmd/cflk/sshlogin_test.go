@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -57,3 +58,6 @@ func TestClaudeStartedOverSSHOnAMacNeedsALoginOutsideTheKeychain(t *testing.T) {
 		t.Fatalf("with a credentials file: %q", p)
 	}
 }
+
+// loginProblem is loginProblemCtx without a request.
+func loginProblem(harness string) string { return loginProblemCtx(context.Background(), harness) }

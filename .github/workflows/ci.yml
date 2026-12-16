@@ -93,11 +93,12 @@ jobs:
         with:
           go-version: "1.27.x"
           check-latest: true
+      # The wall-clock tests: here, on a runner with nothing else running, not inside the -race suite;
+      # before the linter, so a lint failure does not hide them.
+      - run: make test-timing
       - uses: golangci/golangci-lint-action@v9
         with:
           version: v2.14.0
-      # The wall-clock tests: here, on a runner with nothing else running, not inside the -race suite.
-      - run: make test-timing
 
   unit:
     name: unit (ubuntu-latest)
