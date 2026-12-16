@@ -157,9 +157,7 @@ var errCut = errors.New("the connection was cut")
 
 func newMoveNet(t *testing.T, steps []fakeharness.Step, names ...string) *moveNet {
 	t.Helper()
-	if _, err := exec.LookPath("tmux"); err != nil {
-		t.Skip("tmux is not installed")
-	}
+	requireTmux(t)
 	t.Setenv("HOME", t.TempDir())
 	repoWithOrigin(t)
 	n := &moveNet{t: t, peers: map[string]*movePeer{}, dialer: &remotetest.Dialer{Peers: map[string]remotetest.ServeFunc{}}, log: filepath.Join(t.TempDir(), "launches")}
@@ -191,9 +189,7 @@ func newMoveNet(t *testing.T, steps []fakeharness.Step, names ...string) *moveNe
 		if err != nil {
 			t.Fatal(err)
 		}
-		if err := p.tmux.Check(t.Context()); err != nil {
-			t.Skipf("tmux: %v", err)
-		}
+		requireWorkingTmux(t, p.tmux.Check(t.Context()))
 		t.Cleanup(func() {
 			ctx := context.WithoutCancel(t.Context())
 			jobs, _ := p.store.List()
