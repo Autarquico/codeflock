@@ -84,12 +84,16 @@ func (s SSH) argv(p discovery.Peer, tty bool, operands ...string) ([]string, err
 // ServeArgv is the command that answers one request: `ssh <host> .local/bin/cflk peer`.
 func (s SSH) ServeArgv(p discovery.Peer) ([]string, error) { return s.argv(p, false) }
 
-// AttachArgv is `ssh -t <host> .local/bin/cflk peer attach [--read-only] <job>`.
+// AttachArgv is `ssh -t <host> .local/bin/cflk peer attach [--read-only]
+// --caller-version <version> <job>`.
 func (s SSH) AttachArgv(p discovery.Peer, id string, readOnly bool) ([]string, error) {
 	if !job.ValidID(id) {
 		return nil, fmt.Errorf("%q is not a Job id", id)
 	}
-	operands := []string{"attach"}
+	if !versionPattern.MatchString(Version) {
+		return nil, fmt.Errorf("%q cannot travel as a version", Version)
+	}
+	operands := []string{"attach", "--caller-version", Version}
 	if readOnly {
 		operands = append(operands, "--read-only")
 	}

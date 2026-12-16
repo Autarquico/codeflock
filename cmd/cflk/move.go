@@ -111,6 +111,9 @@ func (l *localJobs) moveStart(ctx context.Context, p *peer, in server.MoveInput)
 	if err := cleanSubmodules(ctx, p.store.WorktreeDir(j.ID, j.Gen)); err != nil {
 		return cli.JobView{}, err
 	}
+	if err := checkVersion(ctx, l.net.transport, target); err != nil {
+		return cli.JobView{}, err
+	}
 	sealed, archive, err := p.stopAndReserve(ctx, in, target.Name)
 	if err != nil {
 		return cli.JobView{}, err
@@ -291,7 +294,7 @@ func (l *localJobs) deliver(ctx context.Context, p *peer, target discovery.Peer,
 	}
 	if _, _, err := l.order(ctx, target, prepareTimeout, wire.Request{
 		Op: wire.OpPrepare, Job: j.ID, Gen: mv.Gen, Transfer: mv.Transfer, Harness: harness, Repo: j.Repo, Commit: mv.Commit,
-		CreatedBy: j.CreatedBy, History: wireHistory(j.History),
+		CreatedBy: j.CreatedBy, CreatedAt: j.CreatedAt, History: wireHistory(j.History),
 	}, archive); err != nil {
 		return cli.JobView{}, stuck(j, target, err)
 	}
@@ -351,7 +354,11 @@ func wireHistory(h []job.Entry) []wire.HistoryEntry {
 	var out []wire.HistoryEntry
 	for _, e := range h {
 		if wire.ValidName(e.Peer) && (e.Commit == "" || wire.ValidCommit(e.Commit)) {
-			out = append(out, wire.HistoryEntry{Gen: e.Gen, Peer: e.Peer, Commit: e.Commit})
+			at := e.At
+			if !wire.ValidTime(at) {
+				at = ""
+			}
+			out = append(out, wire.HistoryEntry{Gen: e.Gen, Peer: e.Peer, Commit: e.Commit, At: at})
 		}
 	}
 	if len(out) > wire.MaxHistory {
@@ -462,4 +469,12 @@ func (l *localJobs) moveAbort(ctx context.Context, p *peer, in server.MoveInput)
 		return cli.JobView{}, err
 	}
 	return view(stopped, ""), nil
+}
+
+// checkVersion is remote.CheckVersion bounded as a question to a peer is: a
+// peer that takes the connection and never answers does not hold the move.
+func checkVersion(ctx context.Context, d remote.Dialer, target discovery.Peer) error {
+	ctx, cancel := context.WithTimeout(ctx, findTimeout)
+	defer cancel()
+	return remote.CheckVersion(ctx, d, target)
 }

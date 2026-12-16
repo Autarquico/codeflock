@@ -12,6 +12,7 @@ A `<job>` is an id like `job-abcde23456`. Commands on a remote Job carry the gen
 | Command | What it does |
 | --- | --- |
 | `cflk peers` | Peers, whether they answer, harnesses and number of Jobs |
+| `cflk peers upgrade` | Install a release of `cflk` on peers |
 | `cflk ps [--peer p]` | Jobs of all peers, or one |
 | `cflk show <job>` | One Job |
 | `cflk run [--on p\|any] [--harness h] [--branch b] -- "prompt"` | Start a Job on the current branch |
@@ -31,6 +32,20 @@ A `<job>` is an id like `job-abcde23456`. Commands on a remote Job carry the gen
 ## `cflk peers`
 
 Lists the machines tagged `tag:cflk` in `tailscale status --json`, plus those in `peers = [...]` of `~/.config/cflk/config.toml` (`[cflk_path]` says where `cflk` is on a peer, see [Getting started](../getting-started/)). A peer answers if `cflk peer hello` replies over ssh. `cflk ps` and `cflk peers` show an unreachable peer as `unreachable`, in under 5 seconds.
+
+Peers talk only to peers of their own minor version (0.6.x with 0.6.x). A peer of another one shows as `outdated`, with its version and how to update it, and gets no Jobs or orders: `cflk run --on any` skips it and `cflk move` refuses it before stopping the agent. A local build (`dev`) talks to every version.
+
+## `cflk peers upgrade`
+
+```sh
+cflk peers upgrade --all                 # every peer, this one last, to the version of this cflk
+cflk peers upgrade mini --version v0.6.2 # one peer, to a given release
+cflk peers upgrade --all --dry-run       # what each one runs and what it would install
+```
+
+Each peer downloads the release for its own platform and checks it as `install.sh` does: `ssh-keygen` must verify signatures (OpenSSH 8.2 or newer), `checksums.txt` must be signed by the release key built into `cflk`, and the tarball and the new binary must match before it replaces the old one. A Job that is running keeps running. A `cflk` installed with Homebrew is not touched: use `brew upgrade codeflock` there. `CFLK_RELEASE_BASE_URL` on a peer downloads from a mirror; the signature is checked all the same.
+
+A peer on 0.5 has no upgrade: update it once by hand, with the `install.sh` command `cflk peers` shows for it.
 
 ## `cflk run`
 

@@ -114,6 +114,12 @@ func peerWith(t *testing.T, agent func(script string) fakeAgent, steps ...fakeha
 // is the machine's own, on the root of CFLK_STATE_DIR.
 func peerNamed(t *testing.T, name string, agent func(script string) fakeAgent, steps ...fakeharness.Step) *localJobs {
 	t.Helper()
+	return peerWrappedBy(t, name, os.Args[0], agent, steps...)
+}
+
+// peerWrappedBy is peerNamed whose launches run the wrapper from the file exe.
+func peerWrappedBy(t *testing.T, name, exe string, agent func(script string) fakeAgent, steps ...fakeharness.Step) *localJobs {
+	t.Helper()
 	if _, err := exec.LookPath("tmux"); err != nil {
 		t.Skip("tmux is not installed")
 	}
@@ -132,7 +138,7 @@ func peerNamed(t *testing.T, name string, agent func(script string) fakeAgent, s
 		t.Fatal(err)
 	}
 	over.agents = map[string]runner.Agent{claude.ID: agent(script)}
-	over.wrapper = func(dir string) []string { return []string{"/usr/bin/env", asWrapper + "=" + dir, os.Args[0]} }
+	over.wrapper = func(dir string) []string { return []string{"/usr/bin/env", asWrapper + "=" + dir, exe} }
 	l := newLocalJobs("/cflk", over)
 	p, err := l.open()
 	if err != nil {
@@ -332,4 +338,58 @@ func TestARunWhoseLaunchFailsLeavesNoJobWorktreeOrBranch(t *testing.T) {
 	if entries, _ := os.ReadDir(filepath.Join(p.store.Dir(""), "")); len(entries) != 0 {
 		t.Errorf("job directories left behind: %v", entries)
 	}
+}
+
+// TestABinaryReplacedUnderALiveJobKeepsItRunningAndTheNextLaunchUsesTheNewOne is
+// what `peers upgrade` does to a peer with Jobs: the file of cflk is renamed
+// over while a wrapper runs from it. The running wrapper is not touched, stop
+// reaches it, and resume starts the new file.
+func TestABinaryReplacedUnderALiveJobKeepsItRunningAndTheNextLaunchUsesTheNewOne(t *testing.T) {
+	repoWithOrigin(t)
+	bin := t.TempDir()
+	cflk := filepath.Join(bin, "cflk")
+	self, err := os.ReadFile(os.Args[0]) //nolint:gosec // the test binary itself
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(cflk, self, 0o755); err != nil { //nolint:gosec // a copy of the test binary, run as the wrapper
+		t.Fatal(err)
+	}
+	received := filepath.Join(t.TempDir(), "received")
+	l := peerWrappedBy(t, "", cflk, fake, askAndKeepWaiting(received)...)
+	ctx := t.Context()
+	launches := filepath.Join(t.TempDir(), "launches")
+
+	v, err := l.Run(ctx, cli.RunRequest{Prompt: "work"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	eventually(t, "the agent to start", func() bool {
+		s, err := l.Screen(ctx, v.ID)
+		return err == nil && strings.Contains(s, "Which branch?")
+	})
+
+	// The upgrade: a new file, renamed over the old one, as replace does.
+	next := filepath.Join(bin, ".cflk-new")
+	script := fmt.Sprintf("#!/bin/sh\necho new >> %q\nexec %q \"$@\"\n", launches, os.Args[0])
+	if err := os.WriteFile(next, []byte(script), 0o755); err != nil { //nolint:gosec // an executable of the test
+		t.Fatal(err)
+	}
+	if err := os.Rename(next, cflk); err != nil {
+		t.Fatal(err)
+	}
+
+	if got := stateOf(t, l, v.ID); got != "running" {
+		t.Fatalf("after the replacement the Job is %s", got)
+	}
+	if stopped, err := l.Stop(ctx, v.ID); err != nil || stopped.State != "stopped" {
+		t.Fatalf("stop = %+v, %v", stopped, err)
+	}
+	if resumed, err := l.Resume(ctx, v.ID); err != nil || resumed.State != "running" {
+		t.Fatalf("resume = %+v, %v", resumed, err)
+	}
+	eventually(t, "the new binary to run the launch", func() bool {
+		b, _ := os.ReadFile(launches) //nolint:gosec // a file of the test
+		return strings.TrimSpace(string(b)) == "new"
+	})
 }

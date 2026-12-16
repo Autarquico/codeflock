@@ -640,7 +640,8 @@ func TestAJobWhoseAgentSurvivesTheStopIsNotMoved(t *testing.T) {
 	if got := n.record(t, "laptop", v.ID); got.State != job.Stopping || got.Move != nil {
 		t.Fatalf("source = %+v", got)
 	}
-	if _, err := n.peers["mini"].store().Get(v.ID); err == nil || len(n.dialer.Dialed) != 0 {
+	// The one request to the destination is the hello that checks its version.
+	if _, err := n.peers["mini"].store().Get(v.ID); err == nil || len(n.dialer.Dialed) != 1 {
 		t.Fatalf("something was sent: %v", n.dialer.Dialed)
 	}
 }

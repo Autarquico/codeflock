@@ -10,9 +10,10 @@ Desde la 0.5 Code Flock es una red de peers iguales sobre Tailscale, ssh, tmux y
 
 ## v0.6 — mantener la flota
 
-- `cflk peers upgrade [peer|--all]` con el `install.sh` firmado ([binary-distribution-upgrade](specs/binary-distribution-upgrade.md)).
-- Avisos cuando un Job pasa a `waiting` o `done` ([notifications-integrations](specs/notifications-integrations.md)).
-- Pendientes de la release y del instalador (#143) y del servidor MCP (#141).
+- Versiones en la red: los peers hablan solo dentro de la misma minor, y uno de otra sale `outdated` ([peer-versions](specs/peer-versions.md)).
+- `cflk peers upgrade [peer|--all]` con la misma verificación de firma que `install.sh` ([binary-distribution-upgrade](specs/binary-distribution-upgrade.md)).
+- Avisos por ntfy o un hook cuando un Job espera, termina o falla ([notifications-integrations](specs/notifications-integrations.md)).
+- `cflk mcp serve --http` con token ([mcp-http](specs/mcp-http.md), cierra #143).
 
 ## v0.7 — experimentos sin Controller
 

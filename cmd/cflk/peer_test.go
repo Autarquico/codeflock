@@ -282,7 +282,7 @@ func serveCommand(t *testing.T, l *localJobs, stdin string, args ...string) (std
 
 func TestCflkPeerAnswersOnStdoutAndRefusesWhatIsNotTheProtocol(t *testing.T) {
 	l := isolated(t)
-	out, _, code := serveCommand(t, l, `{"op":"ps"}`+"\n", "peer")
+	out, _, code := serveCommand(t, l, `{"op":"ps","version":"0.6.0"}`+"\n", "peer")
 	if code != 0 {
 		t.Fatalf("exit %d", code)
 	}
@@ -291,10 +291,11 @@ func TestCflkPeerAnswersOnStdoutAndRefusesWhatIsNotTheProtocol(t *testing.T) {
 	}
 
 	for name, stdin := range map[string]string{
-		"unknown op":      `{"op":"exec"}` + "\n",
-		"unknown field":   `{"op":"ps","argv":["sh"]}` + "\n",
-		"a shell in a id": `{"op":"show","job":"job-$(id)"}` + "\n",
-		"truncated body":  `{"op":"send","job":"job-abcdefghij","size":9}` + "\nabc",
+		"unknown op":      `{"op":"exec","version":"0.6.0"}` + "\n",
+		"unknown field":   `{"op":"ps","version":"0.6.0","argv":["sh"]}` + "\n",
+		"a shell in a id": `{"op":"show","version":"0.6.0","job":"job-$(id)"}` + "\n",
+		"truncated body":  `{"op":"send","version":"0.6.0","job":"job-abcdefghij","size":9}` + "\nabc",
+		"not JSON":        "ps\n",
 	} {
 		out, _, code := serveCommand(t, l, stdin, "peer")
 		resp, _, err := wire.ReadResponse(strings.NewReader(out))
@@ -306,11 +307,32 @@ func TestCflkPeerAnswersOnStdoutAndRefusesWhatIsNotTheProtocol(t *testing.T) {
 
 func TestCflkPeerAttachValidatesTheJobAndNeedsATerminal(t *testing.T) {
 	l := isolated(t)
-	if _, _, code := serveCommand(t, l, "", "peer", "attach", "job-$(id)"); code != domain.ExitCode(domain.CodeInvalidRequest) {
+	if _, _, code := serveCommand(t, l, "", "peer", "attach", "--caller-version", "0.6.0", "job-$(id)"); code != domain.ExitCode(domain.CodeInvalidRequest) {
 		t.Errorf("a bad id: exit %d", code)
 	}
-	if _, _, code := serveCommand(t, l, "", "peer", "attach", "--read-only", "job-aaaaaaaaaa"); code != domain.ExitCode(domain.CodeNotFound) {
+	if _, _, code := serveCommand(t, l, "", "peer", "attach", "--read-only", "--caller-version", "0.6.0", "job-aaaaaaaaaa"); code != domain.ExitCode(domain.CodeNotFound) {
 		t.Errorf("an unknown Job: exit %d", code)
+	}
+}
+
+func TestCflkPeerAnswersOnlyItsOwnMinorVersion(t *testing.T) {
+	l := isolated(t)
+	if _, _, code := serveCommand(t, l, `{"op":"hello"}`+"\n", "peer"); code != 0 {
+		t.Errorf("hello without a version: exit %d", code)
+	}
+	remoteVersion(t, "0.6.0")
+	for name, stdin := range map[string]string{
+		"no version (0.5)": `{"op":"ps"}` + "\n",
+		"an op of a later version with a field this one does not know": `{"op":"eval","version":"0.7.0","argv":["make"],"size":3}` + "\nabc",
+	} {
+		out, _, code := serveCommand(t, l, stdin, "peer")
+		resp, _, err := wire.ReadResponse(strings.NewReader(out))
+		if code == 0 || err != nil || resp.Error == nil || resp.Error.Code != string(domain.CodeVersionIncompatible) {
+			t.Errorf("%s: exit %d, %q, %v", name, code, out, err)
+		}
+	}
+	if _, _, code := serveCommand(t, l, "", "peer", "attach", "job-aaaaaaaaaa"); code != domain.ExitCode(domain.CodeVersionIncompatible) {
+		t.Errorf("attach without a version: exit %d", code)
 	}
 }
 
@@ -330,3 +352,11 @@ func TestAttachHereWithoutATerminalDoesNotOpenAWindow(t *testing.T) {
 }
 
 var _ server.Local = peerService{}
+
+// remoteVersion makes this binary run version v for the test.
+func remoteVersion(t *testing.T, v string) {
+	t.Helper()
+	was := remote.Version
+	remote.Version = v
+	t.Cleanup(func() { remote.Version = was })
+}

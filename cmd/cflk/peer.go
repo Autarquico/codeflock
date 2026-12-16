@@ -9,10 +9,10 @@ import (
 	"os/exec"
 	"path/filepath"
 
-	"github.com/Autarquico/codeflock/internal/buildinfo"
 	"github.com/Autarquico/codeflock/internal/cli"
 	"github.com/Autarquico/codeflock/internal/domain"
 	"github.com/Autarquico/codeflock/internal/peer/job"
+	"github.com/Autarquico/codeflock/internal/peer/remote"
 	"github.com/Autarquico/codeflock/internal/peer/server"
 	"github.com/Autarquico/codeflock/internal/peer/wire"
 )
@@ -21,7 +21,9 @@ import (
 // of localJobs, in the views the wire carries.
 type peerService struct{ l *localJobs }
 
-func (s peerService) server() server.Server { return server.Server{Local: s} }
+func (s peerService) server() server.Server {
+	return server.Server{Local: s, Version: remote.Version}
+}
 
 func (s peerService) Hello(ctx context.Context) (wire.Hello, error) {
 	p, err := s.l.open()
@@ -38,13 +40,14 @@ func (s peerService) Hello(ctx context.Context) (wire.Hello, error) {
 			installed = append(installed, name)
 		}
 	}
-	return wire.Hello{Name: p.name, Version: buildinfo.Get().Version, Harnesses: installed, Jobs: len(jobs)}, nil
+	return wire.Hello{Name: p.name, Version: remote.Version, Harnesses: installed, Jobs: len(jobs)}, nil
 }
 
 func (s peerService) List(ctx context.Context) ([]wire.JobView, error) {
 	views, err := s.l.List(ctx)
 	out := make([]wire.JobView, len(views))
 	for i, v := range views {
+		v.History = nil // a listing is many Jobs: their history is in show
 		out[i] = wire.JobView(v)
 	}
 	return out, err
@@ -228,8 +231,8 @@ func (l *localJobs) servePeer(ctx context.Context, in io.Reader, out io.Writer) 
 	return peerService{l}.server().Serve(ctx, in, out)
 }
 
-// attachPeer is `cflk peer attach [--read-only] JOB`.
-func (l *localJobs) attachPeer(ctx context.Context, id string, readOnly bool) error {
+// attachPeer is `cflk peer attach [--read-only] --caller-version V JOB`.
+func (l *localJobs) attachPeer(ctx context.Context, id string, readOnly bool, callerVersion string) error {
 	useLoginPath(ctx)
-	return peerService{l}.server().Attach(ctx, id, readOnly)
+	return peerService{l}.server().Attach(ctx, id, readOnly, callerVersion)
 }

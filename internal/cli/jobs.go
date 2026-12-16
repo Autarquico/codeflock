@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"slices"
 	"strings"
 	"text/tabwriter"
 
@@ -33,12 +34,20 @@ type JobView struct {
 	// FinishID is the finish in progress of a Job that is finishing: the one a
 	// `pull --finish --abort` gives up.
 	FinishID string `json:"finish_id,omitempty"`
+	// CreatedAt is when the Job was created (RFC 3339, UTC) and History the
+	// peers that held it, each since when; both are empty in a Job of 0.5.
+	CreatedAt string               `json:"created_at,omitempty"`
+	History   []domain.HistoryStep `json:"history,omitempty"`
 }
 
 // UnreachablePeer is a peer that did not answer a listing, and why.
 type UnreachablePeer struct {
 	Peer    string `json:"peer"`
 	Problem string `json:"problem"`
+	// Outdated says the peer answered but runs another minor version (Version,
+	// when it said it), so its Jobs are not listed.
+	Outdated bool   `json:"outdated,omitempty"`
+	Version  string `json:"version,omitempty"`
 }
 
 // JobList is what `cflk ps` lists: the Jobs of the peers that answered, and
@@ -85,8 +94,12 @@ type PullRequest struct {
 type PeerView struct {
 	Name string `json:"name"`
 	// This is true for the machine the command runs on.
-	This      bool     `json:"this,omitempty"`
-	Reachable bool     `json:"reachable"`
+	This      bool `json:"this,omitempty"`
+	Reachable bool `json:"reachable"`
+	// Version is the cflk it runs; Outdated, that it is of another minor version
+	// than this peer, which talks to it only to say so.
+	Version   string   `json:"version,omitempty"`
+	Outdated  bool     `json:"outdated,omitempty"`
 	Harnesses []string `json:"harnesses,omitempty"`
 	Jobs      int      `json:"jobs"`
 	// Problem is why the peer did not answer.
@@ -94,6 +107,31 @@ type PeerView struct {
 	// Probe is the command that asks the peer what the transport asks it: what to
 	// try by hand when it does not answer.
 	Probe string `json:"-"`
+}
+
+// UpgradeRequest asks peers to install a release of cflk.
+type UpgradeRequest struct {
+	// Peers are the peers named; All is every peer, this one included.
+	Peers []string
+	All   bool
+	// Version is the release (vX.Y.Z); empty is the version of this cflk.
+	Version string
+	// DryRun only says what each peer runs and what it would install.
+	DryRun bool
+}
+
+// UpgradeResult is what became of one peer.
+type UpgradeResult struct {
+	Peer string `json:"peer"`
+	This bool   `json:"this,omitempty"`
+	// From is the version it ran and To the one it runs now (or would, in a dry run).
+	From string `json:"from,omitempty"`
+	To   string `json:"to,omitempty"`
+	// Done says it was installed; Already, that the peer ran it.
+	Done    bool `json:"done,omitempty"`
+	Already bool `json:"already,omitempty"`
+	// Problem is why it was not.
+	Problem string `json:"problem,omitempty"`
 }
 
 // Jobs is what the job commands need of a peer. cmd/cflk composes it (ADR 0001):
@@ -106,6 +144,8 @@ type Jobs interface {
 	List(ctx context.Context, peer string) (JobList, error)
 	// Peers lists the peers and whether they answer.
 	Peers(ctx context.Context) ([]PeerView, error)
+	// Upgrade installs a release of cflk on peers; see UpgradeRequest.
+	Upgrade(ctx context.Context, req UpgradeRequest) ([]UpgradeResult, error)
 	Show(ctx context.Context, id string) (JobView, error)
 	Stop(ctx context.Context, id string) (JobView, error)
 	Resume(ctx context.Context, id string) (JobView, error)
@@ -202,6 +242,31 @@ func newJobCmds(opts Options) []*cobra.Command {
 			}
 			return emit(cmd, list, func(w io.Writer) error { return printPeers(w, list) })
 		})
+	upgrade := jobCmd(opts, "upgrade [PEER...] [--all] [--version vX.Y.Z] [--dry-run]",
+		"Install a release of cflk on peers: by default the version of this one", cobra.ArbitraryArgs,
+		func(cmd *cobra.Command, jobs Jobs, args []string) error {
+			req := UpgradeRequest{Peers: args}
+			req.All, _ = cmd.Flags().GetBool("all")
+			req.Version, _ = cmd.Flags().GetString("version")
+			req.DryRun, _ = cmd.Flags().GetBool("dry-run")
+			results, err := jobs.Upgrade(cmd.Context(), req)
+			if err != nil {
+				return err
+			}
+			if err := emit(cmd, results, func(w io.Writer) error { return printUpgrades(w, results, req.DryRun) }); err != nil {
+				return err
+			}
+			for _, r := range results {
+				if r.Problem != "" {
+					return domain.NewError(domain.CodeInternal, "not every peer was upgraded", nil)
+				}
+			}
+			return nil
+		})
+	upgrade.Flags().Bool("all", false, "every peer, this one included")
+	upgrade.Flags().String("version", "", "the release to install, vX.Y.Z (default: the version of this cflk)")
+	upgrade.Flags().Bool("dry-run", false, "only say what each peer runs and what it would install")
+	peers.AddCommand(upgrade)
 
 	show := jobCmd(opts, "show JOB", "Show a Job", cobra.ExactArgs(1),
 		func(cmd *cobra.Command, jobs Jobs, args []string) error {
@@ -362,7 +427,11 @@ func printJobs(w io.Writer, list JobList) error {
 		}
 	}
 	for _, u := range list.Unreachable {
-		if _, err := fmt.Fprintf(w, "unreachable: %s (%s)\n", printable(u.Peer), printable(u.Problem)); err != nil {
+		label := "unreachable"
+		if u.Outdated {
+			label = "outdated"
+		}
+		if _, err := fmt.Fprintf(w, "%s: %s (%s)\n", label, printable(u.Peer), printable(u.Problem)); err != nil {
 			return err
 		}
 	}
@@ -371,19 +440,52 @@ func printJobs(w io.Writer, list JobList) error {
 
 func printPeers(w io.Writer, peers []PeerView) error {
 	t := tabwriter.NewWriter(w, 0, 4, 2, ' ', 0)
-	fmt.Fprintln(t, "PEER\tSTATE\tHARNESSES\tJOBS\tPROBLEM")
+	fmt.Fprintln(t, "PEER\tSTATE\tVERSION\tHARNESSES\tJOBS\tPROBLEM")
 	for _, p := range peers {
 		name, state, harnesses, jobs := printable(p.Name), "reachable", printable(strings.Join(p.Harnesses, ",")), fmt.Sprint(p.Jobs)
 		problem := dash(printable(p.Problem))
 		if p.This {
 			name += " (this)"
 		}
-		if !p.Reachable {
+		switch {
+		case !p.Reachable:
 			state, harnesses, jobs = "unreachable", "-", "-"
+		case p.Outdated:
+			state = "outdated"
 		}
-		fmt.Fprintf(t, "%s\t%s\t%s\t%s\t%s\n", name, state, harnesses, jobs, problem)
+		fmt.Fprintf(t, "%s\t%s\t%s\t%s\t%s\t%s\n", name, state, dash(printable(p.Version)), harnesses, jobs, problem)
 	}
 	return t.Flush()
+}
+
+func printUpgrades(w io.Writer, results []UpgradeResult, dryRun bool) error {
+	t := tabwriter.NewWriter(w, 0, 4, 2, ' ', 0)
+	for _, r := range results {
+		name := printable(r.Peer)
+		if r.This {
+			name += " (this)"
+		}
+		var what string
+		switch {
+		case r.Problem != "":
+			what = "not upgraded: " + printable(r.Problem)
+		case r.Already:
+			what = "already " + printable(r.To)
+		case dryRun:
+			what = printable(dash(r.From)) + " -> " + printable(r.To) + " (dry run)"
+		default:
+			what = printable(dash(r.From)) + " -> " + printable(r.To)
+		}
+		fmt.Fprintf(t, "%s\t%s\n", name, what)
+	}
+	if err := t.Flush(); err != nil {
+		return err
+	}
+	if !dryRun && slices.ContainsFunc(results, func(r UpgradeResult) bool { return r.Done }) {
+		_, err := fmt.Fprintln(w, "next: `cflk doctor` on each upgraded peer, and `cflk mcp install` again where the MCP server is installed")
+		return err
+	}
+	return nil
 }
 
 func printJob(w io.Writer, j JobView) error {
@@ -400,6 +502,9 @@ func printJob(w io.Writer, j JobView) error {
 		{"branch", j.Branch},
 		{"harness", j.Harness},
 		{"gen", fmt.Sprint(j.Gen)},
+	}
+	if j.CreatedAt != "" {
+		rows = append(rows, [2]string{"created", j.CreatedAt})
 	}
 	if j.SessionID != "" {
 		rows = append(rows, [2]string{"session", j.SessionID})
@@ -449,16 +554,18 @@ func newInternalCmd(opts Options) *cobra.Command {
 // of a shell. It is not for people.
 func newPeerCmd(opts Options) *cobra.Command {
 	attach := &cobra.Command{
-		Use: "attach [--read-only] JOB", Args: cobra.ExactArgs(1),
+		Use: "attach [--read-only] [--caller-version V] JOB", Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if opts.PeerAttach == nil {
 				return domain.NewError(domain.CodeNotImplemented, "this build does not serve peers", nil)
 			}
 			readOnly, _ := cmd.Flags().GetBool("read-only")
-			return opts.PeerAttach(cmd.Context(), args[0], readOnly)
+			callerVersion, _ := cmd.Flags().GetString("caller-version")
+			return opts.PeerAttach(cmd.Context(), args[0], readOnly, callerVersion)
 		},
 	}
 	attach.Flags().Bool("read-only", false, "what the person types does not reach the agent")
+	attach.Flags().String("caller-version", "", "the cflk version of the peer that attaches: only the same minor version is let in")
 	peer := &cobra.Command{
 		Use: "peer", Hidden: true, Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {

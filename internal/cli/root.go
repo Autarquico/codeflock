@@ -44,7 +44,7 @@ type Options struct {
 	// (`cflk peer`), and PeerAttach enters a Job's terminal for it
 	// (`cflk peer attach`). Both are what `ssh <peer> cflk peer` runs.
 	PeerServe  func(ctx context.Context, stdin io.Reader, stdout io.Writer) error
-	PeerAttach func(ctx context.Context, id string, readOnly bool) error
+	PeerAttach func(ctx context.Context, id string, readOnly bool, callerVersion string) error
 }
 
 // ExecuteWith runs the cf command tree with the composition of the binary and

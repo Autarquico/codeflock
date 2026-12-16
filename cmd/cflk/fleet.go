@@ -193,10 +193,14 @@ func (f *fleet) List(ctx context.Context, only string) (cli.JobList, error) {
 	if local.err != nil {
 		return cli.JobList{}, local.err
 	}
+	for i := range local.views {
+		local.views[i].History = nil // a listing is many Jobs: their history is in show, as for the other peers
+	}
 	list := cli.JobList{Jobs: local.views}
 	for _, r := range replies {
 		if r.err != nil {
-			list.Unreachable = append(list.Unreachable, cli.UnreachablePeer{Peer: r.peer.Name, Problem: r.err.Error()})
+			version, outdated := outdatedVersion(r.err)
+			list.Unreachable = append(list.Unreachable, cli.UnreachablePeer{Peer: r.peer.Name, Problem: r.err.Error(), Outdated: outdated, Version: version})
 			continue
 		}
 		for _, v := range r.resp.Jobs {
@@ -295,13 +299,16 @@ func (f *fleet) Peers(ctx context.Context) ([]cli.PeerView, error) {
 	if err != nil {
 		return nil, err
 	}
-	views := []cli.PeerView{{Name: self, This: true, Reachable: true, Harnesses: hello.Harnesses, Jobs: hello.Jobs}}
+	views := []cli.PeerView{{Name: self, This: true, Reachable: true, Version: remote.Version, Harnesses: hello.Harnesses, Jobs: hello.Jobs}}
 	for _, r := range f.ask(ctx, res.Peers, wire.Request{Op: wire.OpHello}, f.timeout) {
 		v := cli.PeerView{Name: r.peer.Name, Probe: "ssh " + r.peer.Host + " " + cmp.Or(r.peer.Cflk, discovery.DefaultCflk) + " peer"}
 		if r.err != nil {
 			v.Problem = r.err.Error()
-		} else if r.resp.Hello != nil {
-			v.Reachable, v.Harnesses, v.Jobs = true, r.resp.Hello.Harnesses, r.resp.Hello.Jobs
+		} else if h := r.resp.Hello; h != nil {
+			v.Reachable, v.Version, v.Harnesses, v.Jobs = true, h.Version, h.Harnesses, h.Jobs
+			if !wire.Compatible(h.Version, remote.Version) {
+				v.Outdated, v.Problem = true, remote.UpdateHint(r.peer.Name, h.Version)
+			}
 		}
 		views = append(views, v)
 	}
@@ -380,10 +387,13 @@ func (f *fleet) showEverywhere(ctx context.Context, id string) ([]reply, error) 
 // one that has it with the highest generation and not moved.
 func ownerAmong(id, movedTo string, replies []reply) (owner, error) {
 	var found *owner
-	var silent []string
+	var silent, outdated, refusals []string
 	for _, r := range replies {
 		switch {
 		case codeOf(r.err) == domain.CodeNotFound:
+		case codeOf(r.err) == domain.CodeVersionIncompatible:
+			outdated = append(outdated, r.peer.Name)
+			refusals = append(refusals, messageOf(r.err))
 		case r.err != nil || r.resp.Job == nil || r.resp.Job.ID != id:
 			silent = append(silent, r.peer.Name)
 		case r.resp.Job.State == string(job.Moved):
@@ -393,6 +403,13 @@ func ownerAmong(id, movedTo string, replies []reply) (owner, error) {
 	}
 	if found != nil {
 		return *found, nil
+	}
+	if len(outdated) > 0 && len(silent) == 0 {
+		return owner{}, domain.NewError(domain.CodeVersionIncompatible,
+			fmt.Sprintf("job %s is not on a peer of this minor version; %s", id, strings.Join(refusals, "; ")), nil)
+	}
+	for _, name := range outdated {
+		silent = append(silent, name+" (another minor version)")
 	}
 	if len(silent) > 0 {
 		hint := ""
@@ -714,7 +731,8 @@ func (f *fleet) Run(ctx context.Context, req cli.RunRequest) (cli.JobView, error
 }
 
 // target is the peer a run goes to: the one named, or for "any" the reachable
-// peer with the fewest Jobs that has the harness (this peer counts, and is nil).
+// peer of this minor version with the fewest Jobs that has the harness (this
+// peer counts, and is nil).
 func (f *fleet) target(ctx context.Context, res discovery.Result, on, harness string) (*discovery.Peer, error) {
 	if on != "any" {
 		p, err := findPeer(res, on)
@@ -733,7 +751,7 @@ func (f *fleet) target(ctx context.Context, res discovery.Result, on, harness st
 	}
 	for _, r := range f.ask(ctx, res.Peers, wire.Request{Op: wire.OpHello}, f.timeout) {
 		h := r.resp.Hello
-		if r.err == nil && h != nil && slices.Contains(h.Harnesses, harness) && (fewest < 0 || h.Jobs < fewest) {
+		if r.err == nil && h != nil && wire.Compatible(h.Version, remote.Version) && slices.Contains(h.Harnesses, harness) && (fewest < 0 || h.Jobs < fewest) {
 			best, fewest = &r.peer, h.Jobs
 		}
 	}
@@ -761,4 +779,24 @@ func newFleet(local *localJobs) *fleet {
 	}
 	local.net = &network{transport: f.transport, discover: f.discover}
 	return f
+}
+
+// outdatedVersion is, for the error of a peer of another minor version, the
+// version it runs (empty if it did not say) and true.
+func outdatedVersion(err error) (string, bool) {
+	var e *domain.Error
+	if !errors.As(err, &e) || e.Code != domain.CodeVersionIncompatible {
+		return "", false
+	}
+	version, _ := e.Details["version"].(string)
+	return version, true
+}
+
+// messageOf is the message of a domain error, or its text.
+func messageOf(err error) string {
+	var e *domain.Error
+	if errors.As(err, &e) {
+		return e.Message
+	}
+	return err.Error()
 }

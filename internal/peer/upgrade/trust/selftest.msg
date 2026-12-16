@@ -1,0 +1,1 @@
+codefabric-installer-selftest

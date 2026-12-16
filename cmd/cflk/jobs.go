@@ -28,6 +28,7 @@ import (
 	"github.com/Autarquico/codeflock/internal/peer/job"
 	"github.com/Autarquico/codeflock/internal/peer/runner"
 	"github.com/Autarquico/codeflock/internal/peer/sessions"
+	"github.com/Autarquico/codeflock/internal/peer/wire"
 )
 
 // stateDirVar overrides where this peer keeps its Jobs (~/.local/state/cflk).
@@ -81,6 +82,8 @@ type overrides struct {
 	installed func(string) bool
 	faults    faults
 	stopper   runner.Stopper
+	// upgrade stands in for installing a release over this binary.
+	upgrade func(ctx context.Context, release string) (wire.Upgrade, error)
 }
 
 func newLocalJobs(exe string, over ...overrides) *localJobs {
@@ -224,7 +227,7 @@ func (p *peer) start(ctx context.Context, sp startSpec) (cli.JobView, error) {
 	top := sp.repoDir
 	proto := job.Job{
 		Repo: sp.repo, Harness: sp.harness, Gen: 1, Peer: p.name, State: job.Stopped, CreatedBy: sp.createdBy,
-		History: []job.Entry{{Gen: 1, Peer: p.name, Commit: sp.commit}},
+		CreatedAt: job.Now(), History: []job.Entry{{Gen: 1, Peer: p.name, Commit: sp.commit, At: job.Now()}},
 	}
 	create := p.store.Create
 	if sp.id != "" {
@@ -506,7 +509,10 @@ func notRunning(id string, state job.State, code domain.Code) error {
 }
 
 func view(j job.Job, problem string) cli.JobView {
-	v := cli.JobView{ID: j.ID, Peer: j.Peer, Repo: j.Repo, Branch: j.Branch, Harness: j.Harness, State: string(j.State), Gen: j.Gen, SessionID: j.SessionID, Problem: problem}
+	v := cli.JobView{ID: j.ID, Peer: j.Peer, Repo: j.Repo, Branch: j.Branch, Harness: j.Harness, State: string(j.State), Gen: j.Gen, SessionID: j.SessionID, Problem: problem, CreatedAt: j.CreatedAt}
+	for _, e := range j.History {
+		v.History = append(v.History, domain.HistoryStep{Gen: e.Gen, Peer: e.Peer, At: e.At})
+	}
 	if j.Launch != nil {
 		v.Terminal = j.Launch.Session
 	}

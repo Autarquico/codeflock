@@ -107,6 +107,12 @@ func peerCheck(p PeerView) doctor.Component {
 			Action: "prueba `" + p.Probe + "` (debe esperar en stdin); si cflk está en otra ruta, `[cflk_path]` en la config",
 		}
 	}
+	if p.Outdated {
+		return doctor.Component{
+			Name: name, Status: doctor.ComponentWarn, Message: "corre cflk " + p.Version + ", de otra minor: no le llegan Jobs ni órdenes",
+			Action: p.Problem,
+		}
+	}
 	harnesses := "sin harnesses"
 	if len(p.Harnesses) > 0 {
 		harnesses = strings.Join(p.Harnesses, ", ")
