@@ -189,7 +189,7 @@ func newMoveNet(t *testing.T, steps []fakeharness.Step, names ...string) *moveNe
 		if err != nil {
 			t.Fatal(err)
 		}
-		withoutTmux(t, p.tmux.Check(t.Context()))
+		requireWorkingTmux(t, p.tmux.Check(t.Context()))
 		t.Cleanup(func() {
 			ctx := context.WithoutCancel(t.Context())
 			jobs, _ := p.store.List()

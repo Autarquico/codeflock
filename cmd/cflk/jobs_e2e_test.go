@@ -142,11 +142,12 @@ func peerNamed(t *testing.T, name string, agent func(script string) fakeAgent, s
 func requireTmux(t *testing.T) {
 	t.Helper()
 	_, err := exec.LookPath("tmux")
-	withoutTmux(t, err)
+	requireWorkingTmux(t, err)
 }
 
-// withoutTmux is requireTmux for an error of tmux itself (nil: it works).
-func withoutTmux(t *testing.T, err error) {
+// requireWorkingTmux is requireTmux for the error of a tmux check (nil: it works): it
+// skips, or fails with CF_REQUIRE_TMUX=1.
+func requireWorkingTmux(t *testing.T, err error) {
 	t.Helper()
 	if err == nil {
 		return
@@ -182,7 +183,7 @@ func peerWrappedBy(t *testing.T, name, exe string, agent func(script string) fak
 	if err != nil {
 		t.Fatal(err)
 	}
-	withoutTmux(t, p.tmux.Check(t.Context()))
+	requireWorkingTmux(t, p.tmux.Check(t.Context()))
 	t.Cleanup(func() {
 		ctx := context.WithoutCancel(t.Context())
 		jobs, _ := p.store.List()
