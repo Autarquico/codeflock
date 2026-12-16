@@ -298,6 +298,29 @@ func TestThePreviewNeverCarriesACredentialOfTheJob(t *testing.T) {
 	}
 }
 
+// A TUI cuts a long value with line ends, borders and ellipses; none of them
+// hides a credential of the Job from the check that drops the preview.
+func TestACredentialCutByTheTUIIsStillSeen(t *testing.T) {
+	const token = "zq7Lr0Kx9TfWm2Np4Vb8Hc6Jd1Sg3Ye5Ua" //nolint:gosec // a fake value of no known format
+	t.Setenv("OPENAI_API_KEY", token)
+	for _, tt := range []struct {
+		name, screen string
+		shown        bool
+	}{
+		{"whole", "key: " + token, true},
+		{"inside vertical borders", "│ key: " + token + " │", true},
+		{"cut on the right", "│ key: " + token[:20] + "… │", true},
+		{"cut on the left", "│ key: …" + token[10:] + " │", true},
+		{"cut on the left and split by a border", "│ …" + token[14:24] + " │\n│ " + token[24:] + " │", true},
+		{"cut on the left and split by box drawing", "╭─ …" + token[14:26] + "\n╰─ " + token[26:], true},
+		{"not there", "│ Which branch, main or dev? │", false},
+	} {
+		if got := credentialShown(tt.screen); got != tt.shown {
+			t.Errorf("%s: credentialShown = %v", tt.name, got)
+		}
+	}
+}
+
 // previewOf is the notice a hook gets, with preview on, of a Job whose agent asks question.
 func previewOf(t *testing.T, question string) []byte {
 	t.Helper()

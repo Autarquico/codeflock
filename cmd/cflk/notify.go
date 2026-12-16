@@ -219,31 +219,37 @@ var escape = regexp.MustCompile(`\x1b(\[[0-9:;<=>?]*[ -/]*[@-~]|\][^\x07\x1b]*(\
 var frame = strings.NewReplacer("│", "", "┃", "", "║", "", "|", "", "…", "", "─", "", "━", "", "═", "", "╭", "", "╮", "", "╰", "", "╯", "")
 
 // preview is the last line of the Job's screen that is not empty, in plain
-// text. It is empty when it cannot be had, and when a credential of the Job
-// (from the environment of this process, which a hook of the Job inherits), or
-// a start or an end of one, is anywhere on the screen, even cut by the end of a
-// line, a border or an ellipsis: the preview is then not worth the risk.
+// text. It is empty when it cannot be had, and when credentialShown: a hook of
+// the Job inherits its environment, and the preview is then not worth the risk.
 func preview(ctx context.Context, p *peer, id string) string {
 	screen, err := p.runner.Screen(ctx, id)
 	if err != nil {
 		return ""
 	}
 	plain := escape.ReplaceAllString(string(screen), "")
+	if credentialShown(plain) {
+		return ""
+	}
+	lines := strings.Split(strings.TrimRight(plain, "\n \t"), "\n")
+	return redact.Text(strings.TrimSpace(lines[len(lines)-1]))
+}
+
+// credentialShown tells whether a credential of the Job, or a start or an end
+// of one, is on the plain screen, once line ends, borders and ellipses are
+// gone: a TUI cuts a long value with them. The start of a token is often its
+// public prefix (sk-ant-oat01), so a screen that names the format counts too.
+func credentialShown(plain string) bool {
 	joined := strings.Join(strings.Fields(frame.Replace(plain)), "")
 	for _, name := range credentialVars {
 		v := strings.Join(strings.Fields(os.Getenv(name)), "")
 		if len(v) < 8 {
 			continue
 		}
-		// A start or an end of it, as a TUI leaves a value it cut with an
-		// ellipsis. The start of a token is often its public prefix
-		// (sk-ant-oat01): a screen that names the format loses the preview too.
 		if strings.Contains(joined, v[:min(len(v), 12)]) || strings.Contains(joined, v[max(0, len(v)-12):]) {
-			return ""
+			return true
 		}
 	}
-	lines := strings.Split(strings.TrimRight(plain, "\n \t"), "\n")
-	return redact.Text(strings.TrimSpace(lines[len(lines)-1]))
+	return false
 }
 
 // recordFailure adds a failed channel to events.jsonl of the launch; never the preview.
