@@ -440,7 +440,7 @@ type Snapshot struct {
 	Commit string `json:"commit"`
 	Ref    string `json:"ref"`
 	Base   string `json:"base"`
-	// ApproxBase says the Job, of 0.6, did not keep its base: Base is the
+	// ApproxBase says the Job, of 0.5, did not keep its base: Base is the
 	// oldest commit of its history.
 	ApproxBase bool `json:"approx_base,omitempty"`
 }

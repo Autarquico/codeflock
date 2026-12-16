@@ -45,7 +45,7 @@ A `<job>` is an id like `job-abcde23456`. Commands on a remote Job carry the gen
 
 Lists the machines tagged `tag:cflk` in `tailscale status --json`, plus those in `peers = [...]` of `~/.config/cflk/config.toml` (`[cflk_path]` says where `cflk` is on a peer, see [Getting started](../getting-started/)). A peer answers if `cflk peer hello` replies over ssh. `cflk ps` and `cflk peers` show an unreachable peer as `unreachable`, in under 5 seconds.
 
-Peers talk only to peers of their own minor version (0.6.x with 0.6.x). A peer of another one shows as `outdated`, with its version and how to update it, and gets no Jobs or orders: `cflk run --on any` skips it and `cflk move` refuses it before stopping the agent. A local build (`dev`) talks to every version.
+Peers talk only to peers of their own minor version (0.8.x with 0.8.x). A peer of another one shows as `outdated`, with its version and how to update it, and gets no Jobs or orders: `cflk run --on any` skips it and `cflk move` refuses it before stopping the agent. A local build (`dev`) talks to every version.
 
 
 `QUOTA` is the last quota each harness wrote on that peer, read from its files: nothing is asked of any provider and no harness is started. For Codex it comes from the `rate_limits` of its rollouts (the 20 written last, the last MiB of each), as `codex 71%/7d 42%/5h · hace 3 min`: the fullest window first, a window already reset as `reiniciada`, an observation older than an hour as `vieja hace 3 h`. What a Job brought when it moved from another peer is left out, as it is another account's, so a peer that has not run a turn since says `unknown`. Claude Code writes no quota locally: `unsupported`. A peer that does not answer has `-`; one whose quota answer is not valid has `unknown` with the reason. The quota belongs to the account, not to the peer, and is the best that can be read, not a guarantee.
@@ -54,7 +54,7 @@ Peers talk only to peers of their own minor version (0.6.x with 0.6.x). A peer o
 
 ```sh
 cflk peers upgrade --all                 # every peer, this one last, to the version of this cflk
-cflk peers upgrade mini --version v0.6.2 # one peer, to a given release
+cflk peers upgrade mini --version v0.8.1 # one peer, to a given release
 cflk peers upgrade --all --dry-run       # what each one runs and what it would install
 ```
 
@@ -110,7 +110,7 @@ Per group: Jobs by state, success, active time (p50 and p95 per Job) and launche
 - **Success** is `done` / (`done` + `failed`); Jobs ended by `pull --finish` are `done`, and `stopped` Jobs count as Jobs but not in the success. A group with fewer than 5 finished Jobs shows `small sample` and no percentage.
 - **Active time** is the sum of `exited_at - started_at` of the launches that have both marks. A launch whose agent did not start adds nothing and is counted as `did not start`; one with no end adds nothing and is `running` (the Job runs or waits) or `without an end`.
 - A Job that moved counts once, with the state its owner reports and the time of every peer it ran on. If a peer does not answer it is listed as `unreachable`, the other peers are still counted, and a Job that moved shows `partial duration`. A peer with more Jobs than one answer carries (1000) answers the most recent and the totals are marked `partial`.
-- A Job from before 0.6 has no creation date: it is dated by the start of its first launch and counted under `approximate date`.
+- A Job from before 0.8 has no creation date: it is dated by the start of its first launch and counted under `approximate date`.
 
 `cflk clean` of a Job that is `done` or `stopped` appends its summary (one line, at most 4 KiB, mode 0600) to `history.jsonl` in the state directory (`~/.local/state/cflk`, or `CFLK_STATE_DIR`) before deleting anything; if it cannot be written, the clean fails and the Job stays. A clean that is repeated adds another line, and the stats count the Job once. A `moved` Job keeps its record and writes nothing. `history.jsonl` is a summary, not an audit record, and is never rotated. Jobs cleaned before this version are not in it.
 

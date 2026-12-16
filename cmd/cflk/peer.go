@@ -100,7 +100,6 @@ func (s peerService) Eval(ctx context.Context, in server.EvalInput) (wire.Eval, 
 
 func (s peerService) EvalShow(ctx context.Context, id, eval string) (wire.Eval, []byte, error) {
 	return s.l.evalShow(ctx, id, eval)
-
 }
 
 func (s peerService) ForkSession(ctx context.Context, in server.ForkInput) (wire.JobView, error) {

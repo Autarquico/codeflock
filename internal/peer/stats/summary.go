@@ -37,7 +37,7 @@ type Launch struct {
 
 // Summary is a Job as one peer saw it, the same in the op and in history.jsonl.
 // CreatedAt is nil for a Job whose record does not say when it was created (before
-// 0.6): its date is then approximate, the start of its first launch.
+// 0.8): its date is then approximate, the start of its first launch.
 type Summary struct {
 	Job     string `json:"job"`
 	Repo    string `json:"repo"`

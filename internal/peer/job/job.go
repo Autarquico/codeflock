@@ -43,11 +43,11 @@ type Job struct {
 	State     State  `json:"state"`
 	CreatedBy string `json:"created_by"`
 	// CreatedAt is when the Job was created, on the peer where it was (RFC 3339
-	// in UTC); empty in a Job recorded before 0.6.
+	// in UTC); empty in a Job recorded before 0.8.
 	CreatedAt string  `json:"created_at,omitempty"`
 	History   []Entry `json:"history,omitempty"`
 	// BaseCommit is the commit the Job started from, kept whole across moves;
-	// a Job recorded before 0.7 has none.
+	// a Job recorded before 0.8 has none.
 	BaseCommit string `json:"base_commit,omitempty"`
 	// LastEval is the last eval of the Job that ended on this peer.
 	LastEval *EvalNote `json:"last_eval,omitempty"`

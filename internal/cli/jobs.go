@@ -133,7 +133,7 @@ type DiffResult struct {
 	From string    `json:"from"`
 	To   string    `json:"to"`
 	Diff string    `json:"diff"`
-	// ApproxBase says the Job did not keep its base (it is of 0.6): From is
+	// ApproxBase says the Job did not keep its base (it is of 0.5): From is
 	// the oldest commit of its history.
 	ApproxBase bool `json:"approx_base,omitempty"`
 }
@@ -723,7 +723,7 @@ func printDiff(w io.Writer, res DiffResult, now time.Time) error {
 	}
 	from := "its base"
 	if res.ApproxBase {
-		from = "the oldest commit it remembers (approximate base: a Job of 0.6)"
+		from = "the oldest commit it remembers (approximate base: a Job of 0.5)"
 	}
 	if len(res.Jobs) == 2 {
 		from = res.Jobs[0].ID
@@ -737,7 +737,7 @@ func printDiff(w io.Writer, res DiffResult, now time.Time) error {
 }
 
 // ageOf is how long ago an RFC 3339 time was, to the minute; "-" when the Job
-// does not know when it was created (it is of 0.6).
+// does not know when it was created (it is of 0.5).
 func ageOf(at string, now time.Time) string {
 	t, err := time.Parse(time.RFC3339, at)
 	if err != nil {

@@ -539,7 +539,7 @@ func view(j job.Job, problem string) cli.JobView {
 	return v
 }
 
-// baseOf is the commit the Job started from: for a Job of 0.6, which did not
+// baseOf is the commit the Job started from: for a Job of 0.5, which did not
 // keep it, the oldest of its history, which is the start unless it moved more
 // than wire.MaxHistory times.
 func baseOf(j job.Job) string {
