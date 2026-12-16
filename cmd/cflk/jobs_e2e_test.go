@@ -136,12 +136,31 @@ func peerNamed(t *testing.T, name string, agent func(script string) fakeAgent, s
 	return peerWrappedBy(t, name, os.Args[0], agent, steps...)
 }
 
+// requireTmux skips a test that needs tmux on a machine without it, unless
+// CF_REQUIRE_TMUX=1, which is how CI makes sure such tests run somewhere: there
+// a missing tmux fails the test instead of skipping it.
+func requireTmux(t *testing.T) {
+	t.Helper()
+	_, err := exec.LookPath("tmux")
+	withoutTmux(t, err)
+}
+
+// withoutTmux is requireTmux for an error of tmux itself (nil: it works).
+func withoutTmux(t *testing.T, err error) {
+	t.Helper()
+	if err == nil {
+		return
+	}
+	if os.Getenv("CF_REQUIRE_TMUX") == "1" {
+		t.Fatalf("CF_REQUIRE_TMUX=1 and tmux does not work: %v", err)
+	}
+	t.Skipf("tmux: %v", err)
+}
+
 // peerWrappedBy is peerNamed whose launches run the wrapper from the file exe.
 func peerWrappedBy(t *testing.T, name, exe string, agent func(script string) fakeAgent, steps ...fakeharness.Step) *localJobs {
 	t.Helper()
-	if _, err := exec.LookPath("tmux"); err != nil {
-		t.Skip("tmux is not installed")
-	}
+	requireTmux(t)
 	over := overrides{name: name, share: t.TempDir(), installed: everyHarness, login: loggedIn}
 	if name == "" {
 		t.Setenv(stateDirVar, t.TempDir())
@@ -163,9 +182,7 @@ func peerWrappedBy(t *testing.T, name, exe string, agent func(script string) fak
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := p.tmux.Check(t.Context()); err != nil {
-		t.Skipf("tmux: %v", err)
-	}
+	withoutTmux(t, p.tmux.Check(t.Context()))
 	t.Cleanup(func() {
 		ctx := context.WithoutCancel(t.Context())
 		jobs, _ := p.store.List()
