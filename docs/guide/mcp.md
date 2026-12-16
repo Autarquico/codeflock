@@ -47,6 +47,7 @@ On the wire the tools are named with an underscore.
 | `jobs_screen` | `cflk screen` | yes |
 | `jobs_transcript` | `cflk transcript`, one page per call with `after` | yes, without text |
 | `jobs_attach` | `cflk attach` | yes, always read-only |
+| `models_status` | `cflk models status` | yes |
 | `jobs_run` | `cflk run` | no |
 | `jobs_send` | `cflk send` | no |
 | `jobs_stop`, `jobs_resume` | `cflk stop`, `cflk resume` | no |

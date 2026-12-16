@@ -1,0 +1,19 @@
+{
+  "data": [
+    {
+      "starting_at": "2026-12-08T00:00:00Z",
+      "ending_at": "2026-12-15T00:00:00Z",
+      "group": {"model": "claude-sonnet-5"},
+      "cost": {"amount": "41280.000000", "list_amount": "45000.000000", "currency": "USD", "requests": 4210}
+    },
+    {
+      "starting_at": "2026-12-08T00:00:00Z",
+      "ending_at": "2026-12-15T00:00:00Z",
+      "group": {"model": "claude-haiku-5"},
+      "cost": {"amount": "12.500000", "list_amount": "12.500000", "currency": "USD", "requests": 3}
+    }
+  ],
+  "has_more": false,
+  "next_page": null,
+  "data_refreshed_at": "2026-12-15T10:02:11Z"
+}

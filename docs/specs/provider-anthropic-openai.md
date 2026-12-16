@@ -100,10 +100,14 @@ Una admin key de organización vale más que cualquier credencial que un agente 
 
 ## Notas técnicas / riesgos
 
-- **Por verificar en el PR con fixtures capturadas, antes del código:**
-  - que la página de estado de OpenAI sigue sirviendo el formato Statuspage (si no, OpenAI sale `unknown` hasta adaptarlo);
-  - los endpoints de uso de cada provider (la documentación de Anthropic marca la API de uso y coste original como legacy frente a la Usage and Cost Analytics API);
-  - si el coste llega por modelo o solo en total. Si llega solo en total, se enseña el total y no se reparte.
+- **Verificado en 8.3b con las páginas reales (fixtures en `internal/providers/status/testdata/`):**
+  - las dos sirven el formato Statuspage (`page`, `status.indicator`, `components[].status`, `incidents[]`);
+  - la de Anthropic se sirve en `status.claude.com`: `status.anthropic.com` responde con un 301 a ella, y el cliente pide directamente la nueva;
+  - las incidencias de OpenAI no traen `shortlink`: el enlace de una incidencia es su `shortlink` si es `https`, y si no, el `page.url` del provider.
+- **Verificado en 8.3c, antes del código (documentación oficial, 2026-12-15; fixtures de `internal/providers/usage/testdata/` hechas a mano):**
+  - Anthropic: la Usage and Cost Analytics API (`GET /v1/organizations/analytics/usage` y `/cost`, con `group_by[]=model`), no la legacy `usage_report`/`cost_report`. Pide `x-api-key`, `anthropic-version` y la cabecera beta `anthropic-beta: analytics-usage-cost-2026-08-24`. Un rango de 31 días como mucho por petición; pagina con `has_more`/`next_page` (parámetro `page`). Las filas traen tokens por modelo (`uncached_input_tokens`, `cache_creation`, `cache_read_input_tokens`, `output_tokens`) y el coste **por modelo**, en centavos como cadena con seis decimales (`"41280.000000"` son 412,80 USD).
+  - OpenAI: `GET /v1/organization/usage/completions` con `group_by=model` da los tokens por modelo (`input_tokens` incluye los cacheados). `GET /v1/organization/costs` agrupa por `line_item`, `project_id`… pero no por modelo: el coste de OpenAI se enseña solo en total y no se reparte entre modelos.
+  - `--since` admite como mucho 31 días (el tope de Anthropic) y se rechaza con `CF_INVALID_REQUEST` por encima; no se parte en varias peticiones.
 - Los tests usan servidores HTTP de prueba con esas fixtures. Ningún test llama a la red.
 
 ## Referencias

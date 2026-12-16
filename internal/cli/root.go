@@ -12,11 +12,14 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"time"
 	"unicode"
 
 	"github.com/spf13/cobra"
 
 	"github.com/Autarquico/codeflock/internal/domain"
+	"github.com/Autarquico/codeflock/internal/providers/status"
+	"github.com/Autarquico/codeflock/internal/providers/usage"
 	"github.com/Autarquico/codeflock/internal/worker/doctor"
 )
 
@@ -33,6 +36,12 @@ type Options struct {
 	Doctor func(ctx context.Context, fix bool) ([]doctor.Component, error)
 	// Jobs is the peer the job commands act on; nil answers CF_NOT_IMPLEMENTED.
 	Jobs Jobs
+	// ModelsStatus reads the status of the model providers; nil reads their
+	// public status pages.
+	ModelsStatus func(ctx context.Context) status.Report
+	// ModelsUsage reads the usage of the organization at the providers over
+	// since; nil reads it with the admin keys of the environment.
+	ModelsUsage func(ctx context.Context, since time.Duration) usage.Report
 	// Commands are more commands of the root, which cmd/cflk composes with what
 	// only it can build (`cflk mcp`).
 	Commands []*cobra.Command
@@ -173,10 +182,11 @@ func humanError(e *domain.Error, debug bool) string {
 }
 
 // printable drops control characters from text that came from outside, so
-// it cannot move the cursor, recolour the terminal or fake extra lines.
+// it cannot move the cursor, recolour the terminal, fake extra lines or
+// reorder what is printed around it.
 func printable(s string) string {
 	return strings.Map(func(r rune) rune {
-		if unicode.IsControl(r) {
+		if unicode.IsControl(r) || unicode.Is(unicode.Bidi_Control, r) {
 			return -1
 		}
 		return r
@@ -197,6 +207,7 @@ func newRootCmd(opts Options) *cobra.Command {
 	flags.Bool(flagDebug, false, "show the details of an error")
 	root.AddCommand(newVersionCmd(), newDoctorCmd(opts))
 	root.AddCommand(newJobCmds(opts)...)
+	root.AddCommand(newModelsCmd(opts))
 	root.AddCommand(opts.Commands...)
 	return root
 }

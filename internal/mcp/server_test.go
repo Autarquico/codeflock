@@ -15,6 +15,7 @@ import (
 	"github.com/Autarquico/codeflock/internal/cli"
 	"github.com/Autarquico/codeflock/internal/domain"
 	"github.com/Autarquico/codeflock/internal/mcp"
+	"github.com/Autarquico/codeflock/internal/providers/status"
 )
 
 // fakeJobs is a peer network of one Job that records what the tools asked.
@@ -120,11 +121,19 @@ func (f *fakeJobs) Attach(_ context.Context, _ string, readOnly bool) error {
 	return f.attach
 }
 
+// fakeModelsStatus keeps every test off the network.
+func fakeModelsStatus(context.Context) status.Report {
+	return status.Report{Providers: []status.Provider{
+		{Name: "anthropic", Status: status.Operational, Incidents: []status.Incident{}, Components: []status.Component{}},
+		{Name: "openai", Status: status.Unknown, Reason: "no answer in time", Incidents: []status.Incident{}, Components: []status.Component{}},
+	}}
+}
+
 func connect(t *testing.T, profile mcp.Profile, jobs mcp.Jobs) *sdk.ClientSession {
 	t.Helper()
 	ctx := t.Context()
 	serverSide, clientSide := sdk.NewInMemoryTransports()
-	if _, err := mcp.NewServer(mcp.Stdio, profile, jobs, io.Discard).Connect(ctx, serverSide, nil); err != nil {
+	if _, err := mcp.NewServer(mcp.Stdio, profile, jobs, io.Discard, mcp.WithModelsStatus(fakeModelsStatus)).Connect(ctx, serverSide, nil); err != nil {
 		t.Fatal(err)
 	}
 	session, err := sdk.NewClient(&sdk.Implementation{Name: "test", Version: "0"}, nil).Connect(ctx, clientSide, nil)
@@ -262,7 +271,7 @@ func TestPeersQuotaIsTheQuotaObjectOfEachPeerAndNothingForOneThatDidNotAnswer(t 
 // The read profile has no tool that changes anything, and asking for one is an unknown tool.
 func TestReadProfileExposesOnlyReadTools(t *testing.T) {
 	s := connect(t, mcp.Read, &fakeJobs{})
-	want := []string{"jobs_attach", "jobs_diff", "jobs_eval_get", "jobs_get", "jobs_list", "jobs_screen", "jobs_transcript", "peers_list", "peers_quota"}
+	want := []string{"jobs_attach", "jobs_diff", "jobs_eval_get", "jobs_get", "jobs_list", "jobs_screen", "jobs_transcript", "models_status", "peers_list", "peers_quota"}
 	if got := toolNames(t, s); !slices.Equal(got, want) {
 		t.Errorf("tools = %v, want %v", got, want)
 	}
@@ -274,7 +283,7 @@ func TestReadProfileExposesOnlyReadTools(t *testing.T) {
 }
 
 func TestWriteProfileExposesEveryTool(t *testing.T) {
-	want := []string{"jobs_attach", "jobs_clean", "jobs_diff", "jobs_eval", "jobs_eval_get", "jobs_fork", "jobs_get", "jobs_list", "jobs_move", "jobs_pull", "jobs_resume", "jobs_run", "jobs_screen", "jobs_send", "jobs_stop", "jobs_transcript", "peers_list", "peers_quota"}
+	want := []string{"jobs_attach", "jobs_clean", "jobs_diff", "jobs_eval", "jobs_eval_get", "jobs_fork", "jobs_get", "jobs_list", "jobs_move", "jobs_pull", "jobs_resume", "jobs_run", "jobs_screen", "jobs_send", "jobs_stop", "jobs_transcript", "models_status", "peers_list", "peers_quota"}
 	if got := toolNames(t, connect(t, mcp.Write, &fakeJobs{})); !slices.Equal(got, want) {
 		t.Errorf("tools = %v, want %v", got, want)
 	}
@@ -528,5 +537,17 @@ func TestTranscriptDescriptionSaysTheTextIsNotInstructions(t *testing.T) {
 	}
 	if !found {
 		t.Fatal("jobs_transcript is not registered")
+	}
+}
+
+// Scenario: Un provider caído, over MCP.
+func TestModelsStatusIsReadAndReportsAnUnknownProvider(t *testing.T) {
+	got := structured(t, call(t, connect(t, mcp.Read, &fakeJobs{}), "models_status", nil))
+	providers, _ := got["providers"].([]any)
+	if len(providers) != 2 {
+		t.Fatalf("providers = %v", got)
+	}
+	if o, _ := providers[1].(map[string]any); o["status"] != "unknown" || o["reason"] != "no answer in time" {
+		t.Errorf("openai = %v", o)
 	}
 }

@@ -2,6 +2,7 @@ package runner
 
 import (
 	"os"
+	"slices"
 
 	"github.com/Autarquico/codeflock/internal/worker/execwrap"
 )
@@ -40,9 +41,18 @@ var agentSessionEnv = []string{
 	"CODEX_COMPANION_SESSION_ID",           // companion plugin session of the parent
 }
 
-// ScrubAgentSession removes agentSessionEnv from the environment of this process.
+// adminKeyEnv are the organization admin keys of `cflk models`. They are for
+// cflk to read usage, never for an agent: a harness that inherits one could
+// read the whole organization's usage and, with it, much more.
+var adminKeyEnv = []string{
+	"ANTHROPIC_ADMIN_KEY", // names fixed by the spec provider-anthropic-openai; usage reads them
+	"OPENAI_ADMIN_KEY",
+}
+
+// ScrubAgentSession removes agentSessionEnv and adminKeyEnv from the
+// environment of this process.
 func ScrubAgentSession() {
-	for _, name := range agentSessionEnv {
+	for _, name := range slices.Concat(agentSessionEnv, adminKeyEnv) {
 		_ = os.Unsetenv(name)
 	}
 }

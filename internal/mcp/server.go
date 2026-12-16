@@ -20,6 +20,7 @@ import (
 	"github.com/Autarquico/codeflock/internal/buildinfo"
 	"github.com/Autarquico/codeflock/internal/cli"
 	"github.com/Autarquico/codeflock/internal/domain"
+	"github.com/Autarquico/codeflock/internal/providers/status"
 )
 
 // Profile is what a model may do. Write includes Read.
@@ -77,24 +78,36 @@ type Jobs interface {
 
 var _ Jobs = cli.Jobs(nil)
 
+// Option changes what NewServer composes.
+type Option func(*tools)
+
+// WithModelsStatus replaces how `models_status` reads the status pages.
+func WithModelsStatus(read func(context.Context) status.Report) Option {
+	return func(t *tools) { t.modelsStatus = read }
+}
+
 // NewServer builds the MCP server of a profile for a model that arrives over
 // transport, which every caller must say: jobs_transcript shows the text of a
 // conversation only to the write profile over stdio. Only the tools the profile
 // allows are registered, so asking for another is an unknown tool. diag
 // receives the text of the errors the model is not shown.
-func NewServer(transport Transport, profile Profile, jobs Jobs, diag io.Writer) *sdk.Server {
-	return newServer(tools{jobs: jobs, profile: profile, diag: diag, transcriptText: profile == Write && transport == Stdio})
+func NewServer(transport Transport, profile Profile, jobs Jobs, diag io.Writer, options ...Option) *sdk.Server {
+	return newServer(tools{jobs: jobs, profile: profile, diag: diag, transcriptText: profile == Write && transport == Stdio}, options)
 }
 
 // NewRemoteServer is NewServer for a client on another machine (ServeHTTP):
 // without jobs_attach, without the text of transcripts, and with a line in
 // diag for every call.
-func NewRemoteServer(profile Profile, jobs Jobs, diag io.Writer) *sdk.Server {
-	return newServer(tools{jobs: jobs, profile: profile, diag: diag, remote: true})
+func NewRemoteServer(profile Profile, jobs Jobs, diag io.Writer, options ...Option) *sdk.Server {
+	return newServer(tools{jobs: jobs, profile: profile, diag: diag, remote: true}, options)
 }
 
-func newServer(t tools) *sdk.Server {
+func newServer(t tools, options []Option) *sdk.Server {
 	s := sdk.NewServer(&sdk.Implementation{Name: "codeflock", Version: buildinfo.Get().Version}, nil)
+	t.modelsStatus = status.NewClient().Fetch
+	for _, o := range options {
+		o(&t)
+	}
 	t.read(s)
 	if t.profile == Write {
 		t.write(s)
