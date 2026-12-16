@@ -178,6 +178,22 @@ Lleva sobre beta.2:
 
 Mismo flujo que beta.1 desde el paso 3, con el tag `v0.5.0-beta.3` sobre `main` tras mergear el PR que sube los comandos de instalación a beta.3.
 
+### v0.6.0-beta.1 (mantener la flota)
+
+Lleva sobre la 0.5: la versión en la red y el estado `outdated` (#248), `cflk peers upgrade` (#249), los avisos `[notify]` y el MCP por HTTP (#143). Mismo flujo que beta.1 desde el paso 3, con el tag `v0.6.0-beta.1` sobre `main` tras mergear esos PRs y el que sube los comandos de instalación a la beta.
+
+#### Prueba real de la flota (pendiente)
+
+Con la beta instalada en el MacBook y la 0.5 en el resto:
+
+1. `cflk peers` en el MacBook: omarch01, Mac mini y omarch02 salen `outdated` con su versión y la pista de `install.sh`. `cflk doctor` avisa de los tres.
+2. `cflk run --on any` elige solo peers de la misma minor; `cflk move` a un peer `outdated` se niega sin parar el agente.
+3. Instalar la beta a mano (`install.sh`) en un peer y, desde el MacBook, `cflk peers upgrade --all --version v0.6.0-beta.1 --dry-run` y luego sin `--dry-run`: los demás quedan en la beta, con un Job vivo en uno de ellos que sigue `running` y responde a `send`, `stop` y `resume`. Un peer con Homebrew se niega con la pista de `brew upgrade`.
+4. `[notify]` con un topic de ntfy en dos peers: un aviso por turno cuando Claude y Codex esperan, `done` y `failed` al acabar, ninguno al hacer `stop` o `move`, un solo `done` con `pull --finish`. `cflk notify test` en cada uno.
+5. `cflk mcp serve --http <IP de la tailnet>:7391` en el Mac mini; en el MacBook `cflk mcp install --claude --http http://mac-mini:7391/` con `CFLK_MCP_TOKEN` exportado, y Claude Code lista los Jobs de la red. `cflk mcp token --rotate` en el Mac mini corta al cliente.
+
+Lo que se haga se anota aquí con fecha y el commit, como en la 0.5.
+
 ## 6. Verificar una release a mano
 
 Con la release ya publicada:
