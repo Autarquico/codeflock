@@ -260,6 +260,9 @@ type Jobs interface {
 	// is the start), whether the Job is here or on a peer that shares it.
 	Transcript(ctx context.Context, id, after string) (TranscriptPage, error)
 	Send(ctx context.Context, id, text string) (JobView, error)
+	// Stats says how the Jobs of every peer went; a peer that does not answer is
+	// in Unreachable, and its Jobs are not hidden by it.
+	Stats(ctx context.Context, req StatsRequest) (StatsReport, error)
 	// Attach enters the terminal of the Job and returns when the person leaves it.
 	// Without a terminal it opens a window for it.
 	Attach(ctx context.Context, id string, readOnly bool) error
@@ -594,7 +597,7 @@ Work that moved to another peer, or was fetched by a finish, is theirs.`
 	fork.Flags().Bool("retry", false, "find a fork whose answer was lost, by its id")
 	fork.Flags().Bool("abort", false, "undo a fork: stop it and clean it, by its id")
 
-	return []*cobra.Command{run, ps, peers, show, stop, resume, move, pull, clean, diff, fork, newEvalCmd(opts), screen, newTranscriptCmd(opts), send, attach, newPeerCmd(opts), newInternalCmd(opts)}
+	return []*cobra.Command{run, ps, peers, show, stop, resume, move, pull, clean, diff, fork, newEvalCmd(opts), screen, newTranscriptCmd(opts), send, attach, newStatsCmd(opts), newPeerCmd(opts), newInternalCmd(opts)}
 }
 
 // evalPoll is how often `cflk eval --wait` asks how the eval goes.

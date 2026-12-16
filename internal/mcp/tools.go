@@ -67,6 +67,10 @@ type (
 	jobsListInput struct {
 		Peer string `json:"peer,omitempty" jsonschema:"only the Jobs of this peer; empty is every peer"`
 	}
+	jobsStatsInput struct {
+		By    string `json:"by,omitempty" jsonschema:"group the Jobs by harness, peer (the one that owns the Job) or repo; empty is one group"`
+		Since string `json:"since,omitempty" jsonschema:"only Jobs created or launched since then: 30d, 2w, 36h or a date such as 2026-11-01; empty is all there is"`
+	}
 	jobsRunInput struct {
 		Prompt  string `json:"prompt" jsonschema:"what the agent should do"`
 		Harness string `json:"harness,omitempty" jsonschema:"claude (default) or codex"`
@@ -140,6 +144,17 @@ func (t tools) read(s *sdk.Server) {
 				list.Unreachable = []cli.UnreachablePeer{}
 			}
 			return list, err
+		})
+	add(t, s, "jobs_stats", "How the Jobs of every peer went, grouped by harness, peer or repo: Jobs per state, success (done / (done + failed), absent for a small sample of fewer than 5 finished Jobs), active time p50 and p95, and launches. "+
+		"Result: {by, groups: [Group], truncated_peers, unreachable: [{peer, problem}]}: a peer that did not answer is in unreachable, and a Job with time on it has partial_duration.",
+		objectOf(map[string]string{"groups": "array", "truncated_peers": "array", "unreachable": "array"}),
+		func(ctx context.Context, in jobsStatsInput) (any, error) {
+			req, err := cli.StatsOf(in.By, in.Since, time.Now())
+			if err != nil {
+				return nil, err
+			}
+			report, err := t.jobs.Stats(ctx, req)
+			return report.Normalized(), err
 		})
 	add(t, s, "jobs_get", "Show a Job: id, peer, repo, branch, harness, state (running, waiting, stopped, done, moved...), terminal and problem. With usage: true it also has usage {status ok|not_observable|error, reason, models: [{model, input, output, cache_read, cache_write}], total}; a figure absent is one the harness did not write, never 0.", job,
 		func(ctx context.Context, in jobsGetInput) (any, error) {

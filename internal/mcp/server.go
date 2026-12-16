@@ -72,6 +72,7 @@ type Jobs interface {
 	Eval(ctx context.Context, req cli.EvalRequest) (cli.EvalView, error)
 	EvalShow(ctx context.Context, id, eid string) (cli.EvalView, error)
 	Fork(ctx context.Context, req cli.ForkRequest) (cli.JobView, error)
+	Stats(ctx context.Context, req cli.StatsRequest) (cli.StatsReport, error)
 	// Attach opens a window attached to the Job: the server has no terminal.
 	Attach(ctx context.Context, id string, readOnly bool) error
 }

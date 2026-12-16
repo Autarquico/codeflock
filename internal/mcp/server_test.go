@@ -30,6 +30,7 @@ type fakeJobs struct {
 	pulls    []cli.PullRequest
 	cleaned  []string
 	after    []string
+	stats    []cli.StatsRequest
 }
 
 func (f *fakeJobs) job(id string) cli.JobView {
@@ -50,6 +51,11 @@ func (f *fakeJobs) List(_ context.Context, peer string) (cli.JobList, error) {
 		Jobs:        []cli.JobView{f.job("job-0000000001")},
 		Unreachable: []cli.UnreachablePeer{{Peer: "mac-mini", Problem: "ssh: timeout"}},
 	}, nil
+}
+
+func (f *fakeJobs) Stats(_ context.Context, req cli.StatsRequest) (cli.StatsReport, error) {
+	f.stats = append(f.stats, req)
+	return cli.StatsReport{}, nil
 }
 
 func (f *fakeJobs) Peers(context.Context) ([]cli.PeerView, error) {
@@ -271,7 +277,7 @@ func TestPeersQuotaIsTheQuotaObjectOfEachPeerAndNothingForOneThatDidNotAnswer(t 
 // The read profile has no tool that changes anything, and asking for one is an unknown tool.
 func TestReadProfileExposesOnlyReadTools(t *testing.T) {
 	s := connect(t, mcp.Read, &fakeJobs{})
-	want := []string{"jobs_attach", "jobs_diff", "jobs_eval_get", "jobs_get", "jobs_list", "jobs_screen", "jobs_transcript", "models_status", "peers_list", "peers_quota"}
+	want := []string{"jobs_attach", "jobs_diff", "jobs_eval_get", "jobs_get", "jobs_list", "jobs_screen", "jobs_stats", "jobs_transcript", "models_status", "peers_list", "peers_quota"}
 	if got := toolNames(t, s); !slices.Equal(got, want) {
 		t.Errorf("tools = %v, want %v", got, want)
 	}
@@ -283,7 +289,7 @@ func TestReadProfileExposesOnlyReadTools(t *testing.T) {
 }
 
 func TestWriteProfileExposesEveryTool(t *testing.T) {
-	want := []string{"jobs_attach", "jobs_clean", "jobs_diff", "jobs_eval", "jobs_eval_get", "jobs_fork", "jobs_get", "jobs_list", "jobs_move", "jobs_pull", "jobs_resume", "jobs_run", "jobs_screen", "jobs_send", "jobs_stop", "jobs_transcript", "models_status", "peers_list", "peers_quota"}
+	want := []string{"jobs_attach", "jobs_clean", "jobs_diff", "jobs_eval", "jobs_eval_get", "jobs_fork", "jobs_get", "jobs_list", "jobs_move", "jobs_pull", "jobs_resume", "jobs_run", "jobs_screen", "jobs_send", "jobs_stats", "jobs_stop", "jobs_transcript", "models_status", "peers_list", "peers_quota"}
 	if got := toolNames(t, connect(t, mcp.Write, &fakeJobs{})); !slices.Equal(got, want) {
 		t.Errorf("tools = %v, want %v", got, want)
 	}
@@ -549,5 +555,23 @@ func TestModelsStatusIsReadAndReportsAnUnknownProvider(t *testing.T) {
 	}
 	if o, _ := providers[1].(map[string]any); o["status"] != "unknown" || o["reason"] != "no answer in time" {
 		t.Errorf("openai = %v", o)
+	}
+}
+
+// Scenario: lo que el modelo pide a jobs_stats llega como la misma petición que el CLI, y las listas vacías son arrays.
+func TestStatsIsAReadToolWithTheFlagsOfTheCLI(t *testing.T) {
+	f := &fakeJobs{}
+	res := structured(t, call(t, connect(t, mcp.Read, f), "jobs_stats", map[string]any{"by": "repo", "since": "2026-11-01"}))
+	if len(f.stats) != 1 || f.stats[0].By != "repo" || f.stats[0].Since.Format("2006-01-02") != "2026-11-01" {
+		t.Errorf("request = %+v", f.stats)
+	}
+	for _, key := range []string{"groups", "truncated_peers", "unreachable"} {
+		if list, ok := res[key].([]any); !ok || len(list) != 0 {
+			t.Errorf("%s = %#v, want an empty array", key, res[key])
+		}
+	}
+	bad := call(t, connect(t, mcp.Read, f), "jobs_stats", map[string]any{"by": "color"})
+	if !bad.IsError || len(f.stats) != 1 {
+		t.Errorf("an unknown grouping was asked of the peers: %+v", f.stats)
 	}
 }

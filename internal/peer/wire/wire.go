@@ -15,6 +15,7 @@ import (
 	"reflect"
 	"regexp"
 	"slices"
+	"sort"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -23,6 +24,7 @@ import (
 	"github.com/Autarquico/codeflock/internal/domain"
 	"github.com/Autarquico/codeflock/internal/peer/job"
 	"github.com/Autarquico/codeflock/internal/peer/sessions/transcript"
+	"github.com/Autarquico/codeflock/internal/peer/stats"
 )
 
 // MaxHeader is the longest header line, newline excluded.
@@ -40,10 +42,11 @@ const MaxArchive = harness.DefaultMaxSessionBytes
 // MaxHistory is the most history entries a prepare carries (the latest ones).
 const MaxHistory = 32
 
-// MaxListedJobs is the most Jobs one ps answers with, and MaxListBody the
-// longest body that carries them: the list travels in the body, not in the
-// header, so that a long history cannot overflow the header limit. With the
-// text of every view bounded (maxViewText) MaxListedJobs views fit in MaxListBody.
+// MaxListedJobs is the most Jobs one ps (or one stats) answers with, and
+// MaxListBody the longest body that carries them: the list travels in the body,
+// not in the header, so that a long history cannot overflow the header limit.
+// With the text of every view bounded (maxViewText), and every summary too
+// (stats.MaxLine), MaxListedJobs of either fit in MaxListBody.
 const (
 	MaxListedJobs = 1000
 	MaxListBody   = 8 << 20
@@ -115,6 +118,8 @@ const (
 	// it captures the work and the session and hands both to To as the transfer
 	// of a new Job, ForkID, of generation 1.
 	OpForkSession Op = "fork-session"
+	// OpStats asks a peer for the summary of the Jobs it has run since a moment.
+	OpStats Op = "stats"
 )
 
 // Request is the header of what a peer asks. Fields an op does not use must be
@@ -163,6 +168,8 @@ type Request struct {
 	// After is the cursor of the last page of a transcript the sender has, as the
 	// owner gave it; absent, the page is the first.
 	After string `json:"after,omitempty"`
+	// Since is the moment (RFC 3339) a stats starts at; absent is all there is.
+	Since string `json:"since,omitempty"`
 	// Size is the length of the body that follows: the prompt of a run, the text
 	// of a send, the session archive of a prepare.
 	Size int64 `json:"size,omitempty"`
@@ -197,6 +204,8 @@ type shape struct {
 	forkID bool
 	// after: the cursor of a transcript is allowed.
 	after bool
+	// since: the start of a stats.
+	since bool
 }
 
 var shapes = map[Op]shape{
@@ -233,6 +242,7 @@ var shapes = map[Op]shape{
 	OpEvalShow:    {job: true, gen: true, eval: true},
 	OpForkAbort:   {job: true, repo: true},
 	OpForkSession: {job: true, gen: true, genRequired: true, to: true, transfer: true, forkID: true},
+	OpStats:       {since: true},
 }
 
 var (
@@ -275,7 +285,7 @@ func (r Request) checkPresent(keys map[string]bool) error {
 		"harness": sh.run, "commit": sh.run, "created_by": sh.run,
 		"to": sh.to, "transfer": sh.transfer, "history": sh.history, "force": sh.force, "finish": sh.finish, "after": sh.after,
 		"created_at": sh.history, "base": sh.history, "release": sh.release, "eval": sh.eval,
-		"fork_id": sh.forkID, "forked_from": sh.fork,
+		"fork_id": sh.forkID, "forked_from": sh.fork, "since": sh.since,
 	} {
 		if keys[key] && !allowed {
 			return protocolf("op %s: field %s is not allowed", r.Op, key)
@@ -377,6 +387,13 @@ func (r Request) validateTransfer(sh shape) error {
 		return protocolf("op %s: fork_id is %s", r.Op, requiredOrForbidden(sh.forkID))
 	case r.ForkID != "" && (!job.ValidID(r.ForkID) || r.ForkID == r.Job):
 		return protocolf("%q is not the id of a fork of %s", r.ForkID, r.Job)
+	case r.Since != "" && !sh.since:
+		return protocolf("op %s takes no since", r.Op)
+	}
+	if r.Since != "" {
+		if _, err := time.Parse(time.RFC3339, r.Since); err != nil {
+			return protocolf("since is not an RFC 3339 time")
+		}
 	}
 	for _, e := range r.History {
 		if e.Gen < 1 || !ValidName(e.Peer) || (e.Commit != "" && !ValidCommit(e.Commit)) || !ValidTime(e.At) {
@@ -660,8 +677,19 @@ type Response struct {
 	// non-nil empty Jobs.
 	Listing bool      `json:"listing,omitempty"`
 	Jobs    []JobView `json:"-"`
+	// Stats is the answer of stats; the body is the Summaries, which WriteResponse
+	// writes and ReadResponse reads into it (an empty list is a non-nil empty slice).
+	Stats     *StatsResult    `json:"stats,omitempty"`
+	Summaries []stats.Summary `json:"-"`
 	// Size is the length of the body that follows: the screen of a screen op, or the list.
 	Size int64 `json:"size,omitempty"`
+}
+
+// StatsResult says what the body of a stats answer holds: Count summaries, and
+// whether the peer had more Jobs than that.
+type StatsResult struct {
+	Count     int  `json:"count"`
+	Truncated bool `json:"truncated"`
 }
 
 // Limits on what a response may carry: the text of a peer is only ever printed,
@@ -679,17 +707,17 @@ var errorCodePattern = regexp.MustCompile(`^CF_[A-Z0-9_]{1,60}$`)
 // both), the identity fields of the views, the size and the bounds of the text.
 func (r Response) Validate() error {
 	limit := int64(MaxBody)
-	if r.Listing {
+	if r.Listing || r.Stats != nil {
 		limit = MaxListBody
 	}
-	if r.Size < 0 || r.Size > limit || ((r.Listing || r.Transcript != nil) && r.Size == 0) {
+	if r.Size < 0 || r.Size > limit || ((r.Listing || r.Transcript != nil || r.Stats != nil) && r.Size == 0) {
 		return protocolf("response size %d is not valid", r.Size)
 	}
 	if len(r.Jobs) > MaxListedJobs {
 		return protocolf("%d Jobs in one listing", len(r.Jobs))
 	}
 	results := 0
-	for _, present := range []bool{r.Hello != nil, r.Job != nil, r.Listing || r.Jobs != nil, r.Mirror != "", r.Transfer != nil, r.Finish != nil, r.Upgrade != nil, r.Snapshot != nil, r.Eval != nil, r.Usage != nil, r.Transcript != nil, r.Quota != nil} {
+	for _, present := range []bool{r.Hello != nil, r.Job != nil, r.Listing || r.Jobs != nil, r.Mirror != "", r.Transfer != nil, r.Finish != nil, r.Upgrade != nil, r.Snapshot != nil, r.Eval != nil, r.Usage != nil, r.Transcript != nil, r.Quota != nil, r.Stats != nil} {
 		if present {
 			results++
 		}
@@ -761,6 +789,29 @@ func (r Response) Validate() error {
 			return err
 		}
 	}
+	return r.validateStats()
+}
+
+func (r Response) validateStats() error {
+	if r.Stats == nil {
+		return nil
+	}
+	if r.Stats.Count < 0 || r.Stats.Count > MaxListedJobs || len(r.Summaries) > MaxListedJobs {
+		return protocolf("stats of %d Jobs", r.Stats.Count)
+	}
+	if r.Summaries != nil && len(r.Summaries) != r.Stats.Count {
+		return protocolf("stats say %d Jobs and carry %d", r.Stats.Count, len(r.Summaries))
+	}
+	seen := make(map[string]bool, len(r.Summaries))
+	for _, s := range r.Summaries {
+		if err := ValidSummary(s); err != nil {
+			return err
+		}
+		if seen[s.Job] {
+			return protocolf("stats carry job %s twice", s.Job)
+		}
+		seen[s.Job] = true
+	}
 	return nil
 }
 
@@ -768,10 +819,10 @@ func (r Response) Validate() error {
 // gives, about the Job that was asked, and nothing else.
 func (r Response) Expect(req Request) error {
 	var ok bool
-	bare := r.Transfer == nil && r.Finish == nil && r.Upgrade == nil && r.Snapshot == nil && r.Eval == nil && r.Usage == nil && r.Quota == nil && r.Transcript == nil
+	bare := r.Transfer == nil && r.Finish == nil && r.Upgrade == nil && r.Snapshot == nil && r.Eval == nil && r.Usage == nil && r.Quota == nil && r.Transcript == nil && r.Stats == nil
 	switch req.Op {
 	case OpUpgrade:
-		ok = r.Upgrade != nil && r.Hello == nil && r.Job == nil && !r.Listing && r.Mirror == "" && r.Size == 0 && r.Transfer == nil && r.Finish == nil && r.Snapshot == nil && r.Eval == nil && r.Usage == nil && r.Quota == nil && r.Transcript == nil
+		ok = r.Upgrade != nil && r.Hello == nil && r.Job == nil && !r.Listing && r.Mirror == "" && r.Size == 0 && r.Transfer == nil && r.Finish == nil && r.Snapshot == nil && r.Eval == nil && r.Usage == nil && r.Quota == nil && r.Transcript == nil && r.Stats == nil
 	case OpHello:
 		ok = r.Hello != nil && r.Job == nil && !r.Listing && r.Mirror == "" && r.Size == 0 && bare
 	case OpPS:
@@ -787,23 +838,25 @@ func (r Response) Expect(req Request) error {
 	case OpMirror:
 		ok = r.Mirror != "" && r.Hello == nil && r.Job == nil && !r.Listing && r.Size == 0 && bare
 	case OpFinish:
-		ok = r.Finish != nil && r.Hello == nil && r.Job == nil && !r.Listing && r.Mirror == "" && r.Size == 0 && r.Transfer == nil && r.Upgrade == nil && r.Snapshot == nil && r.Eval == nil && r.Usage == nil && r.Quota == nil && r.Transcript == nil
+		ok = r.Finish != nil && r.Hello == nil && r.Job == nil && !r.Listing && r.Mirror == "" && r.Size == 0 && r.Transfer == nil && r.Upgrade == nil && r.Snapshot == nil && r.Eval == nil && r.Usage == nil && r.Quota == nil && r.Transcript == nil && r.Stats == nil
 	case OpEval:
-		ok = r.Eval != nil && r.Size == 0 && r.Snapshot == nil && r.Finish == nil && r.Hello == nil && r.Job == nil && !r.Listing && r.Mirror == "" && r.Transfer == nil && r.Upgrade == nil && r.Usage == nil && r.Quota == nil && r.Transcript == nil
+		ok = r.Eval != nil && r.Size == 0 && r.Snapshot == nil && r.Finish == nil && r.Hello == nil && r.Job == nil && !r.Listing && r.Mirror == "" && r.Transfer == nil && r.Upgrade == nil && r.Usage == nil && r.Quota == nil && r.Transcript == nil && r.Stats == nil
 	case OpEvalShow:
-		ok = r.Eval != nil && (req.Eval == "" || r.Eval.ID == req.Eval) && r.Snapshot == nil && r.Finish == nil && r.Hello == nil && r.Job == nil && !r.Listing && r.Mirror == "" && r.Transfer == nil && r.Upgrade == nil && r.Usage == nil && r.Quota == nil && r.Transcript == nil
+		ok = r.Eval != nil && (req.Eval == "" || r.Eval.ID == req.Eval) && r.Snapshot == nil && r.Finish == nil && r.Hello == nil && r.Job == nil && !r.Listing && r.Mirror == "" && r.Transfer == nil && r.Upgrade == nil && r.Usage == nil && r.Quota == nil && r.Transcript == nil && r.Stats == nil
 	case OpSnapshot:
-		ok = r.Snapshot != nil && strings.HasPrefix(r.Snapshot.Ref, "refs/cflk/"+req.Job+"/snap/") && r.Finish == nil && r.Hello == nil && r.Job == nil && !r.Listing && r.Mirror == "" && r.Size == 0 && r.Transfer == nil && r.Upgrade == nil && r.Eval == nil && r.Usage == nil && r.Quota == nil && r.Transcript == nil
+		ok = r.Snapshot != nil && strings.HasPrefix(r.Snapshot.Ref, "refs/cflk/"+req.Job+"/snap/") && r.Finish == nil && r.Hello == nil && r.Job == nil && !r.Listing && r.Mirror == "" && r.Size == 0 && r.Transfer == nil && r.Upgrade == nil && r.Eval == nil && r.Usage == nil && r.Quota == nil && r.Transcript == nil && r.Stats == nil
 	case OpPrepare, OpAbortTransfer:
 		ok = r.Transfer != nil && r.Transfer.ID == req.Transfer && r.Transfer.Gen == req.Gen &&
-			r.Hello == nil && r.Job == nil && !r.Listing && r.Mirror == "" && r.Size == 0 && r.Finish == nil && r.Upgrade == nil && r.Snapshot == nil && r.Eval == nil && r.Usage == nil && r.Quota == nil && r.Transcript == nil
+			r.Hello == nil && r.Job == nil && !r.Listing && r.Mirror == "" && r.Size == 0 && r.Finish == nil && r.Upgrade == nil && r.Snapshot == nil && r.Eval == nil && r.Usage == nil && r.Quota == nil && r.Transcript == nil && r.Stats == nil
 	case OpUsage:
-		ok = r.Usage != nil && r.Hello == nil && r.Job == nil && !r.Listing && r.Mirror == "" && r.Size == 0 && r.Transfer == nil && r.Finish == nil && r.Quota == nil && r.Transcript == nil && r.Upgrade == nil && r.Snapshot == nil && r.Eval == nil
+		ok = r.Usage != nil && r.Hello == nil && r.Job == nil && !r.Listing && r.Mirror == "" && r.Size == 0 && r.Transfer == nil && r.Finish == nil && r.Quota == nil && r.Transcript == nil && r.Upgrade == nil && r.Snapshot == nil && r.Eval == nil && r.Stats == nil
 	case OpTranscript:
-		ok = r.Transcript != nil && r.Hello == nil && r.Job == nil && !r.Listing && r.Mirror == "" && r.Transfer == nil && r.Finish == nil && r.Usage == nil && r.Quota == nil && r.Upgrade == nil && r.Snapshot == nil && r.Eval == nil &&
+		ok = r.Transcript != nil && r.Stats == nil && r.Hello == nil && r.Job == nil && !r.Listing && r.Mirror == "" && r.Transfer == nil && r.Finish == nil && r.Usage == nil && r.Quota == nil && r.Upgrade == nil && r.Snapshot == nil && r.Eval == nil &&
 			r.Transcript.advances(req.After)
 	case OpQuota:
-		ok = r.Quota != nil && r.Hello == nil && r.Job == nil && !r.Listing && r.Mirror == "" && r.Size == 0 && r.Transfer == nil && r.Finish == nil && r.Usage == nil && r.Transcript == nil && r.Upgrade == nil && r.Snapshot == nil && r.Eval == nil
+		ok = r.Quota != nil && r.Hello == nil && r.Job == nil && !r.Listing && r.Mirror == "" && r.Size == 0 && r.Transfer == nil && r.Finish == nil && r.Usage == nil && r.Transcript == nil && r.Upgrade == nil && r.Snapshot == nil && r.Eval == nil && r.Stats == nil
+	case OpStats:
+		ok = r.Stats != nil && r.Hello == nil && r.Job == nil && !r.Listing && r.Mirror == "" && r.Transfer == nil && r.Finish == nil && r.Upgrade == nil && r.Snapshot == nil && r.Eval == nil && r.Usage == nil && r.Quota == nil && r.Transcript == nil
 	}
 	if !ok {
 		return protocolf("the answer is not the one op %s asks for", req.Op)
@@ -1074,6 +1127,14 @@ func ReadResponse(r io.Reader) (Response, []byte, error) {
 			return Response{}, nil, err
 		}
 	}
+	if resp.Stats != nil {
+		if resp.Summaries, err = decodeSummaries(body); err != nil {
+			return Response{}, nil, err
+		}
+		if err := resp.Validate(); err != nil {
+			return Response{}, nil, err
+		}
+	}
 	return resp, body, nil
 }
 
@@ -1091,6 +1152,83 @@ func decodeJobs(body []byte) ([]JobView, error) {
 	return jobs, nil
 }
 
+// decodeSummaries reads the body of a stats: a JSON array of summaries, read as strictly as a header.
+func decodeSummaries(body []byte) ([]stats.Summary, error) {
+	summaries := []stats.Summary{}
+	if _, err := strictKeys(body, reflect.TypeOf(summaries)); err != nil {
+		return nil, protocolf("stats: %v", err)
+	}
+	dec := json.NewDecoder(bytes.NewReader(body))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&summaries); err != nil {
+		return nil, protocolf("stats: %v", err)
+	}
+	return summaries, nil
+}
+
+// Limits on a summary: far beyond what a real Job reaches, and low enough that
+// the sum of what many peers say cannot overflow.
+const (
+	maxSummaryLaunches = 1_000_000
+	maxSummaryGen      = 1_000_000
+	maxSummaryActiveNS = int64(100 * 365 * 24 * time.Hour)
+)
+
+// ValidSummary refuses a summary whose identity fields a peer could use to
+// mislead, whose numbers cannot be a Job's, or whose dates are not in order.
+func ValidSummary(s stats.Summary) error {
+	switch {
+	case !job.ValidID(s.Job) || !job.State(s.State).Valid():
+		return protocolf("summary of %q is not valid", s.Job)
+	case !harnessPattern.MatchString(s.Harness) || !validRepo(s.Repo):
+		return protocolf("summary of %s: harness or repo is not valid", s.Job)
+	case s.Moved != (s.State == string(job.Moved)):
+		return protocolf("summary of %s: moved does not match its state", s.Job)
+	case s.Gen < 0 || s.Gen > maxSummaryGen:
+		return protocolf("summary of %s: gen %d", s.Job, s.Gen)
+	case s.ActiveNS < 0 || s.ActiveNS > maxSummaryActiveNS:
+		return protocolf("summary of %s: active time %d", s.Job, s.ActiveNS)
+	case s.Launches < 0 || s.Launches > maxSummaryLaunches || s.Started < 0 || s.Started > s.Launches:
+		return protocolf("summary of %s: %d launches, %d started", s.Job, s.Launches, s.Started)
+	case s.Last == nil || len(s.Last) > stats.MaxLast || len(s.Last) > s.Launches:
+		return protocolf("summary of %s: %d recent launches", s.Job, len(s.Last))
+	}
+	for _, l := range s.Last {
+		switch {
+		case l.StartedAt != nil && l.ExitedAt != nil && l.ExitedAt.Before(*l.StartedAt):
+			return protocolf("summary of %s: a launch ended before it started", s.Job)
+		case l.Signal != "" && !stats.SignalPattern.MatchString(l.Signal):
+			return protocolf("summary of %s: %q is not a signal", s.Job, l.Signal)
+		}
+	}
+	return nil
+}
+
+// Page is what one stats answers with out of every summary a peer has: the
+// valid ones (a summary that could not be sent would make the whole answer be
+// refused), the most recent MaxListedJobs of them, and whether there were more.
+func Page(all []stats.Summary) (page []stats.Summary, truncated bool) {
+	page = make([]stats.Summary, 0, len(all))
+	for _, s := range all {
+		if s.Last == nil {
+			s.Last = []stats.Launch{}
+		}
+		if ValidSummary(s) == nil {
+			page = append(page, s)
+		}
+	}
+	sort.SliceStable(page, func(a, b int) bool {
+		if la, lb := page[a].Latest(), page[b].Latest(); !la.Equal(lb) {
+			return la.After(lb)
+		}
+		return page[a].Job < page[b].Job
+	})
+	if len(page) > MaxListedJobs {
+		page, truncated = page[:MaxListedJobs], true
+	}
+	return page, truncated
+}
+
 // WriteRequest validates and writes a request.
 func WriteRequest(w io.Writer, req Request, body []byte) error {
 	req.Size = int64(len(body))
@@ -1100,9 +1238,22 @@ func WriteRequest(w io.Writer, req Request, body []byte) error {
 	return WriteFrame(w, req, body)
 }
 
-// WriteResponse writes a response with body. A response with Jobs (non-nil) is
+// WriteResponse writes a response with body. A response with Summaries has them as its body; one with Jobs (non-nil) is
 // a listing: its body is the list, and body must be empty.
 func WriteResponse(w io.Writer, resp Response, body []byte) error {
+	if resp.Stats != nil {
+		if len(body) > 0 || resp.Summaries == nil || resp.Stats.Count != len(resp.Summaries) || len(resp.Summaries) > MaxListedJobs {
+			return protocolf("stats of %d Jobs with a body of %d bytes", resp.Stats.Count, len(body))
+		}
+		list, err := json.Marshal(resp.Summaries)
+		if err != nil {
+			return err
+		}
+		if len(list) > MaxListBody {
+			return protocolf("stats of %d bytes", len(list))
+		}
+		body = list
+	}
 	if resp.Jobs != nil {
 		if len(body) > 0 || len(resp.Jobs) > MaxListedJobs {
 			return protocolf("a listing of %d Jobs with a body of %d bytes", len(resp.Jobs), len(body))

@@ -10,9 +10,11 @@ import (
 	"fmt"
 	"io"
 	"strings"
+	"time"
 
 	"github.com/Autarquico/codeflock/internal/domain"
 	"github.com/Autarquico/codeflock/internal/peer/job"
+	"github.com/Autarquico/codeflock/internal/peer/stats"
 	"github.com/Autarquico/codeflock/internal/peer/wire"
 )
 
@@ -164,6 +166,9 @@ type Local interface {
 	FinishAbort(ctx context.Context, in FinishNotice) (wire.JobView, error)
 	// Upgrade installs release over the cflk of this peer.
 	Upgrade(ctx context.Context, release string) (wire.Upgrade, error)
+	// Stats is the summary of every Job this peer has run, or cleaned, within since
+	// (the zero time is all of them).
+	Stats(ctx context.Context, since time.Time) ([]stats.Summary, error)
 	// AttachHere attaches the terminal of this process to the Job's, and fails if
 	// there is no terminal: it never opens a window.
 	AttachHere(ctx context.Context, id string, readOnly bool) error
@@ -249,6 +254,17 @@ func (s Server) dispatch(ctx context.Context, req wire.Request, body []byte) (wi
 			views[i] = v.Clamp()
 		}
 		return wire.Response{Jobs: views}, nil, nil
+	case wire.OpStats:
+		var since time.Time
+		if req.Since != "" {
+			since, _ = time.Parse(time.RFC3339, req.Since) // the header was validated
+		}
+		all, err := s.Local.Stats(ctx, since)
+		if err != nil {
+			return wire.Response{}, nil, err
+		}
+		page, truncated := wire.Page(all)
+		return wire.Response{Stats: &wire.StatsResult{Count: len(page), Truncated: truncated}, Summaries: page}, nil, nil
 	case wire.OpShow:
 		return one(s.Local.Show(ctx, req.Job))
 	case wire.OpUsage:

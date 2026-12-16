@@ -43,6 +43,7 @@ On the wire the tools are named with an underscore.
 | `peers_list` | `cflk peers` | yes |
 | `peers_quota` | the `QUOTA` column of `cflk peers`, as `{peers: [{name, reachable, quota}]}` | yes |
 | `jobs_list` | `cflk ps` | yes |
+| `jobs_stats` | `cflk stats --by --since` | yes |
 | `jobs_get` | `cflk show` | yes |
 | `jobs_screen` | `cflk screen` | yes |
 | `jobs_transcript` | `cflk transcript`, one page per call with `after` | yes, without text |

@@ -21,6 +21,13 @@ type fakeJobs struct {
 	called   []string
 	upgraded UpgradeRequest
 	err      error
+	report   StatsReport
+	statsReq StatsRequest
+}
+
+func (f *fakeJobs) Stats(_ context.Context, req StatsRequest) (StatsReport, error) {
+	f.statsReq = req
+	return f.report, f.err
 }
 
 func (f *fakeJobs) Upgrade(_ context.Context, r UpgradeRequest) ([]UpgradeResult, error) {
