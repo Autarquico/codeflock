@@ -27,6 +27,9 @@ A `<job>` is an id like `job-abcde23456`. Commands on a remote Job carry the gen
 | `cflk eval <job> [--wait] [--timeout 10m] -- <command>…` | Run a command (without a shell) over a snapshot of its work, in a worktree apart on its peer, without stopping it; `--wait` exits 0 passed, 1 failed, 124 timeout, 125 error |
 | `cflk eval <job> --show [<eval>]` | How an eval went (the last one without an id), with the end of its log |
 | `cflk pull <job> --finish --eval [--eval-timeout 10m] -- <command>…` | Seal the work, run the command over exactly that commit on the Job's peer and bring it only if it passes; otherwise the Job is stopped again |
+| `cflk fork <job> [--on <peer>\|any]` | Start a Job from a snapshot of its work with its conversation, which the fork resumes; the Job forked goes on |
+| `cflk fork <job> --harness claude\|codex [--on <peer>\|any] [-- <prompt>]` | The same with the other harness: the fork starts afresh, with the prompt (without the conversation) |
+| `cflk fork --retry\|--abort <fork>` | Ask again for a fork whose answer was lost (the same Job, never a second), or undo it on its peer: stop and clean it, or drop what a fork that was not made left |
 | `cflk pull <job> --finish --abort` | Give up a `finishing` pull, the Job returns to `stopped` |
 | `cflk doctor [--fix]` | Check this machine |
 | `cflk notify test` | Send a test notice on each channel of `[notify]` |

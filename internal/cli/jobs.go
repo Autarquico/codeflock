@@ -48,6 +48,8 @@ type JobView struct {
 	LastEval       string `json:"last_eval,omitempty"`
 	LastEvalCommit string `json:"last_eval_commit,omitempty"`
 	LastEvalAt     string `json:"last_eval_at,omitempty"`
+	// ForkedFrom is the Job this one is a fork of.
+	ForkedFrom string `json:"forked_from,omitempty"`
 }
 
 // UnreachablePeer is a peer that did not answer a listing, and why.
@@ -164,6 +166,14 @@ type EvalView struct {
 // Exit codes of `cflk eval --wait` and `--show` for an eval that ended.
 var evalExit = map[string]int{"passed": 0, "failed": 1, "timeout": 124, "error": 125}
 
+// ForkRequest starts a Job from a snapshot of the work of Job, on peer On
+// (this one when empty, any for the one with fewest Jobs) with Harness. Retry
+// finds a fork by its id instead; Abort undoes it.
+type ForkRequest struct {
+	Job, On, Harness, Prompt string
+	Retry, Abort             string
+}
+
 // PeerView is a peer as `cflk peers` shows it.
 type PeerView struct {
 	Name string `json:"name"`
@@ -237,6 +247,7 @@ type Jobs interface {
 	// Eval starts an eval of a Job; EvalShow is one (the last when eid is empty).
 	Eval(ctx context.Context, req EvalRequest) (EvalView, error)
 	EvalShow(ctx context.Context, id, eid string) (EvalView, error)
+	Fork(ctx context.Context, req ForkRequest) (JobView, error)
 	Screen(ctx context.Context, id string) (string, error)
 	Send(ctx context.Context, id, text string) (JobView, error)
 	// Attach enters the terminal of the Job and returns when the person leaves it.
@@ -528,7 +539,48 @@ Work that moved to another peer, or was fetched by a finish, is theirs.`
 		})
 	diff.Flags().Bool("patch", false, "the changes themselves, not only which files changed and how much")
 
-	return []*cobra.Command{run, ps, peers, show, stop, resume, move, pull, clean, diff, newEvalCmd(opts), screen, send, attach, newPeerCmd(opts), newInternalCmd(opts)}
+	fork := jobCmd(opts, "fork JOB [--on PEER|any] | fork JOB --harness claude|codex [--on PEER|any] [-- PROMPT] | fork --retry|--abort FORK",
+		"Start a Job from a snapshot of the work of another: with its conversation, or with another harness and a prompt; the other goes on", cobra.RangeArgs(1, 2),
+		func(cmd *cobra.Command, jobs Jobs, args []string) error {
+			f := cmd.Flags()
+			retry, _ := f.GetBool("retry")
+			abort, _ := f.GetBool("abort")
+			var req ForkRequest
+			req.Harness, _ = f.GetString("harness")
+			req.On, _ = f.GetString("on")
+			switch {
+			case retry && abort:
+				return domain.NewError(domain.CodeInvalidRequest, "--retry and --abort are alternatives", nil)
+			case retry || abort:
+				if len(args) != 1 || req.Harness != "" || req.On != "" {
+					return domain.NewError(domain.CodeInvalidRequest, "--retry and --abort take the id of the fork, alone", nil)
+				}
+				if retry {
+					req.Retry = args[0]
+				} else {
+					req.Abort = args[0]
+				}
+			default:
+				req.Job = args[0]
+				if dash := cmd.ArgsLenAtDash(); len(args) == 2 {
+					if dash != 1 {
+						return domain.NewError(domain.CodeInvalidRequest, "the prompt goes after --: cflk fork JOB --harness H -- PROMPT", nil)
+					}
+					req.Prompt = args[1]
+				}
+			}
+			v, err := jobs.Fork(cmd.Context(), req)
+			if err != nil {
+				return err
+			}
+			return emitJob(cmd, v)
+		})
+	fork.Flags().String("harness", "", "the harness of the fork: claude or codex; the one of the Job (the default) carries its conversation")
+	fork.Flags().String("on", "", "the peer that runs the fork: its name, or any; empty is this machine")
+	fork.Flags().Bool("retry", false, "find a fork whose answer was lost, by its id")
+	fork.Flags().Bool("abort", false, "undo a fork: stop it and clean it, by its id")
+
+	return []*cobra.Command{run, ps, peers, show, stop, resume, move, pull, clean, diff, fork, newEvalCmd(opts), screen, send, attach, newPeerCmd(opts), newInternalCmd(opts)}
 }
 
 // evalPoll is how often `cflk eval --wait` asks how the eval goes.

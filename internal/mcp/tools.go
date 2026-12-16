@@ -38,6 +38,14 @@ type (
 		Job  string `json:"job" jsonschema:"the Job id"`
 		Eval string `json:"eval,omitempty" jsonschema:"the id of the eval; empty is the last one"`
 	}
+	jobsForkInput struct {
+		Job     string `json:"job,omitempty" jsonschema:"the Job to fork"`
+		Harness string `json:"harness,omitempty" jsonschema:"claude or codex: not the harness of the Job (its conversation does not travel yet)"`
+		On      string `json:"on,omitempty" jsonschema:"the peer that runs the fork: its name, or any; empty is this machine"`
+		Prompt  string `json:"prompt,omitempty" jsonschema:"what the agent of the fork should do; empty asks it to continue the work"`
+		Retry   string `json:"retry,omitempty" jsonschema:"instead, find by its id a fork whose answer was lost"`
+		Abort   string `json:"abort,omitempty" jsonschema:"instead, undo a fork by its id: stop and clean it"`
+	}
 	jobInput struct {
 		Job string `json:"job" jsonschema:"the Job id (job-xxxxxxxxxx)"`
 	}
@@ -171,6 +179,12 @@ func (t tools) write(s *sdk.Server) {
 		objectOf(map[string]string{"job": "string", "id": "string", "status": "string"}),
 		func(ctx context.Context, in jobsEvalInput) (any, error) {
 			return t.jobs.Eval(ctx, cli.EvalRequest{ID: in.Job, Argv: in.Argv, Timeout: time.Duration(in.TimeoutSec) * time.Second})
+		})
+	add(t, s, "jobs_fork", "Start a Job from a snapshot of the work of another (job), here or on another peer; the Job forked goes on as it was. "+
+		"With its harness (the default) the fork resumes its conversation and takes no prompt; with another one it starts afresh with the prompt. "+
+		"With retry or abort (and no job) it finds or undoes a fork by its id. Returns the new Job, with forked_from.", job,
+		func(ctx context.Context, in jobsForkInput) (any, error) {
+			return t.jobs.Fork(ctx, cli.ForkRequest{Job: in.Job, Harness: in.Harness, On: in.On, Prompt: in.Prompt, Retry: in.Retry, Abort: in.Abort})
 		})
 	add(t, s, "jobs_pull", "Bring a Job to this peer: move it here, or with finish stop it and take its branch cflk/<id> into the repo of this session (the checkout does not change; the Job's branch field names the branch). Returns the Job.", job,
 		func(ctx context.Context, in jobsPullInput) (any, error) {

@@ -100,6 +100,16 @@ func (s peerService) Eval(ctx context.Context, in server.EvalInput) (wire.Eval, 
 
 func (s peerService) EvalShow(ctx context.Context, id, eval string) (wire.Eval, []byte, error) {
 	return s.l.evalShow(ctx, id, eval)
+
+}
+
+func (s peerService) ForkSession(ctx context.Context, in server.ForkInput) (wire.JobView, error) {
+	v, err := s.l.forkSession(ctx, in)
+	return wire.JobView(v), err
+}
+
+func (s peerService) ForkAbort(ctx context.Context, id, repo string) error {
+	return s.l.forkAbortHere(ctx, id, repo)
 }
 
 func (s peerService) Snapshot(ctx context.Context, in server.SnapshotInput) (wire.Snapshot, error) {
@@ -181,6 +191,10 @@ func (s peerService) RunFromMirror(ctx context.Context, in server.RunInput) (wir
 	}
 	defer release()
 	mirror := p.mirrorDir(in.Repo)
+	if in.ForkedFrom != "" && p.forkAborted(in.Job) {
+		_, _ = git(context.WithoutCancel(ctx), mirror, "update-ref", "-d", ref) // what the late sender pushed
+		return wire.JobView{}, domain.NewError(domain.CodeInvalidTransition, fmt.Sprintf("the fork %s was undone here: fork again", in.Job), nil)
+	}
 	pushed, err := git(ctx, mirror, "rev-parse", "--verify", "--end-of-options", ref+"^{commit}")
 	if err != nil || pushed != in.Commit {
 		return wire.JobView{}, invalid("%s is not at %s in the mirror of %s: push the code first", ref, in.Commit, in.Repo)
@@ -238,7 +252,7 @@ func (p *peer) startFromMirror(ctx context.Context, mirror, harnessID string, in
 	}
 	return p.start(ctx, startSpec{
 		repoDir: mirror, repo: in.Repo, harness: harnessID, commit: in.Commit,
-		prompt: in.Prompt, createdBy: in.CreatedBy, id: in.Job,
+		prompt: in.Prompt, createdBy: in.CreatedBy, id: in.Job, forkedFrom: in.ForkedFrom,
 	})
 }
 

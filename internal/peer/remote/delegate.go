@@ -32,6 +32,10 @@ type Delegation struct {
 	// ID is the Job id to use; empty draws one. Asking again after a failure
 	// with the id the failure named is safe: the peer answers the Job it already has.
 	ID string
+	// ForkedFrom is the Job the new one is a fork of.
+	ForkedFrom string
+	// Retry is the command a failure suggests; empty is the `cflk run --id` that repeats it.
+	Retry string
 	// OrderTimeout bounds each question to the peer and PushTimeout the push;
 	// zero is the default.
 	OrderTimeout, PushTimeout time.Duration
@@ -141,7 +145,7 @@ func Delegate(ctx context.Context, t Transport, peer discovery.Peer, d Delegatio
 	if err != nil {
 		return wire.JobView{}, err
 	}
-	retry := fmt.Sprintf("cflk run --id %s --on %s --harness %s --branch %s -- <the same prompt>", id, peer.Name, d.Harness, d.Commit)
+	retry := cmp.Or(d.Retry, fmt.Sprintf("cflk run --id %s --on %s --harness %s --branch %s -- <the same prompt>", id, peer.Name, d.Harness, d.Commit))
 	order := func() (context.Context, context.CancelFunc) {
 		return context.WithTimeout(ctx, cmp.Or(d.OrderTimeout, DefaultOrderTimeout))
 	}
@@ -154,7 +158,7 @@ func Delegate(ctx context.Context, t Transport, peer discovery.Peer, d Delegatio
 	runCtx, cancel := order()
 	defer cancel()
 	resp, _, err := Call(runCtx, t, peer, wire.Request{
-		Op: wire.OpRun, Job: id, Harness: d.Harness, Repo: d.Repo, Commit: d.Commit, CreatedBy: d.CreatedBy,
+		Op: wire.OpRun, Job: id, Harness: d.Harness, Repo: d.Repo, Commit: d.Commit, CreatedBy: d.CreatedBy, ForkedFrom: d.ForkedFrom,
 	}, []byte(d.Prompt))
 	if err != nil {
 		return wire.JobView{}, delegationError(err, id, peer, outcomeOfRun(ctx, t, peer, id, err, cmp.Or(d.OrderTimeout, DefaultOrderTimeout)), retry)

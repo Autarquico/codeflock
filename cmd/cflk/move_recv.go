@@ -37,19 +37,24 @@ const (
 	preparedFile = "prepared.json"
 	abortedFile  = "aborted"
 	sessionFile  = "session.tgz"
+	// forkMark says a transfer is of a fork, from its start; importedFile is
+	// the transcript a fork imported, both for a fork-abort to undo.
+	forkMark     = "fork"
+	importedFile = "imported"
 )
 
 // prepared is what the destination records, last, when it has received a movement.
 type prepared struct {
-	Transfer  string              `json:"transfer"`
-	Gen       int                 `json:"gen"`
-	Commit    string              `json:"commit"`
-	Repo      string              `json:"repo"`
-	Harness   string              `json:"harness"` // the name on the wire
-	CreatedBy string              `json:"created_by"`
-	CreatedAt string              `json:"created_at,omitempty"`
-	History   []wire.HistoryEntry `json:"history,omitempty"`
-	Base      string              `json:"base,omitempty"`
+	Transfer   string              `json:"transfer"`
+	Gen        int                 `json:"gen"`
+	Commit     string              `json:"commit"`
+	Repo       string              `json:"repo"`
+	Harness    string              `json:"harness"` // the name on the wire
+	CreatedBy  string              `json:"created_by"`
+	History    []wire.HistoryEntry `json:"history,omitempty"`
+	Base       string              `json:"base,omitempty"`
+	CreatedAt  string              `json:"created_at,omitempty"`
+	ForkedFrom string              `json:"forked_from,omitempty"`
 }
 
 func readPrepared(dir string) (prepared, bool, error) {
@@ -109,6 +114,12 @@ func (l *localJobs) prepare(ctx context.Context, in server.PrepareInput, archive
 	}
 	defer release()
 	dir := p.store.TransferDir(in.Job, in.Transfer)
+	if in.ForkedFrom != "" && in.Gen == 1 && p.forkAborted(in.Job) {
+		if ref, err := wire.MirrorRef(in.Job, in.Gen); err == nil { // what the late sender pushed
+			_, _ = git(context.WithoutCancel(ctx), p.mirrorDir(in.Repo), "update-ref", "-d", ref)
+		}
+		return out, transferAborted(in.Job, "the fork was undone")
+	}
 	if isAborted(dir) {
 		return out, transferAborted(in.Job, "it was given up before it was prepared")
 	}
@@ -134,7 +145,7 @@ func (l *localJobs) prepare(ctx context.Context, in server.PrepareInput, archive
 	if oid, err := git(ctx, mirror, "rev-parse", "--verify", "--end-of-options", ref+"^{commit}"); err != nil || oid != in.Commit {
 		return out, invalid("%s is not at %s in the mirror of %s: push the code first", ref, in.Commit, in.Repo)
 	}
-	want := prepared{Transfer: in.Transfer, Gen: in.Gen, Commit: in.Commit, Repo: in.Repo, Harness: in.Harness, CreatedBy: in.CreatedBy, CreatedAt: in.CreatedAt, History: in.History, Base: in.Base}
+	want := prepared{Transfer: in.Transfer, Gen: in.Gen, Commit: in.Commit, Repo: in.Repo, Harness: in.Harness, CreatedBy: in.CreatedBy, CreatedAt: in.CreatedAt, History: in.History, Base: in.Base, ForkedFrom: in.ForkedFrom}
 	wt := p.store.WorktreeDir(in.Job, in.Gen)
 	switch have, found, err := readPrepared(dir); {
 	case err != nil:
@@ -154,6 +165,11 @@ func (l *localJobs) prepare(ctx context.Context, in server.PrepareInput, archive
 	}
 	if err := os.MkdirAll(dir, 0o700); err != nil { // from here on the transfer is on disk, even before its record
 		return out, err
+	}
+	if in.ForkedFrom != "" && in.Gen == 1 { // what a fork-abort may undo, even before the record
+		if err := atomicfile.Write(filepath.Join(dir, forkMark), []byte(in.ForkedFrom), 0o600); err != nil {
+			return out, err
+		}
 	}
 	p.dropWorktree(ctx, mirror, wt)
 	if err := p.detachOwn(ctx, mirror, in.Job, "cflk/"+in.Job); err != nil { // a Job coming back finds its old worktree here
@@ -185,7 +201,7 @@ func (l *localJobs) prepare(ctx context.Context, in server.PrepareInput, archive
 func equalPrepared(a, b prepared) bool {
 	return a.Transfer == b.Transfer && a.Gen == b.Gen && a.Commit == b.Commit && a.Repo == b.Repo &&
 		a.Harness == b.Harness && a.CreatedBy == b.CreatedBy && a.CreatedAt == b.CreatedAt && slices.Equal(a.History, b.History) &&
-		a.Base == b.Base
+		a.Base == b.Base && a.ForkedFrom == b.ForkedFrom
 }
 
 // supersede gives up the transfers of the Job that were prepared for this
@@ -273,7 +289,7 @@ func (l *localJobs) activate(ctx context.Context, in server.TransferInput) (wire
 	}
 	defer release()
 	dir := p.store.TransferDir(in.Job, in.Transfer)
-	if isAborted(dir) {
+	if isAborted(dir) || (in.Gen == 1 && p.forkAborted(in.Job)) {
 		return wire.JobView{}, transferAborted(in.Job, "it was given up before it was activated")
 	}
 	if j, err := p.store.Get(in.Job); err == nil && p.arrivedBy(j, in.Transfer, in.Gen) {
@@ -315,6 +331,11 @@ func (l *localJobs) activate(ctx context.Context, in server.TransferInput) (wire
 	if err != nil {
 		return wire.JobView{}, p.refuse(ctx, in, mirror, fmt.Errorf("importing the conversation: %w", err))
 	}
+	if rec.ForkedFrom != "" { // a fork undone takes its conversation away too
+		if err := atomicfile.Write(filepath.Join(dir, importedFile), []byte(imported.Transcript), 0o600); err != nil {
+			return wire.JobView{}, err
+		}
+	}
 	if err := p.fault(pointImported); err != nil {
 		return wire.JobView{}, err
 	}
@@ -329,7 +350,7 @@ func (l *localJobs) activate(ctx context.Context, in server.TransferInput) (wire
 		if j.CreatedAt == "" {
 			j.CreatedAt = rec.CreatedAt
 		}
-		j.BaseCommit = rec.Base
+		j.BaseCommit, j.ForkedFrom = rec.Base, rec.ForkedFrom
 		j.Peer, j.Gen, j.State, j.SessionID = p.name, in.Gen, job.Stopped, imported.SessionID
 		j.Launch, j.Move, j.MovedTo, j.Finish, j.StoppingFrom, j.ArrivedBy = nil, nil, nil, nil, "", in.Transfer
 		j.History = append(historyOf(rec.History), job.Entry{Gen: in.Gen, Peer: p.name, Commit: rec.Commit, At: job.Now()})

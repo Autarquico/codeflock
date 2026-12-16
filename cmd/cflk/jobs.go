@@ -224,6 +224,8 @@ type startSpec struct {
 	repoDir, repo, harness, commit, prompt, createdBy string
 	// id is the id another peer drew; empty draws one.
 	id string
+	// forkedFrom is the Job the new one is a fork of.
+	forkedFrom string
 }
 
 // start creates the Job, its worktree at the commit and its first launch. When
@@ -233,7 +235,7 @@ func (p *peer) start(ctx context.Context, sp startSpec) (cli.JobView, error) {
 	proto := job.Job{
 		Repo: sp.repo, Harness: sp.harness, Gen: 1, Peer: p.name, State: job.Stopped, CreatedBy: sp.createdBy,
 		CreatedAt: job.Now(), History: []job.Entry{{Gen: 1, Peer: p.name, Commit: sp.commit, At: job.Now()}},
-		BaseCommit: sp.commit,
+		BaseCommit: sp.commit, ForkedFrom: sp.forkedFrom,
 	}
 	create := p.store.Create
 	if sp.id != "" {
@@ -528,7 +530,7 @@ func view(j job.Job, problem string) cli.JobView {
 	if j.State == job.Finishing && j.Finish != nil {
 		v.FinishID = j.Finish.ID
 	}
-	v.Base = baseOf(j)
+	v.Base, v.ForkedFrom = baseOf(j), j.ForkedFrom
 	if e := j.LastEval; e != nil {
 		v.LastEval, v.LastEvalCommit, v.LastEvalAt = e.Status, e.Commit, timeText(e.At)
 	}

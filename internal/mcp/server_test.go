@@ -231,7 +231,7 @@ func TestReadProfileExposesOnlyReadTools(t *testing.T) {
 }
 
 func TestWriteProfileExposesEveryTool(t *testing.T) {
-	want := []string{"jobs_attach", "jobs_clean", "jobs_diff", "jobs_eval", "jobs_eval_get", "jobs_get", "jobs_list", "jobs_move", "jobs_pull", "jobs_resume", "jobs_run", "jobs_screen", "jobs_send", "jobs_stop", "peers_list"}
+	want := []string{"jobs_attach", "jobs_clean", "jobs_diff", "jobs_eval", "jobs_eval_get", "jobs_fork", "jobs_get", "jobs_list", "jobs_move", "jobs_pull", "jobs_resume", "jobs_run", "jobs_screen", "jobs_send", "jobs_stop", "peers_list"}
 	if got := toolNames(t, connect(t, mcp.Write, &fakeJobs{})); !slices.Equal(got, want) {
 		t.Errorf("tools = %v, want %v", got, want)
 	}
@@ -370,4 +370,8 @@ func (f *fakeJobs) Eval(_ context.Context, r cli.EvalRequest) (cli.EvalView, err
 
 func (f *fakeJobs) EvalShow(_ context.Context, id, _ string) (cli.EvalView, error) {
 	return cli.EvalView{Job: id, ID: "ev-0000000000001", Status: "passed", Log: "ok"}, nil
+}
+
+func (f *fakeJobs) Fork(_ context.Context, r cli.ForkRequest) (cli.JobView, error) {
+	return cli.JobView{ID: "job-0000000002", State: "running", ForkedFrom: r.Job}, nil
 }

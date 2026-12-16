@@ -22,6 +22,7 @@ import (
 	"time"
 
 	"github.com/Autarquico/codeflock/internal/adapters/harness/claude"
+	"github.com/Autarquico/codeflock/internal/adapters/harness/codex"
 	"github.com/Autarquico/codeflock/internal/cli"
 	"github.com/Autarquico/codeflock/internal/domain"
 	"github.com/Autarquico/codeflock/internal/peer/discovery"
@@ -177,7 +178,10 @@ func newMoveNet(t *testing.T, steps []fakeharness.Step, names ...string) *moveNe
 		mp.localJobs = newLocalJobs("/cflk", overrides{
 			name: name, root: shortDir(t), share: t.TempDir(), sessions: ss, faults: mp.faults,
 			installed: func(string) bool { return mp.have },
-			agents:    map[string]runner.Agent{claude.ID: moveAgent{script: script, home: mp.home, peer: name, log: n.log, seq: seq, broken: &mp.broken}},
+			agents: map[string]runner.Agent{
+				claude.ID: moveAgent{script: script, home: mp.home, peer: name, log: n.log, seq: seq, broken: &mp.broken},
+				codex.ID:  moveAgent{script: script, home: mp.home, peer: name, log: n.log, seq: seq, broken: &mp.broken},
+			},
 			wrapper:   func(dir string) []string { return []string{"/usr/bin/env", asWrapper + "=" + dir, os.Args[0]} },
 			evaluator: func(dir string) []string { return []string{"/usr/bin/env", asEvaluator + "=" + dir, os.Args[0]} },
 			stopper:   runner.Stopper{Grace: 200 * time.Millisecond, KillWait: 2 * time.Second, Poll: 10 * time.Millisecond},

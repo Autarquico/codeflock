@@ -51,6 +51,9 @@ type Job struct {
 	BaseCommit string `json:"base_commit,omitempty"`
 	// LastEval is the last eval of the Job that ended on this peer.
 	LastEval *EvalNote `json:"last_eval,omitempty"`
+	// ForkedFrom is the Job this one is a fork of; it started from a snapshot
+	// of that Job's work, its BaseCommit.
+	ForkedFrom string `json:"forked_from,omitempty"`
 
 	// StoppingFrom is the state the Job was in when the Stop that is under way
 	// began, so that a retry of it knows what it was cutting short.

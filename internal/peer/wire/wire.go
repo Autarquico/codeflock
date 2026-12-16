@@ -100,6 +100,13 @@ const (
 	// timeout are the body, EvalOrder), and says how one went.
 	OpEval     Op = "eval"
 	OpEvalShow Op = "eval-show"
+	// The peer a fork went to undoes it: stops and cleans the Job if it is a
+	// fork, and drops what a fork that was not made left in its mirror of Repo.
+	OpForkAbort Op = "fork-abort"
+	// OpForkSession asks the owner of a Job for a fork with its conversation:
+	// it captures the work and the session and hands both to To as the transfer
+	// of a new Job, ForkID, of generation 1.
+	OpForkSession Op = "fork-session"
 )
 
 // Request is the header of what a peer asks. Fields an op does not use must be
@@ -134,13 +141,17 @@ type Request struct {
 	// MaxHistory, cannot keep.
 	Base      string `json:"base,omitempty"`
 	CreatedAt string `json:"created_at,omitempty"`
-	Force     bool   `json:"force,omitempty"`
+	// ForkedFrom is the Job a run, or the movement of a Job, is a fork of.
+	ForkedFrom string `json:"forked_from,omitempty"`
+	Force      bool   `json:"force,omitempty"`
 	// Finish identifies a `pull --finish` the owner has under way.
 	Finish string `json:"finish,omitempty"`
 	// Release is the release an upgrade installs (vX.Y.Z).
 	Release string `json:"release,omitempty"`
 	// Eval names an eval of the Job.
 	Eval string `json:"eval,omitempty"`
+	// ForkID is the id of the Job a fork-session makes.
+	ForkID string `json:"fork_id,omitempty"`
 	// Size is the length of the body that follows: the prompt of a run, the text
 	// of a send, the session archive of a prepare.
 	Size int64 `json:"size,omitempty"`
@@ -169,6 +180,10 @@ type shape struct {
 	release bool
 	// eval: the id of an eval is allowed (none is the last one).
 	eval bool
+	// fork: the Job a new one is a fork of is allowed.
+	fork bool
+	// forkID: the id of the Job a fork makes is required.
+	forkID bool
 }
 
 var shapes = map[Op]shape{
@@ -179,7 +194,7 @@ var shapes = map[Op]shape{
 	OpResume: {job: true, gen: true, force: true},
 	OpScreen: {job: true, gen: true},
 	OpSend:   {job: true, gen: true, body: true},
-	OpRun:    {job: true, run: true, repo: true, body: true},
+	OpRun:    {job: true, run: true, repo: true, body: true, fork: true},
 	OpMirror: {repo: true},
 
 	OpMove:      {job: true, gen: true, genRequired: true, to: true},
@@ -187,7 +202,7 @@ var shapes = map[Op]shape{
 	OpMoveAbort: {job: true, gen: true, genRequired: true},
 	OpPrepare: {
 		job: true, gen: true, genRequired: true, run: true, repo: true, body: true, archive: true,
-		transfer: true, history: true,
+		transfer: true, history: true, fork: true,
 	},
 	OpActivate:      {job: true, gen: true, genRequired: true, transfer: true},
 	OpAbortTransfer: {job: true, gen: true, genRequired: true, transfer: true},
@@ -196,10 +211,12 @@ var shapes = map[Op]shape{
 	OpFinishDone:  {job: true, gen: true, genRequired: true, finish: true, finishRequired: true},
 	OpFinishAbort: {job: true, gen: true, genRequired: true, finish: true, finishRequired: true},
 
-	OpUpgrade:  {release: true},
-	OpSnapshot: {job: true, gen: true, genRequired: true, to: true},
-	OpEval:     {job: true, gen: true, genRequired: true, body: true},
-	OpEvalShow: {job: true, gen: true, eval: true},
+	OpUpgrade:     {release: true},
+	OpSnapshot:    {job: true, gen: true, genRequired: true, to: true},
+	OpEval:        {job: true, gen: true, genRequired: true, body: true},
+	OpEvalShow:    {job: true, gen: true, eval: true},
+	OpForkAbort:   {job: true, repo: true},
+	OpForkSession: {job: true, gen: true, genRequired: true, to: true, transfer: true, forkID: true},
 }
 
 var (
@@ -242,6 +259,7 @@ func (r Request) checkPresent(keys map[string]bool) error {
 		"harness": sh.run, "commit": sh.run, "created_by": sh.run,
 		"to": sh.to, "transfer": sh.transfer, "history": sh.history, "force": sh.force, "finish": sh.finish,
 		"created_at": sh.history, "base": sh.history, "release": sh.release, "eval": sh.eval,
+		"fork_id": sh.forkID, "forked_from": sh.fork,
 	} {
 		if keys[key] && !allowed {
 			return protocolf("op %s: field %s is not allowed", r.Op, key)
@@ -333,6 +351,12 @@ func (r Request) validateTransfer(sh shape) error {
 		return protocolf("op %s cannot be forced", r.Op)
 	case r.Eval != "" && (!sh.eval || !evalPattern.MatchString(r.Eval)):
 		return protocolf("op %s: eval %q is not valid here", r.Op, r.Eval)
+	case r.ForkedFrom != "" && (!sh.fork || !job.ValidID(r.ForkedFrom)):
+		return protocolf("op %s: forked_from %q is not valid here", r.Op, r.ForkedFrom)
+	case sh.forkID != (r.ForkID != ""):
+		return protocolf("op %s: fork_id is %s", r.Op, requiredOrForbidden(sh.forkID))
+	case r.ForkID != "" && (!job.ValidID(r.ForkID) || r.ForkID == r.Job):
+		return protocolf("%q is not the id of a fork of %s", r.ForkID, r.Job)
 	}
 	for _, e := range r.History {
 		if e.Gen < 1 || !ValidName(e.Peer) || (e.Commit != "" && !ValidCommit(e.Commit)) || !ValidTime(e.At) {
@@ -475,6 +499,8 @@ type JobView struct {
 	LastEval       string `json:"last_eval,omitempty"`
 	LastEvalCommit string `json:"last_eval_commit,omitempty"`
 	LastEvalAt     string `json:"last_eval_at,omitempty"`
+	// ForkedFrom is the Job this one is a fork of.
+	ForkedFrom string `json:"forked_from,omitempty"`
 }
 
 // maxViewText bounds each text field of a view.
@@ -512,7 +538,7 @@ func (v JobView) Clamp() JobView {
 func (v JobView) Validate() error {
 	if !job.ValidID(v.ID) || !job.State(v.State).Valid() || v.Gen < 0 || v.MovedGen < 0 ||
 		!ValidTime(v.CreatedAt) || len(v.History) > MaxHistory || v.PR != "" ||
-		(v.Base != "" && !ValidCommit(v.Base)) ||
+		(v.Base != "" && !ValidCommit(v.Base)) || (v.ForkedFrom != "" && !job.ValidID(v.ForkedFrom)) ||
 		(v.LastEval != "" && !slices.Contains(evalStatuses, v.LastEval)) || (v.LastEvalCommit != "" && !ValidCommit(v.LastEvalCommit)) ||
 		!ValidTime(v.LastEvalAt) {
 		return protocolf("job view %q is not valid", v.ID)
@@ -710,6 +736,10 @@ func (r Response) Expect(req Request) error {
 		ok = r.Listing && r.Hello == nil && r.Job == nil && r.Mirror == "" && bare
 	case OpShow, OpStop, OpResume, OpSend, OpRun, OpMove, OpMoveRetry, OpMoveAbort, OpActivate, OpFinishDone, OpFinishAbort:
 		ok = r.Job != nil && r.Job.ID == req.Job && r.Hello == nil && !r.Listing && r.Mirror == "" && r.Size == 0 && bare
+	case OpForkSession:
+		ok = r.Job != nil && r.Job.ID == req.ForkID && r.Job.ForkedFrom == req.Job && r.Hello == nil && !r.Listing && r.Mirror == "" && r.Size == 0 && bare
+	case OpForkAbort:
+		ok = r.Hello == nil && r.Job == nil && !r.Listing && r.Mirror == "" && r.Size == 0 && bare
 	case OpScreen:
 		ok = r.Hello == nil && r.Job == nil && !r.Listing && r.Mirror == "" && bare
 	case OpMirror:

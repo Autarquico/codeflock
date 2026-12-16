@@ -25,6 +25,8 @@ type RunInput struct {
 	Commit    string
 	CreatedBy string
 	Prompt    string
+	// ForkedFrom is the Job the new one is a fork of.
+	ForkedFrom string
 }
 
 // MoveMode is which of the three movement commands a move op is.
@@ -50,16 +52,17 @@ type MoveInput struct {
 // PrepareInput is a movement to receive: the code is in the local mirror under
 // refs/cflk/<Job>/g<Gen> at Commit, and the session comes as the archive.
 type PrepareInput struct {
-	Job       string
-	Gen       int
-	Transfer  string
-	Harness   string
-	Repo      string
-	Commit    string
-	CreatedBy string
-	CreatedAt string
-	History   []wire.HistoryEntry
-	Base      string
+	Job        string
+	Gen        int
+	Transfer   string
+	Harness    string
+	Repo       string
+	Commit     string
+	CreatedBy  string
+	History    []wire.HistoryEntry
+	Base       string
+	CreatedAt  string
+	ForkedFrom string
 }
 
 // TransferInput names a movement the destination was told about.
@@ -92,6 +95,17 @@ type EvalInput struct {
 	Job   string
 	Gen   int
 	Order wire.EvalOrder
+}
+
+// ForkInput is a fork with its conversation the owner of Job is asked for: a
+// new Job, Fork, that To starts by the transfer Transfer.
+type ForkInput struct {
+	Job      string
+	Gen      int
+	Fork     string
+	Transfer string
+	To       string
+	ToNames  []string
 }
 
 // FinishNotice names a finish the owner has under way: the notice that its
@@ -134,6 +148,10 @@ type Local interface {
 	// Eval starts an eval of a Job; EvalShow says how one went, with the end of its log.
 	Eval(ctx context.Context, in EvalInput) (wire.Eval, error)
 	EvalShow(ctx context.Context, id, eval string) (wire.Eval, []byte, error)
+	// ForkAbort undoes a fork that came to this peer, or that it was sending, made or not.
+	ForkAbort(ctx context.Context, id, repo string) error
+	// ForkSession hands a fork of a Job, with its conversation, to To.
+	ForkSession(ctx context.Context, in ForkInput) (wire.JobView, error)
 	// FinishDone marks done the Job whose finish arrived; FinishAbort gives the finish up.
 	FinishDone(ctx context.Context, in FinishNotice) (wire.JobView, error)
 	FinishAbort(ctx context.Context, in FinishNotice) (wire.JobView, error)
@@ -237,7 +255,7 @@ func (s Server) dispatch(ctx context.Context, req wire.Request, body []byte) (wi
 		return wire.Response{}, []byte(screen), err
 	case wire.OpRun:
 		return one(s.Local.RunFromMirror(ctx, RunInput{
-			Job: req.Job, Harness: req.Harness, Repo: req.Repo, Commit: req.Commit, CreatedBy: req.CreatedBy, Prompt: string(body),
+			Job: req.Job, Harness: req.Harness, Repo: req.Repo, Commit: req.Commit, CreatedBy: req.CreatedBy, Prompt: string(body), ForkedFrom: req.ForkedFrom,
 		}))
 	case wire.OpMirror:
 		path, err := s.Local.Mirror(ctx, req.Repo)
@@ -251,7 +269,7 @@ func (s Server) dispatch(ctx context.Context, req wire.Request, body []byte) (wi
 	case wire.OpPrepare:
 		t, err := s.Local.Prepare(ctx, PrepareInput{
 			Job: req.Job, Gen: req.Gen, Transfer: req.Transfer, Harness: req.Harness, Repo: req.Repo,
-			Commit: req.Commit, CreatedBy: req.CreatedBy, CreatedAt: req.CreatedAt, History: req.History, Base: req.Base,
+			Commit: req.Commit, CreatedBy: req.CreatedBy, CreatedAt: req.CreatedAt, History: req.History, Base: req.Base, ForkedFrom: req.ForkedFrom,
 		}, body)
 		return wire.Response{Transfer: &t}, nil, err
 	case wire.OpActivate:
@@ -276,6 +294,10 @@ func (s Server) dispatch(ctx context.Context, req wire.Request, body []byte) (wi
 	case wire.OpEvalShow:
 		e, tail, err := s.Local.EvalShow(ctx, req.Job, req.Eval)
 		return wire.Response{Eval: &e}, tail, err
+	case wire.OpForkAbort:
+		return wire.Response{}, nil, s.Local.ForkAbort(ctx, req.Job, req.Repo)
+	case wire.OpForkSession:
+		return one(s.Local.ForkSession(ctx, ForkInput{Job: req.Job, Gen: req.Gen, Fork: req.ForkID, Transfer: req.Transfer, To: req.To, ToNames: req.ToNames}))
 	case wire.OpSnapshot:
 		snap, err := s.Local.Snapshot(ctx, SnapshotInput{Job: req.Job, Gen: req.Gen, To: req.To, ToNames: req.ToNames})
 		return wire.Response{Snapshot: &snap}, nil, err

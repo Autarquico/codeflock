@@ -53,6 +53,7 @@ On the wire the tools are named with an underscore.
 | `jobs_diff` | `cflk diff`, the patch cut to 64 KiB | yes |
 | `jobs_eval_get` | `cflk eval --show` | yes |
 | `jobs_eval` | `cflk eval`, without waiting | no |
+| `jobs_fork` | `cflk fork`, with `retry`, `abort` | no |
 | `jobs_pull` | `cflk pull`, with `--finish`, `--push`, `--pr`, `--abort` (merging is only on a terminal) | no |
 
 In the `read` profile the tools that change something do not exist. `jobs_attach` opens the Job in a new window of the terminal the server runs in (tmux, iTerm2 or Terminal.app) and, with `read`, always read-only, even if the model asks otherwise. If no window can be opened, it fails with the command to run by hand.

@@ -379,3 +379,63 @@ func TestAViewSaysItsLastEvalWithinBounds(t *testing.T) {
 		}
 	}
 }
+
+func TestOnlyARunOrAMovementSaysWhatItIsAForkOf(t *testing.T) {
+	run := Request{Op: OpRun, Job: "job-aaaaaaaaaa", Harness: "codex", Repo: "github.com/o/r", Commit: strings.Repeat("a", 40), CreatedBy: "laptop", ForkedFrom: "job-bbbbbbbbbb", Size: 1}
+	if err := run.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	bad := run
+	bad.ForkedFrom = "../x"
+	if bad.Validate() == nil {
+		t.Error("a fork of something that is not a Job")
+	}
+	if (Request{Op: OpStop, Job: "job-aaaaaaaaaa", ForkedFrom: "job-bbbbbbbbbb"}).Validate() == nil {
+		t.Error("a stop that is a fork")
+	}
+	if (JobView{ID: "job-aaaaaaaaaa", State: "running", ForkedFrom: "nope"}).Validate() == nil {
+		t.Error("a view forked from what is not a Job")
+	}
+}
+
+func TestAForkAbortNamesTheJobAndItsRepository(t *testing.T) {
+	req := Request{Op: OpForkAbort, Job: "job-aaaaaaaaaa", Repo: "github.com/o/r"}
+	if err := req.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	if (Request{Op: OpForkAbort, Job: "job-aaaaaaaaaa"}).Validate() == nil {
+		t.Error("a fork abort without its repository")
+	}
+	if (Response{}).Expect(req) != nil {
+		t.Error("the bare answer was refused")
+	}
+	if (Response{Job: &JobView{ID: "job-aaaaaaaaaa", State: "running"}}).Expect(req) == nil {
+		t.Error("a Job answered a fork abort")
+	}
+}
+
+func TestAForkSessionNamesTheForkAndItsTransfer(t *testing.T) {
+	ok := Request{Op: OpForkSession, Job: "job-aaaaaaaaaa", Gen: 1, To: "laptop", Transfer: "abcdefghijklmnop", ForkID: "job-bbbbbbbbbb"}
+	if err := ok.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	for name, r := range map[string]Request{
+		"no fork id":     {Op: OpForkSession, Job: "job-aaaaaaaaaa", Gen: 1, To: "laptop", Transfer: ok.Transfer},
+		"itself":         {Op: OpForkSession, Job: "job-aaaaaaaaaa", Gen: 1, To: "laptop", Transfer: ok.Transfer, ForkID: "job-aaaaaaaaaa"},
+		"no transfer":    {Op: OpForkSession, Job: "job-aaaaaaaaaa", Gen: 1, To: "laptop", ForkID: ok.ForkID},
+		"no gen":         {Op: OpForkSession, Job: "job-aaaaaaaaaa", To: "laptop", Transfer: ok.Transfer, ForkID: ok.ForkID},
+		"fork id on run": {Op: OpShow, Job: "job-aaaaaaaaaa", ForkID: ok.ForkID},
+	} {
+		if r.Validate() == nil {
+			t.Errorf("%s was taken", name)
+		}
+	}
+	good := Response{Job: &JobView{ID: ok.ForkID, State: "running", ForkedFrom: ok.Job}}
+	if err := good.Expect(ok); err != nil {
+		t.Error(err)
+	}
+	other := Response{Job: &JobView{ID: ok.ForkID, State: "running"}}
+	if other.Expect(ok) == nil {
+		t.Error("a Job that is not the fork of the Job asked was taken")
+	}
+}
