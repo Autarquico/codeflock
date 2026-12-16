@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"os/exec"
 	"path/filepath"
 
 	"github.com/Autarquico/codeflock/internal/cli"
@@ -34,13 +33,13 @@ func (s peerService) Hello(ctx context.Context) (wire.Hello, error) {
 	if err != nil {
 		return wire.Hello{}, err
 	}
-	installed := []string{}
+	ready := []string{}
 	for _, name := range []string{"claude", "codex"} {
-		if _, err := exec.LookPath(name); err == nil && loginProblemCtx(ctx, name) == "" {
-			installed = append(installed, name)
+		if p.installed(name) && p.login(ctx, name) == "" {
+			ready = append(ready, name)
 		}
 	}
-	return wire.Hello{Name: p.name, Version: remote.Version, Harnesses: installed, Jobs: len(jobs)}, nil
+	return wire.Hello{Name: p.name, Version: remote.Version, Harnesses: ready, Jobs: len(jobs)}, nil
 }
 
 func (s peerService) List(ctx context.Context) ([]wire.JobView, error) {
@@ -201,7 +200,7 @@ func (s peerService) RunFromMirror(ctx context.Context, in server.RunInput) (wir
 	if v, found, err := p.launchedJob(ctx, mirror, harnessID, in); found || err != nil {
 		return v, err
 	}
-	if err := refuseWithoutLogin(in.Harness); err != nil {
+	if err := p.refuseWithoutLogin(ctx, in.Harness); err != nil {
 		return wire.JobView{}, err
 	}
 	v, err := p.startFromMirror(ctx, mirror, harnessID, in)

@@ -62,8 +62,10 @@ type peer struct {
 	root     string
 	host     harness.Host
 	sessions *sessions.Local
-	// installed says whether a harness (its binary) is on this machine.
+	// installed says whether a harness (its binary) is on this machine, and
+	// login why it cannot authenticate here ("" if it can).
 	installed func(name string) bool
+	login     func(ctx context.Context, harness string) string
 	// faults is where a test makes a movement fail; nil in production.
 	faults faults
 }
@@ -81,10 +83,12 @@ type overrides struct {
 	evaluator func(evalDir string) []string
 	// config is the config file shares() reads (the one of the user if empty).
 	config string
-	// sessions, installed, faults and stopper stand in for the conversations of the
-	// machine, its harness binaries, the failures of a movement and the end of a process group.
+	// sessions, installed, login, faults and stopper stand in for the conversations of the
+	// machine, its harness binaries and their logins, the failures of a movement and the end of a
+	// process group.
 	sessions  *sessions.Local
 	installed func(string) bool
+	login     func(ctx context.Context, harness string) string
 	faults    faults
 	stopper   runner.Stopper
 	// upgrade stands in for installing a release over this binary.
@@ -139,6 +143,10 @@ func openPeer(exe string, over overrides) (*peer, error) {
 	if installed == nil {
 		installed = func(name string) bool { _, err := exec.LookPath(name); return err == nil }
 	}
+	login := over.login
+	if login == nil {
+		login = loginProblemCtx
+	}
 	return &peer{
 		name:    cmp.Or(over.name, config.MachineName(hostname, "this machine")),
 		mirrors: filepath.Join(share, "repos"),
@@ -154,6 +162,7 @@ func openPeer(exe string, over overrides) (*peer, error) {
 			Stopper:   over.stopper,
 		}),
 		root: root, host: host, sessions: cmp.Or(over.sessions, sessions.New()), installed: installed, faults: over.faults,
+		login: login,
 	}, nil
 }
 

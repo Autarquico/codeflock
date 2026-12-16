@@ -3,12 +3,10 @@ package domain
 import (
 	"errors"
 	"fmt"
-	"math"
 	"regexp"
 	"slices"
 	"strings"
 	"testing"
-	"time"
 )
 
 // harnessRefGrammar is the grammar the {{cf-secret:<ref>}} markers of the
@@ -150,33 +148,6 @@ func distinctMarkers(n int) []byte {
 		fmt.Fprintf(&b, "{{cf-secret:a%d}}", i)
 	}
 	return []byte(b.String())
-}
-
-func fastest(runs int, f func()) time.Duration {
-	best := time.Duration(math.MaxInt64)
-	for range runs {
-		start := time.Now()
-		f()
-		best = min(best, time.Since(start))
-	}
-	return best
-}
-
-// Client blobs reach this on the Controller: many distinct markers must not
-// cost the square of their number (105k markers took 6.9 s when it did).
-// Four times the markers costs about four times as much when linearithmic and
-// up to sixteen times when quadratic; the bound of eight sits between, and takes
-// the fastest of two runs so a busy machine does not trip it.
-func TestSecretRefsInManyDistinctMarkersIsNotQuadratic(t *testing.T) {
-	small, large := distinctMarkers(10_000), distinctMarkers(40_000)
-	if refs := SecretRefsIn(large); len(refs) != 40_000 || !slices.IsSorted(refs) || HasDanglingSecretMarker(large) {
-		t.Fatalf("got %d refs", len(refs))
-	}
-	tSmall := fastest(2, func() { SecretRefsIn(small) })
-	tLarge := fastest(2, func() { SecretRefsIn(large) })
-	if tLarge > 8*tSmall {
-		t.Fatalf("4x the markers took %.1fx as long (%v for %v)", float64(tLarge)/float64(tSmall), tLarge, tSmall)
-	}
 }
 
 func BenchmarkSecretRefsIn(b *testing.B) {

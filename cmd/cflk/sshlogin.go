@@ -132,8 +132,8 @@ func keychainProblem() string {
 func overSSH() bool { return os.Getenv("SSH_CONNECTION") != "" }
 
 // refuseWithoutLogin is the error for starting a harness here that cannot log in.
-func refuseWithoutLogin(harness string) error {
-	if problem := loginProblem(harness); problem != "" {
+func (p *peer) refuseWithoutLogin(ctx context.Context, harness string) error {
+	if problem := p.login(ctx, harness); problem != "" {
 		return domain.NewError(domain.CodeHarnessUnavailable, fmt.Sprintf("peer %s: %s", hostname(), problem), nil)
 	}
 	return nil
