@@ -376,6 +376,9 @@ type JobView struct {
 	// it since; History is in show, not in a listing.
 	CreatedAt string               `json:"created_at,omitempty"`
 	History   []domain.HistoryStep `json:"history,omitempty"`
+	// PR is the pull request this peer opened for the user: a view that a peer
+	// sends with it is refused, so that only this peer's gh names it.
+	PR string `json:"pr,omitempty"`
 }
 
 // maxViewText bounds each text field of a view.
@@ -411,7 +414,7 @@ func (v JobView) Clamp() JobView {
 // Validate refuses a view whose identity fields a peer could use to mislead,
 // or whose text is longer than the bound: the rest is text that is only ever printed.
 func (v JobView) Validate() error {
-	if !job.ValidID(v.ID) || !job.State(v.State).Valid() || v.Gen < 0 || v.MovedGen < 0 || !ValidTime(v.CreatedAt) || len(v.History) > MaxHistory {
+	if !job.ValidID(v.ID) || !job.State(v.State).Valid() || v.Gen < 0 || v.MovedGen < 0 || !ValidTime(v.CreatedAt) || len(v.History) > MaxHistory || v.PR != "" {
 		return protocolf("job view %q is not valid", v.ID)
 	}
 	for _, s := range v.History {

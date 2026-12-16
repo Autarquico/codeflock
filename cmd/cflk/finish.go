@@ -239,70 +239,83 @@ func (f *fleet) Pull(ctx context.Context, req cli.PullRequest) (cli.JobView, err
 		}
 	}
 	if req.Finish {
-		return f.finish(ctx, o, me, names, req.Push)
+		v, fin, err := f.finish(ctx, o, me, names, req.Push || req.PR != nil)
+		if err != nil || req.PR == nil {
+			return v, err
+		}
+		v.PR, err = publish(ctx, fin, *req.PR)
+		return v, err
 	}
 	return f.move(ctx, cli.MoveRequest{ID: req.ID, To: me}, names)
 }
 
 // finish asks the owner for the finish and brings its commit to the repository of
 // the current directory as the branch cflk/<id>.
-func (f *fleet) finish(ctx context.Context, o owner, self string, names []string, push bool) (cli.JobView, error) {
+func (f *fleet) finish(ctx context.Context, o owner, self string, names []string, push bool) (cli.JobView, finished, error) {
+	v, fin, err := f.finishOnce(ctx, o, self, names, push)
+	fin.view = v
+	return v, fin, err
+}
+
+func (f *fleet) finishOnce(ctx context.Context, o owner, self string, names []string, push bool) (cli.JobView, finished, error) {
 	src, err := sourceOf(ctx, "")
 	if err != nil {
-		return cli.JobView{}, err
+		return cli.JobView{}, finished{}, err
 	}
 	if src.repo != o.view.Repo {
-		return cli.JobView{}, invalid("job %s is of %s and this directory is of %s: run `cflk pull --finish` in a clone of the Job's repository", o.view.ID, o.view.Repo, src.repo)
+		return cli.JobView{}, finished{}, invalid("job %s is of %s and this directory is of %s: run `cflk pull --finish` in a clone of the Job's repository", o.view.ID, o.view.Repo, src.repo)
 	}
 	p, err := f.local.open()
 	if err != nil {
-		return cli.JobView{}, err
+		return cli.JobView{}, finished{}, err
 	}
 	var info wire.Finish
 	var from string // where the commit is: the mirror of this peer, or the worktree of a Job that is here
 	if o.peer == nil {
 		if info, err = f.local.finish(ctx, server.FinishInput{Job: o.view.ID, Gen: o.view.Gen}); err != nil {
-			return cli.JobView{}, finishStuck(o.view.ID, err)
+			return cli.JobView{}, finished{}, finishStuck(o.view.ID, err)
 		}
 		from = p.store.WorktreeDir(o.view.ID, o.view.Gen)
 	} else {
 		resp, _, err := f.callWith(ctx, o, wire.Request{Op: wire.OpFinish, To: self, ToNames: names}, nil)
 		if err != nil {
-			return cli.JobView{}, finishStuck(o.view.ID, err)
+			return cli.JobView{}, finished{}, finishStuck(o.view.ID, err)
 		}
 		info, from = *resp.Finish, p.mirrorDir(o.view.Repo)
 	}
 	branch := "cflk/" + o.view.ID
+	fin := finished{dir: src.dir, repo: src.repo, branch: branch, commit: info.Commit}
 	if o.view.State == string(job.Done) {
-		return finishedAlready(ctx, src.dir, o.view, branch, info.Commit, push)
+		v, err := finishedAlready(ctx, src.dir, o.view, branch, info.Commit, push)
+		return v, fin, err
 	}
 	if err := p.releaseBranch(ctx, src.dir, o.view.ID, branch); err != nil {
-		return cli.JobView{}, finishStuck(o.view.ID, err)
+		return cli.JobView{}, finished{}, finishStuck(o.view.ID, err)
 	}
 	if err := fetchBranch(ctx, src.dir, from, o.view.ID, o.view.Gen+1, info.Commit, branch); err != nil {
-		return cli.JobView{}, finishStuck(o.view.ID, err)
+		return cli.JobView{}, finished{}, finishStuck(o.view.ID, err)
 	}
 	if err := p.fault(pointFetched); err != nil {
-		return cli.JobView{}, err
+		return cli.JobView{}, finished{}, err
 	}
 	if push {
 		if err := pushBranch(ctx, src.dir, branch); err != nil {
-			return cli.JobView{}, finishStuck(o.view.ID, err)
+			return cli.JobView{}, finished{}, finishStuck(o.view.ID, err)
 		}
 	}
 	notice := server.FinishNotice{Job: o.view.ID, Gen: o.view.Gen, Finish: info.ID}
 	if o.peer == nil {
 		v, err := f.local.finishDone(ctx, notice)
 		if err != nil {
-			return v, mapErr(err)
+			return v, fin, mapErr(err)
 		}
-		return v, dropSealRef(ctx, src.dir, o.view.ID, o.view.Gen+1)
+		return v, fin, dropSealRef(ctx, src.dir, o.view.ID, o.view.Gen+1)
 	}
 	resp, _, err := f.callWith(ctx, o, wire.Request{Op: wire.OpFinishDone, Finish: info.ID}, nil)
 	if err != nil {
-		return cli.JobView{}, finishStuck(o.view.ID, fmt.Errorf("the branch %s is here, but %s did not confirm it: %w", branch, o.peer.Name, err))
+		return cli.JobView{}, fin, finishStuck(o.view.ID, fmt.Errorf("the branch %s is here, but %s did not confirm it: %w", branch, o.peer.Name, err))
 	}
-	return cli.JobView(*resp.Job), dropSealRef(ctx, src.dir, o.view.ID, o.view.Gen+1)
+	return cli.JobView(*resp.Job), fin, dropSealRef(ctx, src.dir, o.view.ID, o.view.Gen+1)
 }
 
 // abortFinish asks the owner to leave `finishing`. It only counts when the owner answers.

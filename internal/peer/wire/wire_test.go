@@ -282,3 +282,10 @@ func TestTheOrdersOfAFinishCarryOnlyWhatTheyNeedAndTheAnswerIsTheOneAsked(t *tes
 		t.Error("two results were accepted")
 	}
 }
+
+func TestAViewThatNamesAPullRequestIsRefused(t *testing.T) {
+	v := JobView{ID: "job-aaaaaaaaaa", State: "done", PR: "https://evil.example/\x1b[2J"}
+	if err := v.Validate(); err == nil {
+		t.Error("a peer named a pull request")
+	}
+}

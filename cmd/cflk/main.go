@@ -36,15 +36,16 @@ func run() int {
 		return code
 	}
 	return cli.ExecuteWith(cli.Options{
-		Doctor:     checkWithPeers(jobs),
-		Jobs:       jobs,
-		Commands:   []*cobra.Command{newMCPCommand(jobs), newTUICommand(), newNotifyCommand()},
-		Wrapper:    runWrapper,
-		Notify:     codexNotify,
-		Hook:       hookWaiting,
-		Notice:     runNotice,
-		PeerServe:  local.servePeer,
-		PeerAttach: local.attachPeer,
+		Doctor:      checkWithPeers(jobs),
+		Jobs:        jobs,
+		Commands:    []*cobra.Command{newMCPCommand(jobs), newTUICommand(), newNotifyCommand()},
+		Wrapper:     runWrapper,
+		Notify:      codexNotify,
+		Hook:        hookWaiting,
+		Notice:      runNotice,
+		PeerServe:   local.servePeer,
+		PeerAttach:  local.attachPeer,
+		Interactive: func() bool { return isTerminal(os.Stdin) && isTerminal(os.Stderr) },
 	})
 }
 

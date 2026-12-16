@@ -17,9 +17,9 @@ Desde la 0.5 Code Flock es una red de peers iguales sobre Tailscale, ssh, tmux y
 
 ## v0.7 — experimentos sin Controller
 
-- `cflk fork` y `cflk diff` ([fork-compare](specs/fork-compare.md)).
-- `cflk eval` en el worktree del Job ([evaluators](specs/evaluators.md)).
-- `pull --finish --pr`/`--merge` ([promote](specs/promote.md)).
+- Snapshot de un Job vivo, `cflk fork` (con o sin la conversación, a otro peer o harness) y `cflk diff` ([fork-compare](specs/fork-compare.md)).
+- `cflk eval` sobre un snapshot, en un worktree aparte del peer dueño, y `pull --finish --eval` ([evaluators](specs/evaluators.md)).
+- `pull --finish --pr`/`--merge` con `gh` en el checkout del usuario ([promote](specs/promote.md)).
 
 ## v0.8 — visibilidad
 

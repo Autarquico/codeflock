@@ -44,6 +44,7 @@ const (
 	CodePeerUnreachable Code = "CF_PEER_UNREACHABLE"  // could not be reached: offline, no ssh, no cflk
 	CodePeerNoAnswer    Code = "CF_PEER_NO_ANSWER"    // was reached and did not answer in time
 	CodeNoCandidatePeer Code = "CF_NO_CANDIDATE_PEER" // no reachable peer can take the Job
+	CodeGHUnavailable   Code = "CF_GH_UNAVAILABLE"    // gh is missing or failed: the branch is pushed, the PR is not done
 	CodeInvalidRequest  Code = "CF_INVALID_REQUEST"
 	CodeInternal        Code = "CF_INTERNAL"
 )

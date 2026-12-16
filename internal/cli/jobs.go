@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"bufio"
 	"context"
 	"fmt"
 	"io"
@@ -38,6 +39,8 @@ type JobView struct {
 	// peers that held it, each since when; both are empty in a Job of 0.5.
 	CreatedAt string               `json:"created_at,omitempty"`
 	History   []domain.HistoryStep `json:"history,omitempty"`
+	// PR is the pull request a `pull --finish --pr` opened or found.
+	PR string `json:"pr,omitempty"`
 }
 
 // UnreachablePeer is a peer that did not answer a listing, and why.
@@ -88,6 +91,20 @@ type PullRequest struct {
 	// the current directory; Push also publishes the branch to origin. Abort gives
 	// a finish that was left unconfirmed (finishing) up.
 	Finish, Push, Abort bool
+	// PR, with Finish, also opens the pull request of the branch (and pushes it).
+	PR *PROptions
+}
+
+// PROptions is the pull request of a finish: its title (the branch when empty),
+// whether it is a draft, and whether to merge it, how (squash, merge or rebase)
+// and without waiting for its checks (Now). The merge is always bound to the
+// commit the finish sealed.
+type PROptions struct {
+	Title    string
+	Draft    bool
+	Merge    bool
+	Strategy string
+	Now      bool
 }
 
 // PeerView is a peer as `cflk peers` shows it.
@@ -335,13 +352,22 @@ func newJobCmds(opts Options) []*cobra.Command {
 			req.Finish, _ = f.GetBool("finish")
 			req.Push, _ = f.GetBool("push")
 			req.Abort, _ = f.GetBool("abort")
+			pr, err := prOptions(cmd, opts, req.ID)
+			if err != nil {
+				return err
+			}
+			req.PR = pr
+			publishing := req.Push || req.PR != nil
 			switch {
-			case (req.Push || req.Abort) && !req.Finish:
-				return domain.NewError(domain.CodeInvalidRequest, "--push and --abort go with --finish", nil)
-			case req.Push && req.Abort:
-				return domain.NewError(domain.CodeInvalidRequest, "--push and --abort are alternatives", nil)
+			case (publishing || req.Abort) && !req.Finish:
+				return domain.NewError(domain.CodeInvalidRequest, "--push, --pr, --merge and --abort go with --finish", nil)
+			case publishing && req.Abort:
+				return domain.NewError(domain.CodeInvalidRequest, "--abort gives a finish up: it does not push", nil)
 			}
 			v, err := jobs.Pull(cmd.Context(), req)
+			if v.PR != "" {
+				fmt.Fprintf(cmd.ErrOrStderr(), "the pull request is %s\n", v.PR)
+			}
 			if err != nil {
 				return err
 			}
@@ -353,6 +379,12 @@ func newJobCmds(opts Options) []*cobra.Command {
 	pull.Flags().Bool("finish", false, "stop the Job where it is, bring its branch here and mark it done")
 	pull.Flags().Bool("push", false, "with --finish, also push the branch to origin")
 	pull.Flags().Bool("abort", false, "with --finish, give up a finish that was left unconfirmed: the Job goes back to stopped")
+	pull.Flags().Bool("pr", false, "with --finish, push the branch and open its pull request with gh (or find the open one)")
+	pull.Flags().String("title", "", "with --pr, the title of the pull request (the branch if not given)")
+	pull.Flags().Bool("draft", false, "with --pr, open it as a draft")
+	pull.Flags().Bool("merge", false, "with --finish, also merge the pull request once its checks pass, bound to the sealed commit; asks first, on a terminal only")
+	pull.Flags().String("strategy", "squash", "with --merge: squash, merge or rebase")
+	pull.Flags().Bool("now", false, "with --merge, merge without waiting for the checks (auto-merge off)")
 
 	clean := jobCmd(opts, "clean JOB", "Delete what is left on this peer of a moved, done or stopped Job (worktrees, trust, mirror refs)", cobra.ExactArgs(1),
 		func(cmd *cobra.Command, jobs Jobs, args []string) error {
@@ -595,4 +627,49 @@ func newPeerCmd(opts Options) *cobra.Command {
 	}
 	peer.AddCommand(attach)
 	return peer
+}
+
+// prOptions reads the pull request flags of `cflk pull`: nil without --pr or
+// --merge. A merge is asked for on the terminal before anything is done.
+func prOptions(cmd *cobra.Command, opts Options, id string) (*PROptions, error) {
+	f := cmd.Flags()
+	pr, _ := f.GetBool("pr")
+	o := PROptions{}
+	o.Merge, _ = f.GetBool("merge")
+	o.Title, _ = f.GetString("title")
+	o.Draft, _ = f.GetBool("draft")
+	o.Strategy, _ = f.GetString("strategy")
+	o.Now, _ = f.GetBool("now")
+	if !pr && !o.Merge {
+		if f.Changed("title") || o.Draft || f.Changed("strategy") || o.Now {
+			return nil, domain.NewError(domain.CodeInvalidRequest, "--title, --draft, --strategy and --now go with --pr or --merge", nil)
+		}
+		return nil, nil
+	}
+	if !o.Merge && (f.Changed("strategy") || o.Now) {
+		return nil, domain.NewError(domain.CodeInvalidRequest, "--strategy and --now go with --merge", nil)
+	}
+	if o.Merge && o.Draft {
+		return nil, domain.NewError(domain.CodeInvalidRequest, "a draft cannot be merged: --draft goes with --pr", nil)
+	}
+	switch o.Strategy {
+	case "squash", "merge", "rebase":
+	default:
+		return nil, domain.NewError(domain.CodeInvalidRequest, "--strategy is squash, merge or rebase", nil)
+	}
+	if o.Merge {
+		if opts.Interactive == nil || !opts.Interactive() {
+			return nil, domain.NewError(domain.CodeConfirmationRequired, "--merge asks first, on a terminal: run it there", nil)
+		}
+		when := "once its checks pass"
+		if o.Now {
+			when = "now, without waiting for its checks"
+		}
+		fmt.Fprintf(cmd.ErrOrStderr(), "this stops job %s, pushes cflk/%s to origin, opens its pull request (or takes the open one) and merges it (%s) into its base %s.\nType merge to go on: ", id, id, o.Strategy, when)
+		answer, _ := bufio.NewReader(cmd.InOrStdin()).ReadString('\n')
+		if strings.TrimSpace(answer) != "merge" {
+			return nil, domain.NewError(domain.CodeConfirmationRequired, "nothing was done: the merge was not confirmed", nil)
+		}
+	}
+	return &o, nil
 }

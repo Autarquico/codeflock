@@ -66,6 +66,9 @@ func (f *fakeJobs) Move(_ context.Context, r MoveRequest) (JobView, error) {
 
 func (f *fakeJobs) Pull(_ context.Context, r PullRequest) (JobView, error) {
 	f.called = append(f.called, fmt.Sprintf("pull %s finish=%v push=%v abort=%v", r.ID, r.Finish, r.Push, r.Abort))
+	if r.PR != nil {
+		f.called = append(f.called, fmt.Sprintf("pr %+v", *r.PR))
+	}
 	return JobView{ID: r.ID, Branch: "cflk/" + r.ID, State: "done"}, f.err
 }
 
@@ -302,5 +305,38 @@ func TestAnUpgradeSaysWhatToDoNextOnlyWhenItUpgraded(t *testing.T) {
 	_, dry, _ := runWith(Options{Jobs: &fakeJobs{}}, "peers", "upgrade", "mini", "--version", "v0.6.1", "--dry-run")
 	if !strings.Contains(done, "cflk doctor") || !strings.Contains(done, "cflk mcp install") || strings.Contains(dry, "cflk doctor") {
 		t.Errorf("upgrade said %q, dry run said %q", done, dry)
+	}
+}
+
+func TestPullPROptionsGoWithFinishAndAMergeIsAskedOnATerminal(t *testing.T) {
+	for _, args := range [][]string{
+		{"pull", "--pr", "job-aaaaaaaaaa"},
+		{"pull", "--finish", "--title", "x", "job-aaaaaaaaaa"},
+		{"pull", "--finish", "--pr", "--now", "job-aaaaaaaaaa"},
+		{"pull", "--finish", "--merge", "--strategy", "octopus", "job-aaaaaaaaaa"},
+		{"pull", "--finish", "--pr", "--abort", "job-aaaaaaaaaa"},
+	} {
+		f := &fakeJobs{}
+		if code, _, _ := runWith(Options{Jobs: f, Interactive: func() bool { return true }}, args...); code == 0 || len(f.called) != 0 {
+			t.Errorf("%v: exit %d, called %v", args, code, f.called)
+		}
+	}
+	f := &fakeJobs{}
+	code, _, errOut := runWith(Options{Jobs: f}, "pull", "--finish", "--pr", "--title", "--leading dash", "--draft", "job-aaaaaaaaaa")
+	if code != 0 || len(f.called) != 2 || f.called[1] != "pr {Title:--leading dash Draft:true Merge:false Strategy:squash Now:false}" {
+		t.Errorf("--pr: exit %d, called %v, stderr %q", code, f.called, errOut)
+	}
+	// Without a terminal, or without typing merge, nothing is done.
+	f = &fakeJobs{}
+	if code, _, errOut := runWith(Options{Jobs: f}, "pull", "--finish", "--merge", "job-aaaaaaaaaa"); code == 0 || len(f.called) != 0 || !strings.Contains(errOut, "terminal") {
+		t.Errorf("no terminal: exit %d, called %v, stderr %q", code, f.called, errOut)
+	}
+	for answer, want := range map[string]int{"no\n": 0, "merge\n": 2} {
+		f = &fakeJobs{}
+		var out, errOut bytes.Buffer
+		RunContextWith(t.Context(), Options{Jobs: f, Interactive: func() bool { return true }}, []string{"pull", "--finish", "--merge", "--strategy", "rebase", "job-aaaaaaaaaa"}, strings.NewReader(answer), &out, &errOut)
+		if len(f.called) != want || (want == 2 && f.called[1] != "pr {Title: Draft:false Merge:true Strategy:rebase Now:false}") {
+			t.Errorf("answer %q: called %v, stderr %q", answer, f.called, errOut.String())
+		}
 	}
 }
