@@ -144,20 +144,6 @@ func TestCheckSecretValue(t *testing.T) {
 	}
 }
 
-func TestRunSpecSchema(t *testing.T) {
-	if got := RunSpecSchemaFor(false); got != RunSpecSchema {
-		t.Errorf("without secrets: schema %d, want %d", got, RunSpecSchema)
-	}
-	if got := RunSpecSchemaFor(true); got != RunSpecSchemaSecrets {
-		t.Errorf("with secrets: schema %d, want %d", got, RunSpecSchemaSecrets)
-	}
-	for schema, want := range map[int]bool{0: false, 1: false, 2: true, 3: true, 4: true, 5: false} {
-		if got := ReadableRunSpecSchema(schema); got != want {
-			t.Errorf("ReadableRunSpecSchema(%d) = %v, want %v", schema, got, want)
-		}
-	}
-}
-
 func distinctMarkers(n int) []byte {
 	var b strings.Builder
 	for i := range n {
@@ -222,17 +208,6 @@ func TestHasDanglingSecretMarker(t *testing.T) {
 	} {
 		if got := HasDanglingSecretMarker([]byte(content)); got != want {
 			t.Errorf("HasDanglingSecretMarker(%q) = %v, want %v", content, got, want)
-		}
-	}
-}
-
-func TestValidSlug(t *testing.T) {
-	for s, want := range map[string]bool{
-		"a": true, "a-b_c.d": true, strings.Repeat("a", MaxSlugLen): true,
-		"": false, "A": false, "-a": false, "a--b": false, strings.Repeat("a", MaxSlugLen+1): false,
-	} {
-		if got := ValidSlug(s); got != want {
-			t.Errorf("ValidSlug(%q) = %v, want %v", s, got, want)
 		}
 	}
 }

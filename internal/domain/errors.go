@@ -116,9 +116,3 @@ func ExitCode(code Code) int {
 	}
 	return exitCodeUnclassified
 }
-
-func invalidTransition(machine, from, event string) *Error {
-	return NewError(CodeInvalidTransition,
-		fmt.Sprintf("%s: event %q is not valid in state %q", machine, event, from),
-		map[string]any{"machine": machine, "state": from, "event": event})
-}
