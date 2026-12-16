@@ -298,6 +298,7 @@ func (l *localJobs) activate(ctx context.Context, in server.TransferInput) (wire
 			cur, err := p.runner.Reconcile(ctx, in.Job)
 			return wire.JobView(view(cur, "")), mapErr(err)
 		}
+		// The probe without the cancel of the request, as in refuseWithoutLogin.
 		if problem := p.login(context.WithoutCancel(ctx), j.Harness); problem != "" {
 			return wire.JobView(view(j, problem)), nil
 		}

@@ -29,8 +29,9 @@ test-race:
 test-integration:
 	CGO_ENABLED=1 go test -race -tags integration -count=1 -timeout 15m ./...
 
-# Tests that compare wall-clock times, alone and without -race: inside the parallel suite a busy
-# machine trips them.
+# The tests that compare wall-clock times (build tag timing, files *_timing_test.go), alone and
+# without -race: inside the parallel suite a busy machine trips them. A new one goes in a
+# *_timing_test.go and in the -run and packages below.
 test-timing:
 	go test -tags timing -count=1 -run 'NotQuadratic' ./internal/domain
 
