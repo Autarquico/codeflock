@@ -67,24 +67,25 @@ func harnessQuotaText(h HarnessQuota, now time.Time) string {
 	return fmt.Sprintf("%s unknown (%s)", h.Harness, h.Reason)
 }
 
-// okQuotaText shows the windows that have not reset, the fullest first, then the
-// ones that have, as `reiniciada`; then how old the observation is.
-func okQuotaText(h HarnessQuota, now time.Time) string {
-	type shown struct {
-		text  string
-		used  float64
-		reset bool
-	}
-	var windows []shown
+type quotaShown struct {
+	text  string
+	used  float64
+	reset bool
+}
+
+// orderedWindows are the windows that have not reset, the fullest first, then
+// the ones that have, as `reiniciada`.
+func orderedWindows(h HarnessQuota, now time.Time) []quotaShown {
+	var windows []quotaShown
 	for _, w := range h.Windows {
 		label := windowLabel(w.WindowMinutes)
 		if at, err := time.Parse(time.RFC3339, w.ResetsAt); err == nil && !at.After(now) {
-			windows = append(windows, shown{text: "reiniciada/" + label, reset: true})
+			windows = append(windows, quotaShown{text: "reiniciada/" + label, reset: true})
 			continue
 		}
-		windows = append(windows, shown{text: fmt.Sprintf("%s%%/%s", percent(w.UsedPercent), label), used: w.UsedPercent})
+		windows = append(windows, quotaShown{text: fmt.Sprintf("%s%%/%s", percent(w.UsedPercent), label), used: w.UsedPercent})
 	}
-	slices.SortStableFunc(windows, func(a, b shown) int {
+	slices.SortStableFunc(windows, func(a, b quotaShown) int {
 		if a.reset != b.reset {
 			if a.reset {
 				return 1
@@ -93,11 +94,56 @@ func okQuotaText(h HarnessQuota, now time.Time) string {
 		}
 		return cmp.Compare(b.used, a.used)
 	})
+	return windows
+}
+
+// okQuotaText shows the windows in the order of orderedWindows, then how old the
+// observation is.
+func okQuotaText(h HarnessQuota, now time.Time) string {
+	windows := orderedWindows(h, now)
 	texts := make([]string, len(windows))
 	for i, w := range windows {
 		texts[i] = w.text
 	}
 	return fmt.Sprintf("%s %s · %s", h.Harness, strings.Join(texts, " "), observationAge(h.ObservedAt, now))
+}
+
+// QuotaHeadline is the one figure of a harness with a quota that a narrow place
+// shows: the fullest window that has not reset (or `reiniciada` when all have)
+// and how old the observation is, by the same rules as `cflk peers`.
+type QuotaHeadline struct {
+	Used  float64 // percent of the window; 0 when Reset
+	Reset bool    // every window has reset: there is no figure to show
+	Age   string  // `hace 3 min`, `vieja hace 3 h`
+	Stale bool    // the observation is older than an hour
+}
+
+// Percent is Used as a whole number, rounded down like `cflk peers`.
+func (q QuotaHeadline) Percent() string { return percent(q.Used) }
+
+// Headline is the headline of h at time now; false when h has no usable windows.
+func (h HarnessQuota) Headline(now time.Time) (QuotaHeadline, bool) {
+	if h.Status != QuotaOK {
+		return QuotaHeadline{}, false
+	}
+	windows := orderedWindows(h, now)
+	if len(windows) == 0 {
+		return QuotaHeadline{}, false
+	}
+	first := windows[0]
+	return QuotaHeadline{
+		Used:  first.used,
+		Reset: first.reset,
+		Age:   observationAge(h.ObservedAt, now),
+		Stale: observationStale(h.ObservedAt, now),
+	}, true
+}
+
+// observationStale is the one rule for an old observation: more than an hour
+// old. One without a date is not stale, it is `sin fecha`.
+func observationStale(observedAt string, now time.Time) bool {
+	at, err := time.Parse(time.RFC3339, observedAt)
+	return err == nil && now.Sub(at) > quotaStale
 }
 
 // observationAge is `hace 3 min`, or `vieja hace 3 h` when the observation is
@@ -119,7 +165,7 @@ func observationAge(observedAt string, now time.Time) string {
 	default:
 		text = fmt.Sprintf("hace %d d", age/(24*time.Hour))
 	}
-	if age > quotaStale {
+	if observationStale(observedAt, now) {
 		return "vieja " + text
 	}
 	return text

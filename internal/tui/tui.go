@@ -21,14 +21,26 @@ type Jobs interface {
 	Stop(ctx context.Context, id string) (cli.JobView, error)
 	Resume(ctx context.Context, id string) (cli.JobView, error)
 	Attach(ctx context.Context, id string, readOnly bool) error
+	// Peers carries the quota of each peer; ShowUsage the tokens a Job's session
+	// spent: the calls of `cflk peers` and `cflk show`.
+	Peers(ctx context.Context) ([]cli.PeerView, error)
+	ShowUsage(ctx context.Context, id string) (cli.JobWithUsage, error)
 }
 
 // DefaultInterval is how often the list and the screen are read again.
 const DefaultInterval = 3 * time.Second
 
-// Options compose the model. The zero value reads every DefaultInterval.
+// DefaultSlowInterval is how often the quota and the usage are read again: they
+// cost a call to each peer, and change slowly.
+const DefaultSlowInterval = 60 * time.Second
+
+// Options compose the model. The zero value reads every DefaultInterval and
+// DefaultSlowInterval, by the clock of the machine.
 type Options struct {
-	Interval time.Duration
+	Interval     time.Duration
+	SlowInterval time.Duration
+	// Now is the clock the age of a quota observation is told by.
+	Now func() time.Time
 }
 
 // Run opens the TUI over jobs and returns when the person quits or ctx ends.

@@ -378,7 +378,7 @@ func newJobCmds(opts Options) []*cobra.Command {
 			if err != nil {
 				return err
 			}
-			return emit(cmd, v, func(w io.Writer) error { return printJob(w, v.JobView, usageRows(v.Usage)...) })
+			return emit(cmd, v, func(w io.Writer) error { return printJob(w, v.JobView, UsageRows(v.Usage)...) })
 		})
 
 	stop := jobCmd(opts, "stop JOB", "Stop the agent of a Job; if a process survives the Job stays stopping", cobra.ExactArgs(1),

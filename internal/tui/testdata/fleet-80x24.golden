@@ -1,4 +1,4 @@
-CODE FLOCK  3 jobs  1 waiting  1 unreachable
+CODE FLOCK  3 jobs  1 waiting  1 unreachable  mac codex 85%
 ────────────────────────────────────────────────────────────────────────────────
 ▸ waiting    mac  codeflock  cflk/j-01  claude  j-01
   running    mac  codeflock  cflk/j-02  codex   j-02
@@ -6,6 +6,8 @@ CODE FLOCK  3 jobs  1 waiting  1 unreachable
   unreachable  nas  ssh: timeout
 ────────────────────────────────────────────────────────────────────────────────
 j-01  waiting on mac · gen 1
+tokens:                total  input 1200  output 340
+tokens claude-sonnet:  input 1200  output 340
 Do you want to run the tests?
 ❯ 1. Yes
   2. No
