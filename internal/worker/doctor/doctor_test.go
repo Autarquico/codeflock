@@ -493,7 +493,7 @@ func TestFirewall(t *testing.T) {
 			if (got != nil) != c.warn {
 				t.Fatalf("firewall component = %+v, want warn=%v", got, c.warn)
 			}
-			if got != nil && (got.Status != doctor.ComponentWarn || !strings.Contains(got.Action, "--add "+exe+" --unblockapp "+exe) || !strings.Contains(got.Message, "mcp serve --http")) {
+			if got != nil && (got.Status != doctor.ComponentWarn || !strings.HasPrefix(got.Action, "sudo "+appfirewall.Tool+" --add ") || !strings.Contains(got.Message, "mcp serve --http")) {
 				t.Fatalf("component = %+v", got)
 			}
 		})
