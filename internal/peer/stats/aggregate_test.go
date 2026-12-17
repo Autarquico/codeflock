@@ -41,7 +41,7 @@ func group(t *testing.T, r stats.Report, key string) stats.Group {
 // Scenario: Tasa de éxito.
 func TestSuccessIsDoneOverDoneAndFailedAndStoppedJobsCountButNotThere(t *testing.T) {
 	all := append(append(many(0, 6, "done"), many(10, 2, "failed")...), many(20, 3, "stopped")...)
-	g := group(t, stats.Aggregate(stats.ByHarness, []stats.PeerSummaries{{Peer: "laptop", Summaries: all}}, false), "claude")
+	g := group(t, stats.Aggregate(stats.ByHarness, []stats.PeerSummaries{{Peer: "laptop", Summaries: all}}, false, nil), "claude")
 	if g.Jobs != 11 || g.Finished != 8 || g.Success == nil || *g.Success != 0.75 || g.SmallSample {
 		t.Errorf("group = %+v", g)
 	}
@@ -56,14 +56,14 @@ func TestAGroupOfFewerThanFiveFinishedJobsHasNoPercentage(t *testing.T) {
 	for i := range small {
 		small[i].Repo = "example.com/o/small"
 	}
-	r := stats.Aggregate(stats.ByRepo, []stats.PeerSummaries{{Peer: "laptop", Summaries: append(small, many(10, 5, "done")...)}}, false)
+	r := stats.Aggregate(stats.ByRepo, []stats.PeerSummaries{{Peer: "laptop", Summaries: append(small, many(10, 5, "done")...)}}, false, nil)
 	if g := group(t, r, "example.com/o/small"); !g.SmallSample || g.Success != nil || g.Finished != 3 {
 		t.Errorf("small = %+v", g)
 	}
 	if g := group(t, r, "example.com/o/r"); g.SmallSample || g.Success == nil || *g.Success != 1 {
 		t.Errorf("big = %+v", g)
 	}
-	if g := group(t, stats.Aggregate(stats.ByNone, []stats.PeerSummaries{{Peer: "laptop", Summaries: many(0, 4, "stopped")}}, false), "all"); !g.SmallSample {
+	if g := group(t, stats.Aggregate(stats.ByNone, []stats.PeerSummaries{{Peer: "laptop", Summaries: many(0, 4, "stopped")}}, false, nil), "all"); !g.SmallSample {
 		t.Errorf("no finished Job is a small sample: %+v", g)
 	}
 }
@@ -77,7 +77,7 @@ func TestAJobThatWentAndCameBackCountsOnceAtItsOwnerWithTheTimeOfEveryLeg(t *tes
 	b.Gen, b.Moved = 2, true
 	peers := []stats.PeerSummaries{{Peer: "A", Summaries: []stats.Summary{a}}, {Peer: "B", Summaries: []stats.Summary{b}}}
 
-	r := stats.Aggregate(stats.ByPeer, peers, false)
+	r := stats.Aggregate(stats.ByPeer, peers, false, nil)
 	if len(r.Groups) != 1 {
 		t.Fatalf("groups = %+v", r.Groups)
 	}
@@ -87,7 +87,7 @@ func TestAJobThatWentAndCameBackCountsOnceAtItsOwnerWithTheTimeOfEveryLeg(t *tes
 	}
 
 	// B is off: A answers alone, and the time of the leg in B is missing.
-	if g := group(t, stats.Aggregate(stats.ByPeer, peers[:1], true), "a"); g.Jobs != 1 || g.PartialDuration != 1 || g.ActiveP50NS != int64(5*time.Minute) {
+	if g := group(t, stats.Aggregate(stats.ByPeer, peers[:1], true, nil), "a"); g.Jobs != 1 || g.PartialDuration != 1 || g.ActiveP50NS != int64(5*time.Minute) {
 		t.Errorf("with B off: %+v", g)
 	}
 }
@@ -96,10 +96,14 @@ func TestAJobOnlyAMovedRecordTellsOfIsGroupedUnderThePeerItPointsToAsUnconfirmed
 	moved := rec(1, "moved", time.Minute)
 	moved.Moved = true
 	peers := []stats.PeerSummaries{{Peer: "B", Summaries: []stats.Summary{moved}}}
-	if got := stats.Unowned(peers); len(got) != 1 || got[0] != moved.Job {
-		t.Fatalf("unowned = %v", got)
+	var asked []string
+	r := stats.Aggregate(stats.ByPeer, peers, true, func(unowned []string) map[string]string {
+		asked = unowned
+		return map[string]string{moved.Job: "Mac-mini"}
+	})
+	if len(asked) != 1 || asked[0] != moved.Job {
+		t.Fatalf("unowned = %v", asked)
 	}
-	r := stats.AggregatePointing(stats.ByPeer, peers, true, map[string]string{moved.Job: "Mac-mini"})
 	if len(r.Groups) != 1 {
 		t.Fatalf("groups = %+v", r.Groups)
 	}
@@ -113,10 +117,12 @@ func TestAPointerDoesNotTakeAJobFromThePeerThatOwnsIt(t *testing.T) {
 	moved, owned := rec(1, "moved", time.Minute), rec(1, "done", time.Minute)
 	moved.Moved = true
 	peers := []stats.PeerSummaries{{Peer: "b", Summaries: []stats.Summary{moved}}, {Peer: "c", Summaries: []stats.Summary{owned}}}
-	if got := stats.Unowned(peers); len(got) != 0 {
-		t.Fatalf("unowned = %v", got)
-	}
-	r := stats.AggregatePointing(stats.ByPeer, peers, false, map[string]string{moved.Job: "elsewhere"})
+	r := stats.Aggregate(stats.ByPeer, peers, false, func(unowned []string) map[string]string {
+		if len(unowned) != 0 {
+			t.Fatalf("unowned = %v", unowned)
+		}
+		return map[string]string{moved.Job: "elsewhere"}
+	})
 	if g := group(t, r, "c"); len(r.Groups) != 1 || g.States["done"] != 1 {
 		t.Errorf("groups = %+v", r.Groups)
 	}
@@ -125,7 +131,7 @@ func TestAPointerDoesNotTakeAJobFromThePeerThatOwnsIt(t *testing.T) {
 func TestAJobOnlyAPointerWithoutTargetTellsOfIsUnknown(t *testing.T) {
 	b := rec(1, "moved", time.Minute)
 	b.Moved = true
-	r := stats.Aggregate(stats.ByPeer, []stats.PeerSummaries{{Peer: "B", Summaries: []stats.Summary{b}}}, true)
+	r := stats.Aggregate(stats.ByPeer, []stats.PeerSummaries{{Peer: "B", Summaries: []stats.Summary{b}}}, true, nil)
 	g := group(t, r, stats.Unknown)
 	if g.Jobs != 1 || g.States[stats.Unknown] != 1 || g.Finished != 0 || g.PartialDuration != 1 {
 		t.Errorf("group = %+v", g)
@@ -134,7 +140,7 @@ func TestAJobOnlyAPointerWithoutTargetTellsOfIsUnknown(t *testing.T) {
 
 func TestPeerGroupsIgnoreTheCaseOfTheNameARecordWasStoredUnder(t *testing.T) {
 	a, b := rec(1, "done", time.Minute), rec(2, "done", time.Minute)
-	r := stats.Aggregate(stats.ByPeer, []stats.PeerSummaries{{Peer: "Mac-mini", Summaries: []stats.Summary{a}}, {Peer: "mac-mini", Summaries: []stats.Summary{b}}}, false)
+	r := stats.Aggregate(stats.ByPeer, []stats.PeerSummaries{{Peer: "Mac-mini", Summaries: []stats.Summary{a}}, {Peer: "mac-mini", Summaries: []stats.Summary{b}}}, false, nil)
 	if g := group(t, r, "mac-mini"); len(r.Groups) != 1 || g.Jobs != 2 {
 		t.Errorf("groups = %+v", r.Groups)
 	}
@@ -145,7 +151,7 @@ func TestTheHighestGenerationThatIsNotMovedOwnsTheJob(t *testing.T) {
 	old.Gen = 1
 	now := rec(1, "failed", time.Minute)
 	now.Gen = 2
-	r := stats.Aggregate(stats.ByNone, []stats.PeerSummaries{{Peer: "A", Summaries: []stats.Summary{old}}, {Peer: "B", Summaries: []stats.Summary{now}}}, false)
+	r := stats.Aggregate(stats.ByNone, []stats.PeerSummaries{{Peer: "A", Summaries: []stats.Summary{old}}, {Peer: "B", Summaries: []stats.Summary{now}}}, false, nil)
 	if g := group(t, r, "all"); g.States["failed"] != 1 || g.Jobs != 1 {
 		t.Errorf("group = %+v", g)
 	}
@@ -156,19 +162,19 @@ func TestLaunchesThatDidNotStartOrEndAreCountedApart(t *testing.T) {
 	s := rec(1, "running", 30*time.Second)
 	s.Launches, s.Started = 3, 2
 	s.Last = []stats.Launch{{ExitedAt: at(time.Minute)}, {StartedAt: at(2 * time.Minute), ExitedAt: at(2*time.Minute + 30*time.Second), Signal: "SIGKILL"}, {StartedAt: at(time.Hour)}}
-	g := group(t, stats.Aggregate(stats.ByNone, []stats.PeerSummaries{{Peer: "A", Summaries: []stats.Summary{s}}}, false), "all")
+	g := group(t, stats.Aggregate(stats.ByNone, []stats.PeerSummaries{{Peer: "A", Summaries: []stats.Summary{s}}}, false, nil), "all")
 	if g.NotStarted != 1 || g.Running != 1 || g.Unfinished != 0 || g.ActiveP50NS != int64(30*time.Second) {
 		t.Errorf("group = %+v", g)
 	}
 	s.State = "stopped"
-	g = group(t, stats.Aggregate(stats.ByNone, []stats.PeerSummaries{{Peer: "A", Summaries: []stats.Summary{s}}}, false), "all")
+	g = group(t, stats.Aggregate(stats.ByNone, []stats.PeerSummaries{{Peer: "A", Summaries: []stats.Summary{s}}}, false, nil), "all")
 	if g.Running != 0 || g.Unfinished != 1 {
 		t.Errorf("an open launch of a Job that is not running: %+v", g)
 	}
 }
 
 func TestAJobThatNeverStartedAnAgentIsNotInThePercentiles(t *testing.T) {
-	r := stats.Aggregate(stats.ByNone, []stats.PeerSummaries{{Peer: "A", Summaries: []stats.Summary{rec(1, "stopped", 0), rec(2, "done", time.Minute)}}}, false)
+	r := stats.Aggregate(stats.ByNone, []stats.PeerSummaries{{Peer: "A", Summaries: []stats.Summary{rec(1, "stopped", 0), rec(2, "done", time.Minute)}}}, false, nil)
 	if g := group(t, r, "all"); g.Jobs != 2 || g.DurationJobs != 1 || g.ActiveP95NS != int64(time.Minute) {
 		t.Errorf("group = %+v", g)
 	}
@@ -179,7 +185,7 @@ func TestPercentilesAreNearestRank(t *testing.T) {
 	for i := 1; i <= 20; i++ {
 		s = append(s, rec(i, "done", time.Duration(i)*time.Minute))
 	}
-	g := group(t, stats.Aggregate(stats.ByNone, []stats.PeerSummaries{{Peer: "A", Summaries: s}}, false), "all")
+	g := group(t, stats.Aggregate(stats.ByNone, []stats.PeerSummaries{{Peer: "A", Summaries: s}}, false, nil), "all")
 	if g.ActiveP50NS != int64(10*time.Minute) || g.ActiveP95NS != int64(19*time.Minute) {
 		t.Errorf("p50 %v p95 %v", time.Duration(g.ActiveP50NS), time.Duration(g.ActiveP95NS))
 	}
@@ -188,14 +194,14 @@ func TestPercentilesAreNearestRank(t *testing.T) {
 func TestADateIsApproximateUntilSomeRecordSaysWhenTheJobWasCreated(t *testing.T) {
 	dated := rec(1, "done", time.Minute)
 	dated.CreatedAt = at(0)
-	r := stats.Aggregate(stats.ByNone, []stats.PeerSummaries{{Peer: "A", Summaries: []stats.Summary{dated, rec(2, "done", time.Minute)}}}, false)
+	r := stats.Aggregate(stats.ByNone, []stats.PeerSummaries{{Peer: "A", Summaries: []stats.Summary{dated, rec(2, "done", time.Minute)}}}, false, nil)
 	if g := group(t, r, "all"); g.ApproxDate != 1 {
 		t.Errorf("approximate dates = %d", g.ApproxDate)
 	}
 }
 
 func TestATruncatedAnswerMakesTheTotalPartial(t *testing.T) {
-	r := stats.Aggregate(stats.ByNone, []stats.PeerSummaries{{Peer: "A", Summaries: many(0, 2, "done")}, {Peer: "B", Truncated: true}}, false)
+	r := stats.Aggregate(stats.ByNone, []stats.PeerSummaries{{Peer: "A", Summaries: many(0, 2, "done")}, {Peer: "B", Truncated: true}}, false, nil)
 	if len(r.TruncatedPeers) != 1 || r.TruncatedPeers[0] != "B" {
 		t.Errorf("truncated = %v", r.TruncatedPeers)
 	}
@@ -204,7 +210,7 @@ func TestATruncatedAnswerMakesTheTotalPartial(t *testing.T) {
 func TestSumsOfHostileActiveTimeSaturate(t *testing.T) {
 	a, b := rec(1, "moved", time.Minute), rec(1, "done", time.Minute)
 	a.Moved, a.ActiveNS, b.ActiveNS = true, 1<<62+1<<61, 1<<62+1<<61
-	g := group(t, stats.Aggregate(stats.ByNone, []stats.PeerSummaries{{Peer: "A", Summaries: []stats.Summary{a}}, {Peer: "B", Summaries: []stats.Summary{b}}}, false), "all")
+	g := group(t, stats.Aggregate(stats.ByNone, []stats.PeerSummaries{{Peer: "A", Summaries: []stats.Summary{a}}, {Peer: "B", Summaries: []stats.Summary{b}}}, false, nil), "all")
 	if g.ActiveP50NS <= 0 {
 		t.Errorf("overflow: %d", g.ActiveP50NS)
 	}

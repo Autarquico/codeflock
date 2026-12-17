@@ -358,6 +358,38 @@ func TestAMovedJobWhoseTargetDidNotAnswerIsGroupedUnderTheTargetAsUnconfirmed(t 
 	}
 }
 
+// The owner of a moved Job is off: only the peer that holds the pointer is asked
+// for it, not the owner again nor the peers that have nothing to say.
+func TestTheOwnerOfAMovedJobBeingOffOnlyThePeerThatHoldsThePointerIsAskedAgain(t *testing.T) {
+	n := statsNet(t, "laptop", "mini", "other")
+	n.seed(t, "other", statsID(2), job.Done, 1, statsRepo, ranFor("aaaaaaaa", 0, time.Minute))
+	p, err := n.peers["mini"].open()
+	must(t, err)
+	_, err = p.store.CreateAs(statsID(1), job.Job{Repo: statsRepo, Harness: claude.ID, Gen: 1, Peer: "mini", State: job.Moved, CreatedBy: "laptop", MovedTo: &job.Location{Peer: "dead", Gen: 2}})
+	must(t, err)
+	n.found = append(n.found, discovery.Peer{ID: "ndead", Name: "dead", Host: "dead.ts.net", Online: true})
+	n.dialer.Peers["dead"] = func(ctx context.Context, _ io.Reader, _ io.Writer) error {
+		<-ctx.Done()
+		return ctx.Err()
+	}
+
+	r := n.stats(t, "laptop", stats.ByPeer, time.Time{})
+
+	if g := groupOf(t, r, "dead"); g.Jobs != 1 || g.States[stats.Unconfirmed] != 1 {
+		t.Errorf("groups = %+v", r.Groups)
+	}
+	if len(r.Unreachable) != 1 || r.Unreachable[0].Peer != "dead" {
+		t.Errorf("unreachable = %+v", r.Unreachable)
+	}
+	dials := map[string]int{}
+	for _, d := range n.dialer.Dialed {
+		dials[d.Peer]++
+	}
+	if dials["mini"] != 2 || dials["other"] != 1 || dials["dead"] != 1 {
+		t.Errorf("dials = %v: stats once each, and the listing only of mini", dials)
+	}
+}
+
 func TestSinceLeavesOutTheJobsOfBeforeAtEveryPeer(t *testing.T) {
 	n := statsNet(t, "laptop", "mini")
 	n.seed(t, "laptop", statsID(1), job.Done, 1, statsRepo, ranFor("aaaaaaaa", 0, time.Minute))

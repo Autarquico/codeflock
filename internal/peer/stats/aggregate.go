@@ -97,29 +97,6 @@ type jobFigures struct {
 	notStart  int
 }
 
-// Aggregate puts together the summaries of the peers that answered. A Job is
-// counted once: its state is the one of the record that is not a moved one (the
-// highest generation if more than one), its duration the sum of the active time of
-// every record, its launches the sum of all of them. unreachable says that some
-// peer did not answer, so a Job that moved may be missing a leg of its time.
-func Aggregate(by string, peers []PeerSummaries, unreachable bool) Report {
-	return AggregatePointing(by, peers, unreachable, nil)
-}
-
-// Unowned are the Jobs that only moved records tell of: no peer that answered
-// owns them. The pointers of those are what AggregatePointing wants.
-func Unowned(peers []PeerSummaries) []string {
-	var ids []string
-	byJob, order := gather(peers)
-	for _, id := range order {
-		byJob[id].settle(false)
-		if byJob[id].owner == nil {
-			ids = append(ids, id)
-		}
-	}
-	return ids
-}
-
 // gather puts the records of every peer under their Job, in the order the Jobs appear.
 func gather(peers []PeerSummaries) (map[string]*jobFigures, []string) {
 	byJob := map[string]*jobFigures{}
@@ -138,13 +115,17 @@ func gather(peers []PeerSummaries) (map[string]*jobFigures, []string) {
 	return byJob, order
 }
 
-// AggregatePointing is Aggregate that knows where some Jobs went: pointers maps
-// the id of a Job to the peer it moved to, which the summaries do not say. A Job
-// without an owner that has one is grouped by peer under that peer, as
-// unconfirmed. The name is the one the peer that moved the Job gave the target,
-// so a target known by two names may show as two groups: a limit, not
+// Aggregate puts together the summaries of the peers that answered. A Job is
+// counted once: its state is the one of the record that is not a moved one (the
+// highest generation if more than one), its duration the sum of the active time of
+// every record, its launches the sum of all of them. unreachable says that some
+// peer did not answer, so a Job that moved may be missing a leg of its time.
+// pointers, if not nil, is asked once, with the Jobs that no peer that answered
+// owns, where they moved to (id to peer); a Job with an answer is grouped under
+// that peer, as unconfirmed. The name is the one the peer that moved the Job gave
+// the target, so a target known by two names may show as two groups: a limit, not
 // reconciled here as the listing does.
-func AggregatePointing(by string, peers []PeerSummaries, unreachable bool, pointers map[string]string) Report {
+func Aggregate(by string, peers []PeerSummaries, unreachable bool, pointers func(unowned []string) map[string]string) Report {
 	byJob, order := gather(peers)
 	var truncated []string
 	for _, p := range peers {
@@ -152,11 +133,21 @@ func AggregatePointing(by string, peers []PeerSummaries, unreachable bool, point
 			truncated = append(truncated, p.Peer)
 		}
 	}
+	var unowned []string
+	for _, id := range order {
+		byJob[id].settle(unreachable)
+		if byJob[id].owner == nil {
+			unowned = append(unowned, id)
+		}
+	}
+	var to map[string]string
+	if pointers != nil && len(unowned) > 0 {
+		to = pointers(unowned)
+	}
 	groups := map[string]*groupBuilder{}
 	for _, id := range order {
 		f := byJob[id]
-		f.pointer = strings.ToLower(pointers[id])
-		f.settle(unreachable)
+		f.pointer = strings.ToLower(to[id])
 		key := f.key(by)
 		g := groups[key]
 		if g == nil {
