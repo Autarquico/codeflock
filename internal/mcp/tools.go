@@ -280,7 +280,7 @@ func (t tools) write(s *sdk.Server) {
 			}
 			return t.jobs.Pull(ctx, req)
 		})
-	add(t, s, "jobs_clean", "Delete what is left on this peer of a moved, done or stopped Job (worktrees, trust, mirror refs). Refuses a Job whose work nothing else holds (uncommitted changes, commits no branch keeps): the user decides with `cflk clean --force`. Returns the Job.", job,
+	add(t, s, "jobs_clean", "Delete what is left on this peer of a moved, done, stopped, failed or lost Job (worktrees, trust, mirror refs). Refuses a Job whose work nothing else holds (uncommitted changes, commits no branch keeps): the user decides with `cflk clean --force`. Returns the Job.", job,
 		func(ctx context.Context, in jobInput) (any, error) { return t.jobs.Clean(ctx, in.Job, false) })
 }
 

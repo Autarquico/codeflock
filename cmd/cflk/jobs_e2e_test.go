@@ -265,7 +265,7 @@ func TestRunPsScreenSendStopAndResumeOnAFakeHarness(t *testing.T) {
 	}
 
 	resumed, err := l.Resume(ctx, v.ID)
-	if err != nil || resumed.State != "running" || resumed.SessionID != "fake-session" {
+	if err != nil || resumed.State != "waiting" || resumed.SessionID != "fake-session" {
 		t.Fatalf("resume = %+v, %v", resumed, err)
 	}
 }
@@ -422,7 +422,7 @@ func TestABinaryReplacedUnderALiveJobKeepsItRunningAndTheNextLaunchUsesTheNewOne
 	if stopped, err := l.Stop(ctx, v.ID); err != nil || stopped.State != "stopped" {
 		t.Fatalf("stop = %+v, %v", stopped, err)
 	}
-	if resumed, err := l.Resume(ctx, v.ID); err != nil || resumed.State != "running" {
+	if resumed, err := l.Resume(ctx, v.ID); err != nil || resumed.State != "waiting" {
 		t.Fatalf("resume = %+v, %v", resumed, err)
 	}
 	eventually(t, "the new binary to run the launch", func() bool {

@@ -89,7 +89,7 @@ func (f *fakeJobs) ResumeForce(_ context.Context, id string) (JobView, error) {
 
 func (f *fakeJobs) Move(_ context.Context, r MoveRequest) (JobView, error) {
 	f.called = append(f.called, fmt.Sprintf("move %s to=%s retry=%v abort=%v", r.ID, r.To, r.Retry, r.Abort))
-	return JobView{ID: r.ID, State: "moved", MovedTo: r.To}, f.err
+	return JobView{ID: r.ID, State: "running", Peer: r.To, Gen: 2}, f.err
 }
 
 func (f *fakeJobs) Pull(_ context.Context, r PullRequest) (JobView, error) {

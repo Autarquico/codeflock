@@ -21,7 +21,7 @@ A `<job>` is an id like `job-abcde23456`. Commands on a remote Job carry the gen
 | `cflk send <job> "text"` | Type into the agent |
 | `cflk attach <job> [--read-only]` | Enter it |
 | `cflk stop <job>`, `cflk resume <job>` | Stop it, resume it on the same peer |
-| `cflk clean <job> [--force]` | Delete what a `moved`, `done` or `stopped` Job left here, after saving its summary to `history.jsonl`; refuses work nothing else holds (changes after sealing, commits no branch keeps) unless `--force` |
+| `cflk clean <job> [--force]` | Delete what a `moved`, `done`, `stopped`, `failed` or `lost` Job left here, after saving its summary to `history.jsonl`; refuses work nothing else holds (changes after sealing, commits no branch keeps) unless `--force` |
 | `cflk stats [--by harness\|peer\|repo] [--since 30d] [--json]` | How the Jobs of every peer went: success, active time, launches |
 | `cflk move <job> --to p` | Move it and resume it on another peer |
 | `cflk pull <job> [--finish [--push \| --pr [--title t] [--draft] \| --merge]]` | Bring it to this peer; with `--pr`/`--merge`, open its pull request and merge it |
@@ -112,7 +112,7 @@ Per group: Jobs by state, success, active time (p50 and p95 per Job) and launche
 - A Job that moved counts once, with the state its owner reports and the time of every peer it ran on. If a peer does not answer it is listed as `unreachable`, the other peers are still counted, and a Job that moved shows `partial duration`. A peer with more Jobs than one answer carries (1000) answers the most recent and the totals are marked `partial`.
 - A Job from before 0.8 has no creation date: it is dated by the start of its first launch and counted under `approximate date`.
 
-`cflk clean` of a Job that is `done` or `stopped` appends its summary (one line, at most 4 KiB, mode 0600) to `history.jsonl` in the state directory (`~/.local/state/cflk`, or `CFLK_STATE_DIR`) before deleting anything; if it cannot be written, the clean fails and the Job stays. A clean that is repeated adds another line, and the stats count the Job once. A `moved` Job keeps its record and writes nothing. `history.jsonl` is a summary, not an audit record, and is never rotated. Jobs cleaned before this version are not in it.
+`cflk clean` of a Job that is `done`, `stopped`, `failed` or `lost` appends its summary (one line, at most 4 KiB, mode 0600) to `history.jsonl` in the state directory (`~/.local/state/cflk`, or `CFLK_STATE_DIR`) before deleting anything; if it cannot be written, the clean fails and the Job stays. A clean that is repeated adds another line, and the stats count the Job once. A `moved` Job keeps its record and writes nothing. `history.jsonl` is a summary, not an audit record, and is never rotated. Jobs cleaned before this version are not in it.
 
 ## `cflk doctor`
 

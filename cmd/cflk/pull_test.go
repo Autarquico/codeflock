@@ -49,7 +49,7 @@ func TestPullMovesTheJobToThisPeerWhereItKeepsRunning(t *testing.T) {
 	v := n.delegated(t, "mini")
 
 	pulled := mustPull(t, n.fleet("laptop"), cli.PullRequest{ID: v.ID})
-	if pulled.State != "moved" || pulled.MovedTo != "laptop" {
+	if pulled.Peer != "laptop" || pulled.Gen != 2 || pulled.State == "moved" {
 		t.Fatalf("source view = %+v", pulled)
 	}
 	here := n.record(t, "laptop", v.ID)

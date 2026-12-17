@@ -308,12 +308,18 @@ func (l *localJobs) deliver(ctx context.Context, p *peer, target discovery.Peer,
 	if err := p.fault(pointMoved); err != nil {
 		return cli.JobView{}, err
 	}
+	// What the person asks about is the Job now: the destination's, with its new
+	// generation, peer and terminal. The record kept here only points to it.
+	out := view(moved, "")
+	if resp.Job != nil {
+		out = cli.JobView(*resp.Job)
+	}
 	if resp.Job != nil && resp.Job.Problem != "" {
-		return view(moved, ""), domain.NewError(domain.CodeInternal, fmt.Sprintf(
+		return out, domain.NewError(domain.CodeInternal, fmt.Sprintf(
 			"job %s is on %s, but its agent did not start there and it is stopped: `cflk resume %s` on %s starts it again (%s)",
 			j.ID, target.Name, j.ID, target.Name, resp.Job.Problem), nil)
 	}
-	return view(moved, ""), nil
+	return out, nil
 }
 
 // stuck is the error of a movement that cannot say how it ended: the Job stays

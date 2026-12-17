@@ -348,10 +348,10 @@ func TestAMovedJobKeepsItsWorkAndItsConversationAndOwnsOneAgent(t *testing.T) {
 	}
 
 	moved := mustMove(t, n.fleet("laptop"), cli.MoveRequest{ID: v.ID, To: "mini"})
-	if moved.State != "moved" || moved.MovedTo != "mini" || moved.MovedGen != 2 {
-		t.Fatalf("source view = %+v", moved)
-	}
 	there := n.record(t, "mini", v.ID)
+	if moved.Peer != "mini" || moved.Gen != 2 || moved.State == "moved" || moved.Terminal != there.Launch.Session || moved.SessionID != there.SessionID {
+		t.Fatalf("move printed %+v, want the Job at its destination: %+v", moved, there)
+	}
 	if there.Gen != 2 || there.Peer != "mini" || there.State != job.Running && there.State != job.Waiting {
 		t.Fatalf("destination = %+v", there)
 	}
@@ -441,7 +441,7 @@ func TestALostAcknowledgementIsRepeatedWithRetryAndStartsOneAgent(t *testing.T) 
 		t.Fatalf("the destination did not start: %v", n.launches())
 	}
 	moved := mustMove(t, n.fleet("laptop"), cli.MoveRequest{ID: v.ID, Retry: true})
-	if moved.State != "moved" || n.launchesOn("mini") != 1 {
+	if moved.State == "moved" || moved.Peer != "mini" || moved.Gen != 2 || n.launchesOn("mini") != 1 {
 		t.Fatalf("after retry: %+v, launches %v", moved, n.launches())
 	}
 }
@@ -580,7 +580,7 @@ func TestAMovementThatCrashesAnywhereIsFinishedByRetryWithOneAgent(t *testing.T)
 				t.Fatalf("source after the crash = %s", got.State)
 			}
 			moved := mustMove(t, n.fleet("laptop"), cli.MoveRequest{ID: v.ID, Retry: true})
-			if moved.State != "moved" {
+			if moved.State == "moved" || moved.Peer != "mini" || moved.Gen != 2 {
 				t.Fatalf("after retry: %+v", moved)
 			}
 			if got := n.record(t, "mini", v.ID); got.Gen != 2 || got.Launch == nil {

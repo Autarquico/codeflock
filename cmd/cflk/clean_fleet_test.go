@@ -73,6 +73,65 @@ func TestCleanOfAStoppedJobKeepsTheProtectionsOfADoneOne(t *testing.T) {
 	})
 }
 
+// A failed or lost Job has no agent left: it is cleaned like a stopped one, with
+// the same protection of what nothing else holds.
+func TestCleanOfAFailedOrLostJobKeepsTheProtectionsOfAStoppedOne(t *testing.T) {
+	for _, state := range []job.State{job.Failed, job.Lost} {
+		ended := func(t *testing.T) (*moveNet, cli.JobView) {
+			n := newMoveNet(t, []fakeharness.Step{neverEnds}, "laptop", "mini")
+			v := n.delegated(t, "mini")
+			p, _ := n.peers["mini"].open()
+			if err := p.runner.Stop(t.Context(), v.ID); err != nil {
+				t.Fatal(err)
+			}
+			if err := p.store.WithLock(v.ID, func(j *job.Job) error { j.State = state; return nil }); err != nil {
+				t.Fatal(err)
+			}
+			return n, v
+		}
+		t.Run(string(state)+" forgets it whole", func(t *testing.T) {
+			n, v := ended(t)
+			if _, err := n.fleet("mini").Clean(t.Context(), v.ID, false); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := os.Stat(n.peers["mini"].store().Dir(v.ID)); !os.IsNotExist(err) {
+				t.Fatalf("the Job directory is still there: %v", err)
+			}
+		})
+		t.Run(string(state)+" refuses unsaved changes", func(t *testing.T) {
+			n, v := ended(t)
+			n.writeInto(t, "mini", v, "notes.txt", "mine")
+			_, err := n.fleet("mini").Clean(t.Context(), v.ID, false)
+			requireCode(t, err, domain.CodeInvalidTransition)
+			if _, err := n.fleet("mini").Clean(t.Context(), v.ID, true); err != nil {
+				t.Fatalf("force: %v", err)
+			}
+		})
+		t.Run(string(state)+" refuses commits no ref keeps", func(t *testing.T) {
+			n, v := ended(t)
+			wt := n.peers["mini"].store().WorktreeDir(v.ID, 1)
+			runGit(t, wt, "commit", "--allow-empty", "-m", "unpublished")
+			_, err := n.fleet("mini").Clean(t.Context(), v.ID, false)
+			requireCode(t, err, domain.CodeInvalidTransition)
+		})
+	}
+}
+
+// A Job recorded as lost whose session is in fact there is not cleaned under its agent.
+func TestCleanOfALostJobWhoseAgentStillRunsIsRefused(t *testing.T) {
+	n := newMoveNet(t, []fakeharness.Step{neverEnds}, "laptop", "mini")
+	v := n.delegated(t, "mini")
+	p, _ := n.peers["mini"].open()
+	if err := p.store.WithLock(v.ID, func(j *job.Job) error { j.State = job.Lost; return nil }); err != nil {
+		t.Fatal(err)
+	}
+	_, err := n.fleet("mini").Clean(t.Context(), v.ID, true)
+	requireCode(t, err, domain.CodeInvalidTransition)
+	if !strings.Contains(err.Error(), "still runs") {
+		t.Fatalf("err = %v", err)
+	}
+}
+
 // A Job is stopped for a moment while it starts, arrives or leaves on a move:
 // a clean then must neither delete it under that operation nor race it.
 func TestCleanDoesNotTakeAStoppedJobThatAStartOrAMoveIsInTheMiddleOf(t *testing.T) {
@@ -228,7 +287,7 @@ func TestCleanOfAFinishedJobOnAnotherPeerSaysToCleanItThere(t *testing.T) {
 	}
 }
 
-func TestCleanOfALostJobOnAnotherPeerDoesNotSayItIsActive(t *testing.T) {
+func TestCleanOfALostJobOnAnotherPeerSaysToCleanItThere(t *testing.T) {
 	n := newMoveNet(t, []fakeharness.Step{neverEnds}, "laptop", "mini")
 	v := n.delegated(t, "mini")
 	n.done(t, "mini", v.ID)
@@ -237,7 +296,7 @@ func TestCleanOfALostJobOnAnotherPeerDoesNotSayItIsActive(t *testing.T) {
 		t.Fatal(err)
 	}
 	_, err := n.fleet("laptop").Clean(t.Context(), v.ID, false)
-	if err == nil || strings.Contains(err.Error(), "still active") || !strings.Contains(err.Error(), "show "+v.ID) {
-		t.Fatalf("a lost Job is not active: %v", err)
+	if err == nil || strings.Contains(err.Error(), "still active") || !strings.Contains(err.Error(), "Clean it there") {
+		t.Fatalf("a lost Job is cleaned where it is, not active: %v", err)
 	}
 }

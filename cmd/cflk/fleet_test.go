@@ -228,7 +228,7 @@ func TestRunOnAPeerDelegatesTheUnpushedCommitAndEveryCommandFollowsTheJob(t *tes
 	if s, err := tf.Stop(t.Context(), v.ID); err != nil || s.State != "stopped" {
 		t.Errorf("stop = %+v, %v", s, err)
 	}
-	if s, err := tf.Resume(t.Context(), v.ID); err != nil || s.State != "running" {
+	if s, err := tf.Resume(t.Context(), v.ID); err != nil || s.State != "waiting" {
 		t.Errorf("resume = %+v, %v", s, err)
 	}
 	if _, err := os.Stat(pwned); err == nil {

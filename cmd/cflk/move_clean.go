@@ -22,7 +22,8 @@ import (
 // Clean deletes what a Job that is over left on this peer: its worktrees, the
 // trust entries that were written for them, and the refs of its generations, in
 // the repositories of the worktrees and in the mirror. A Job that moved keeps its
-// record, the pointer to where it went; a Job that is done or stopped is forgotten whole.
+// record, the pointer to where it went; a Job that is done, stopped, failed or lost
+// is forgotten whole (a failed or lost one only once its agent is verified gone).
 // Branches in the user's repository stay: they are the user's.
 //
 // A Job is stopped for a moment while it starts (created, not yet launched),
@@ -49,8 +50,11 @@ func (l *localJobs) Clean(ctx context.Context, id string, force bool) (cli.JobVi
 		if err := p.refuseDuringEval(j.ID, "clean"); err != nil {
 			return err
 		}
-		if j.State != job.Moved && j.State != job.Done && j.State != job.Stopped {
-			return domain.NewError(domain.CodeInvalidTransition, fmt.Sprintf("job %s is %s: only a Job that moved, is done or is stopped can be cleaned", j.ID, j.State), nil)
+		if !cleanable(j.State) {
+			return domain.NewError(domain.CodeInvalidTransition, fmt.Sprintf("job %s is %s: only a Job that moved, is done, is stopped, failed or lost can be cleaned", j.ID, j.State), nil)
+		}
+		if err := p.refuseIfAlive(ctx, *j); err != nil {
+			return err
 		}
 		if j.State == job.Stopped && j.Launch == nil && !force {
 			return domain.NewError(domain.CodeInvalidTransition, fmt.Sprintf("job %s was never launched: it may be starting right now; --force cleans it if that start died", j.ID), nil)
@@ -82,6 +86,33 @@ func (l *localJobs) Clean(ctx context.Context, id string, force bool) (cli.JobVi
 	return view(out, ""), mapErr(err)
 }
 
+// cleanable says which states leave nothing running: a moved Job's agent is on
+// the destination, and the rest ended or were stopped.
+func cleanable(s job.State) bool {
+	switch s {
+	case job.Moved, job.Done, job.Stopped, job.Failed, job.Lost:
+		return true
+	}
+	return false
+}
+
+// refuseIfAlive keeps a clean from deleting the worktree under an agent that
+// runs: a failed or lost Job is recorded from what was seen once, and the
+// session or group of its launch is looked at again before anything is removed.
+func (p *peer) refuseIfAlive(ctx context.Context, j job.Job) error {
+	if j.State != job.Failed && j.State != job.Lost {
+		return nil
+	}
+	f, err := p.runner.Observe(ctx, j)
+	if err != nil {
+		return fmt.Errorf("checking that the agent of job %s is gone: %w", j.ID, err)
+	}
+	if f.SessionAlive || !f.GroupEmpty {
+		return domain.NewError(domain.CodeInvalidTransition, fmt.Sprintf("job %s is %s but its agent still runs: `cflk stop %s` ends it, then clean it", j.ID, j.State, j.ID), nil)
+	}
+	return nil
+}
+
 // remember writes the summary of a Job that is about to be forgotten whole to
 // history.jsonl, and it is on disk when this returns: with it failing nothing is deleted.
 // A clean that fails afterwards and is repeated writes another line; readers keep the last.
@@ -101,7 +132,7 @@ func remember(store *job.Store, j job.Job) error {
 //   - a worktree has nothing (file, untracked file or staged change) beyond what
 //     was sealed when the Job left it (a Job that ended by itself sealed nothing:
 //     any change at all counts), and
-//   - a Job that ended by itself, or is stopped, has every commit of its work in a branch, tag
+//   - any Job but a moved one has every commit of its work in a branch, tag
 //     or remote-tracking ref that the clean leaves (the mirror's own cflk/<id>
 //     does not count), or in the commit the Job started from.
 //
@@ -125,7 +156,7 @@ func (p *peer) unretrieved(ctx context.Context, j job.Job) error {
 		if err := changedSince(ctx, wt, sealed); err != nil {
 			return refuseClean(j, wt, err)
 		}
-		if gen == j.Gen && (j.State == job.Done || j.State == job.Stopped) && j.Finish == nil {
+		if gen == j.Gen && j.State != job.Moved && j.Finish == nil {
 			if err := p.unpublished(ctx, j, wt); err != nil {
 				return refuseClean(j, wt, err)
 			}

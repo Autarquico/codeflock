@@ -246,7 +246,7 @@ type Jobs interface {
 	Move(ctx context.Context, req MoveRequest) (JobView, error)
 	// Pull moves the Job to this peer, or finishes it here; see PullRequest.
 	Pull(ctx context.Context, req PullRequest) (JobView, error)
-	// Clean deletes what is left of a moved, done or stopped Job on this peer.
+	// Clean deletes what is left of a moved, done, stopped, failed or lost Job on this peer.
 	// Clean refuses a Job whose work nothing retrieved, unless force.
 	Clean(ctx context.Context, id string, force bool) (JobView, error)
 	// Diff compares the work of Jobs, captured without stopping them.
@@ -490,7 +490,7 @@ func newJobCmds(opts Options) []*cobra.Command {
 	pull.Flags().Bool("eval", false, "with --finish, run the command after -- over what it would bring, first: if it does not pass, nothing is brought")
 	pull.Flags().Duration("eval-timeout", 0, "how long the --eval command may take, up to 2h (default 10m)")
 
-	clean := jobCmd(opts, "clean JOB", "Delete what is left on this peer of a moved, done or stopped Job (worktrees, trust, mirror refs)", cobra.ExactArgs(1),
+	clean := jobCmd(opts, "clean JOB", "Delete what is left on this peer of a moved, done, stopped, failed or lost Job (worktrees, trust, mirror refs)", cobra.ExactArgs(1),
 		func(cmd *cobra.Command, jobs Jobs, args []string) error {
 			force, _ := cmd.Flags().GetBool("force")
 			v, err := jobs.Clean(cmd.Context(), args[0], force)
@@ -500,14 +500,14 @@ func newJobCmds(opts Options) []*cobra.Command {
 			return emitJob(cmd, v)
 		})
 
-	clean.Long = `Delete what is left on this peer of a moved, done or stopped Job: its worktrees, trust
+	clean.Long = `Delete what is left on this peer of a moved, done, stopped, failed or lost Job: its worktrees, trust
 entries and refs. Without --force it refuses when that would delete work nothing
 else holds:
 
   - any worktree here (one per generation the Job held) has files, untracked
     files or staged changes beyond what was sealed when the Job left it (a Job
     that ended by itself sealed nothing: any uncommitted change counts), or
-  - a Job that ended by itself has commits that no branch, tag or remote-tracking
+  - a Job that ended by itself, is stopped, failed or lost has commits that no branch, tag or remote-tracking
     ref of the repository keeps (the mirror's own cflk/<id> branch does not count).
 
 Work that moved to another peer, or was fetched by a finish, is theirs.`
