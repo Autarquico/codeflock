@@ -575,3 +575,14 @@ func TestStatsIsAReadToolWithTheFlagsOfTheCLI(t *testing.T) {
 		t.Errorf("an unknown grouping was asked of the peers: %+v", f.stats)
 	}
 }
+
+// ReadToolNames are the tools a client may approve without asking: the ones
+// that look, and not jobs_attach, which the write profile can use to take over.
+func TestReadToolNamesAreTheToolsThatOnlyLook(t *testing.T) {
+	want := []string{"jobs_diff", "jobs_eval_get", "jobs_get", "jobs_list", "jobs_screen", "jobs_stats", "jobs_transcript", "models_status", "peers_list", "peers_quota"}
+	got := mcp.ReadToolNames()
+	slices.Sort(got)
+	if !slices.Equal(got, want) {
+		t.Errorf("ReadToolNames = %v, want %v", got, want)
+	}
+}

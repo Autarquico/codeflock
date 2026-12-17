@@ -205,7 +205,7 @@ func httpRegistration(tool string, args []string) string {
 	if tool == "codex" {
 		return "cflk\n  enabled: true\n  transport: streamable_http\n  url: " + args[slices.Index(args, "--url")+1] +
 			"\n  bearer_token_env_var: " + args[slices.Index(args, "--bearer-token-env-var")+1] +
-			"\n  http_headers: -\n  env_http_headers: -\n  http_headers_helper: -\n  remove: codex mcp remove cflk\n"
+			"\n  tool_timeout_sec: 1860\n  http_headers: -\n  env_http_headers: -\n  http_headers_helper: -\n  remove: codex mcp remove cflk\n"
 	}
 	at := slices.Index(args, "http")
 	return "cflk:\n  Scope: User config (available in all your projects)\n  Status: ✘ Failed to connect\n  Type: http\n  URL: " + args[at+2] +
@@ -465,8 +465,7 @@ func TestInstallSetsTheToolTimeoutOfCodex(t *testing.T) {
 		t.Fatal(err)
 	}
 	got, _ := os.ReadFile(codexConfig())
-	want := fmt.Sprintf("[mcp_servers.cflk]\ntool_timeout_sec = %d\ncommand = \"cflk\"\n", toolTimeoutSeconds)
-	if string(got) != want || len(res.Settings) != 1 {
+	if want := fmt.Sprintf("[mcp_servers.cflk]\ntool_timeout_sec = %d\ncommand = \"cflk\"\n", toolTimeoutSeconds); !strings.HasPrefix(string(got), want) || len(res.Settings) != 2 {
 		t.Errorf("config = %q, settings %v", got, res.Settings)
 	}
 	if toolTimeoutSeconds <= 60 {
@@ -476,6 +475,34 @@ func TestInstallSetsTheToolTimeoutOfCodex(t *testing.T) {
 	r = recorded{}
 	if res, err = installMCP(t.Context(), r.run, claudeClient, "user", mcp.Write, "", false); err != nil || res.Settings != nil {
 		t.Errorf("Claude Code gets no setting: %v %v", err, res.Settings)
+	}
+}
+
+// Codex approves by tool: the tools that look are approved, none that changes
+// something, and the default of the server is not touched.
+func TestInstallApprovesTheReadToolsAndNoOther(t *testing.T) {
+	withCodex(t)
+	var r recorded
+	if _, err := installMCP(t.Context(), codexAdd(&r), codexClient, "user", mcp.Write, "", false); err != nil {
+		t.Fatal(err)
+	}
+	got, _ := os.ReadFile(codexConfig())
+	names := mcp.ReadToolNames()
+	if len(names) == 0 || slices.Contains(names, "jobs_attach") {
+		t.Fatalf("read tools = %v", names)
+	}
+	for _, name := range names {
+		if want := "[mcp_servers.cflk.tools." + name + "]\napproval_mode = \"approve\"\n"; !strings.Contains(string(got), want) {
+			t.Errorf("no approval of %s in %q", name, got)
+		}
+	}
+	if n := strings.Count(string(got), "approval_mode"); n != len(names) || strings.Contains(string(got), "default_tools_approval_mode") {
+		t.Errorf("%d approvals for %d read tools, or a default: %q", n, len(names), got)
+	}
+	for _, write := range []string{"jobs_eval", "jobs_run", "jobs_send", "jobs_attach"} {
+		if strings.Contains(string(got), "tools."+write+"]") {
+			t.Errorf("%s is approved", write)
+		}
 	}
 }
 
@@ -509,7 +536,7 @@ func TestSetToolTimeout(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			path := filepath.Join(t.TempDir(), "config.toml")
 			writeFile(t, path, tc.in)
-			if err := setToolTimeout(path, 9); err != nil {
+			if err := setCodexConfig(path, codexPlan{settings: []codexSetting{{toolTimeoutKey, "9"}}}); err != nil {
 				t.Fatal(err)
 			}
 			if got, _ := os.ReadFile(path); string(got) != tc.want { //nolint:gosec // test file
@@ -519,7 +546,7 @@ func TestSetToolTimeout(t *testing.T) {
 	}
 	path := filepath.Join(t.TempDir(), "config.toml")
 	writeFile(t, path, "[mcp_servers.other]\n")
-	if err := setToolTimeout(path, 9); err == nil {
+	if err := setCodexConfig(path, codexPlan{settings: []codexSetting{{toolTimeoutKey, "9"}}}); err == nil {
 		t.Error("a file without the table of cflk was accepted")
 	}
 }
@@ -572,7 +599,7 @@ func TestSetToolTimeoutWritesThroughALinkedConfig(t *testing.T) {
 	if err := os.Symlink(target, link); err != nil {
 		t.Fatal(err)
 	}
-	if err := setToolTimeout(link, 9); err != nil {
+	if err := setCodexConfig(link, codexPlan{settings: []codexSetting{{toolTimeoutKey, "9"}}}); err != nil {
 		t.Fatal(err)
 	}
 	if fi, err := os.Lstat(link); err != nil || fi.Mode()&os.ModeSymlink == 0 {
@@ -866,4 +893,84 @@ func TestReinstallRaisesAToolTimeoutShorterThanItsOwn(t *testing.T) {
 	if got, _ := os.ReadFile(codexConfig()); !strings.Contains(string(got), fmt.Sprintf("tool_timeout_sec = %d\n", toolTimeoutSeconds)) {
 		t.Errorf("config = %q", got)
 	}
+}
+
+func TestReinstallOverHTTPReplacesTheRegistrationItWroteForCodex(t *testing.T) {
+	withCodex(t)
+	const url = "http://box:7777/mcp"
+	f := &fakeTool{registered: httpRegistration("codex", codexClient.addArgs("user", served{url: url}))}
+	if _, err := installMCP(t.Context(), f.run, codexClient, "user", mcp.Write, url, false); err != nil {
+		t.Fatal(err)
+	}
+	if verbs(f.calls) != "get remove add" {
+		t.Errorf("calls %v: the registration with the settings of install was not replaced", verbs(f.calls))
+	}
+}
+
+// codex mcp add drops the tables of the tools: what someone wrote there, for
+// any tool, comes back as it was, and a tool that has a table is not given another.
+func TestReinstallKeepsTheToolTablesSomeoneWrote(t *testing.T) {
+	withCodex(t)
+	writeFile(t, codexConfig(), "[mcp_servers.cflk]\ncommand = \"cflk\"\n\n[mcp_servers.cflk.tools.jobs_list]\napproval_mode = \"prompt\" # ask me\n\n[mcp_servers.cflk.tools.\"jobs_run\"]\napproval_mode = \"approve\"\n\n[other]\nx = 1\n")
+	var r recorded
+	res, err := installMCP(t.Context(), codexAdd(&r), codexClient, "user", mcp.Write, "", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := readConfig(t)
+	for _, want := range []string{"[mcp_servers.cflk.tools.jobs_list]\napproval_mode = \"prompt\" # ask me\n", "[mcp_servers.cflk.tools.\"jobs_run\"]\napproval_mode = \"approve\"\n"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("lost %q in %q", want, got)
+		}
+	}
+	if strings.Count(got, "tools.jobs_list]") != 1 || strings.Count(got, "jobs_run") != 1 || !strings.Contains(got, "[mcp_servers.cflk.tools.jobs_get]") {
+		t.Errorf("config = %q", got)
+	}
+	if strings.Contains(res.Settings[1], "jobs_list") || !strings.Contains(res.Settings[1], "jobs_get") {
+		t.Errorf("settings %v", res.Settings)
+	}
+}
+
+// With "tools" set as a key a table of a tool would repeat it, which TOML forbids.
+func TestInstallWritesNoToolTableOverAToolsKey(t *testing.T) {
+	withCodex(t)
+	path := codexConfig()
+	if err := setCodexConfig(path, planCodex(path)); err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, path, "[mcp_servers.cflk]\ncommand = \"cflk\"\ntools.jobs_list.approval_mode = \"prompt\"\n")
+	if err := setCodexConfig(path, planCodex(path)); err != nil {
+		t.Fatal(err)
+	}
+	if got := readConfig(t); strings.Contains(got, "[mcp_servers.cflk.tools") {
+		t.Errorf("config = %q", got)
+	}
+}
+
+// A timeout that cannot be read is not replaced and not reported as replaced.
+func TestReinstallKeepsATimeoutThatCannotBeRead(t *testing.T) {
+	for _, value := range []string{`"long"`, `12.5`, `1e3`} {
+		t.Run(value, func(t *testing.T) {
+			withCodex(t)
+			writeFile(t, codexConfig(), "[mcp_servers.cflk]\ncommand = \"cflk\"\ntool_timeout_sec = "+value+"\n")
+			var r recorded
+			res, err := installMCP(t.Context(), codexAdd(&r), codexClient, "user", mcp.Write, "", false)
+			if err != nil {
+				t.Fatal(err)
+			}
+			got, _ := os.ReadFile(codexConfig())
+			if !strings.Contains(string(got), "tool_timeout_sec = "+value+"\n") || !strings.Contains(res.Settings[0], "= "+value+" in ") || !strings.Contains(res.Settings[0], "kept") {
+				t.Errorf("config = %q, settings %v", got, res.Settings)
+			}
+		})
+	}
+}
+
+func readConfig(t *testing.T) string {
+	t.Helper()
+	b, err := os.ReadFile(codexConfig())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(b)
 }

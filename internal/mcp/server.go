@@ -125,6 +125,9 @@ func newServer(t tools, options []Option) *sdk.Server {
 // cancelled call propagates as a cancellation; any other error is CF_INTERNAL
 // for the model, and its text goes to t.diag, since it can carry paths.
 func add[In any](t tools, s *sdk.Server, name, description string, out *jsonschema.Schema, h func(context.Context, In) (any, error)) {
+	if t.names != nil {
+		*t.names = append(*t.names, name)
+	}
 	in, err := jsonschema.For[In](nil)
 	if err != nil {
 		panic(fmt.Sprintf("mcp: input schema of %s: %v", name, err))
