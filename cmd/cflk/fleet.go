@@ -776,7 +776,7 @@ func (f *fleet) Run(ctx context.Context, req cli.RunRequest) (cli.JobView, error
 	}
 	v, err := remote.Delegate(ctx, f.transport, *target, remote.Delegation{
 		RepoDir: src.dir, Repo: src.repo, Commit: src.commit, Harness: harness, CreatedBy: createdBy, Prompt: req.Prompt,
-		OrderTimeout: f.orderTimeout, ID: req.ID,
+		OrderTimeout: f.orderTimeout, RunTimeout: runTimeout, ID: req.ID,
 	})
 	return cli.JobView(v), err
 }

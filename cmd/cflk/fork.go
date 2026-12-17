@@ -236,7 +236,7 @@ func (f *fleet) sendFork(ctx context.Context, p *peer, rec forkRecord) (cli.JobV
 			var w wire.JobView
 			w, err = remote.Delegate(ctx, f.transport, target, remote.Delegation{
 				RepoDir: p.mirrorDir(rec.Repo), Repo: rec.Repo, Commit: rec.Commit, Harness: rec.Harness, CreatedBy: p.name,
-				Prompt: rec.Prompt, OrderTimeout: f.orderTimeout, ID: rec.ID, ForkedFrom: rec.From, Retry: "`cflk fork --retry " + rec.ID + "`",
+				Prompt: rec.Prompt, OrderTimeout: f.orderTimeout, RunTimeout: runTimeout, ID: rec.ID, ForkedFrom: rec.From, Retry: "`cflk fork --retry " + rec.ID + "`",
 			})
 			v = cli.JobView(w)
 		}
