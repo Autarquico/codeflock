@@ -19,6 +19,7 @@ import (
 	"github.com/Autarquico/codeflock/internal/adapters/harness/claude"
 	"github.com/Autarquico/codeflock/internal/adapters/harness/codex"
 	"github.com/Autarquico/codeflock/internal/adapters/runtime/tmux"
+	"github.com/Autarquico/codeflock/internal/support/appfirewall"
 	"github.com/Autarquico/codeflock/internal/worker/sysinfo"
 )
 
@@ -87,6 +88,8 @@ type Options struct {
 	AuthStatus claude.AuthStatusRunner
 	// GOOS is the platform, for the checks that depend on it; empty is this one.
 	GOOS string
+	// Firewall runs the macOS firewall tool; nil runs the real one.
+	Firewall appfirewall.Runner
 	// RuntimeIsolated says the runtime confines the Runs (a container, a VM).
 	// The zero value is the host itself, which is what tmux and a process are.
 	RuntimeIsolated bool
@@ -134,6 +137,9 @@ func New(o Options) *Doctor {
 func (d *Doctor) Check(ctx context.Context) []Component {
 	out := []Component{d.runtime(ctx), d.git(ctx), d.disk()}
 	if c, warn := d.sshPath(ctx); warn {
+		out = append(out, c)
+	}
+	if c, warn := d.firewall(ctx); warn {
 		out = append(out, c)
 	}
 	for _, a := range d.o.Adapters {
