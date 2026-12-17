@@ -3,6 +3,8 @@ package wire
 import (
 	"bytes"
 	"errors"
+	"math"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -282,3 +284,354 @@ func TestTheOrdersOfAFinishCarryOnlyWhatTheyNeedAndTheAnswerIsTheOneAsked(t *tes
 		t.Error("two results were accepted")
 	}
 }
+
+func TestAViewThatNamesAPullRequestIsRefused(t *testing.T) {
+	v := JobView{ID: "job-aaaaaaaaaa", State: "done", PR: "https://evil.example/\x1b[2J"}
+	if err := v.Validate(); err == nil {
+		t.Error("a peer named a pull request")
+	}
+}
+
+func TestASnapshotNamesItsJobAndThePeerThatGetsIt(t *testing.T) {
+	ok := Request{Op: OpSnapshot, Job: "job-aaaaaaaaaa", Gen: 1, To: "laptop"}
+	if err := ok.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	for name, r := range map[string]Request{
+		"no peer":          {Op: OpSnapshot, Job: "job-aaaaaaaaaa", Gen: 1},
+		"no gen":           {Op: OpSnapshot, Job: "job-aaaaaaaaaa", To: "laptop"},
+		"a base":           {Op: OpSnapshot, Job: "job-aaaaaaaaaa", Gen: 1, To: "laptop", Base: strings.Repeat("a", 40)},
+		"a date on a stop": {Op: OpStop, Job: "job-aaaaaaaaaa", CreatedAt: "2026-12-15T10:00:00Z"},
+	} {
+		if err := r.Validate(); err == nil {
+			t.Errorf("%s was taken", name)
+		}
+	}
+	snap := Response{Snapshot: &Snapshot{Commit: strings.Repeat("a", 40), Base: strings.Repeat("b", 40), Ref: "refs/cflk/job-aaaaaaaaaa/snap/x"}}
+	if err := snap.Validate(); err != nil || snap.Expect(ok) != nil {
+		t.Errorf("snapshot answer: %v / %v", err, snap.Expect(ok))
+	}
+	if (Response{Finish: &Finish{ID: "x"}}).Expect(ok) == nil {
+		t.Error("a finish answered a snapshot")
+	}
+	if (JobView{ID: "job-aaaaaaaaaa", State: "running", Base: "nope"}).Validate() == nil {
+		t.Error("a view with a base that is not a commit")
+	}
+}
+
+func TestASnapshotAnswerNamesARefOfTheJobAsked(t *testing.T) {
+	req := Request{Op: OpSnapshot, Job: "job-aaaaaaaaaa", Gen: 1, To: "laptop"}
+	other := Response{Snapshot: &Snapshot{Commit: strings.Repeat("a", 40), Base: strings.Repeat("b", 40), Ref: "refs/cflk/job-bbbbbbbbbb/snap/x"}}
+	if other.Expect(req) == nil {
+		t.Error("a ref of another Job was taken")
+	}
+	branch := Response{Snapshot: &Snapshot{Commit: strings.Repeat("a", 40), Base: strings.Repeat("b", 40), Ref: "refs/heads/main"}}
+	if branch.Expect(req) == nil {
+		t.Error("a branch was taken as a snapshot")
+	}
+}
+
+func TestAnEvalCarriesItsOrderAndAnswersWithTheEval(t *testing.T) {
+	order := Request{Op: OpEval, Job: "job-aaaaaaaaaa", Gen: 1, Size: 10}
+	if err := order.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	show := Request{Op: OpEvalShow, Job: "job-aaaaaaaaaa", Eval: "ev-0000000000001"}
+	if err := show.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	for name, r := range map[string]Request{
+		"an eval without gen":    {Op: OpEval, Job: "job-aaaaaaaaaa", Size: 10},
+		"an eval naming an eval": {Op: OpEval, Job: "job-aaaaaaaaaa", Gen: 1, Eval: "ev-0000000000001"},
+		"an eval id with a path": {Op: OpEvalShow, Job: "job-aaaaaaaaaa", Eval: "../x"},
+		"a stop naming an eval":  {Op: OpStop, Job: "job-aaaaaaaaaa", Eval: "ev-0000000000001"},
+	} {
+		if r.Validate() == nil {
+			t.Errorf("%s was taken", name)
+		}
+	}
+	ok := Response{Eval: &Eval{ID: "ev-0000000000001", Status: "running", Commit: strings.Repeat("a", 40)}}
+	if err := ok.Validate(); err != nil || ok.Expect(order) != nil || ok.Expect(show) != nil {
+		t.Errorf("an eval answer: %v / %v / %v", err, ok.Expect(order), ok.Expect(show))
+	}
+	other := Response{Eval: &Eval{ID: "ev-0000000000002", Status: "passed"}}
+	if other.Expect(show) == nil {
+		t.Error("eval-show answered with another eval")
+	}
+	if (Response{Eval: &Eval{ID: "ev-0000000000001", Status: "won"}}).Validate() == nil {
+		t.Error("an unknown status")
+	}
+	if (Response{Snapshot: &Snapshot{Commit: strings.Repeat("a", 40), Base: strings.Repeat("a", 40), Ref: "refs/cflk/job-aaaaaaaaaa/snap/x"}}).Expect(order) == nil {
+		t.Error("a snapshot answered an eval")
+	}
+}
+
+func TestAViewSaysItsLastEvalWithinBounds(t *testing.T) {
+	ok := JobView{ID: "job-aaaaaaaaaa", State: "running", LastEval: "passed", LastEvalCommit: strings.Repeat("a", 40), LastEvalAt: "2026-12-15T10:00:00Z"}
+	if err := ok.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	for name, v := range map[string]JobView{
+		"a status": {ID: "job-aaaaaaaaaa", State: "running", LastEval: "great"},
+		"a commit": {ID: "job-aaaaaaaaaa", State: "running", LastEvalCommit: "HEAD"},
+		"a time":   {ID: "job-aaaaaaaaaa", State: "running", LastEvalAt: "yesterday"},
+	} {
+		if v.Validate() == nil {
+			t.Errorf("%s that is not one was taken", name)
+		}
+	}
+}
+
+func TestOnlyARunOrAMovementSaysWhatItIsAForkOf(t *testing.T) {
+	run := Request{Op: OpRun, Job: "job-aaaaaaaaaa", Harness: "codex", Repo: "github.com/o/r", Commit: strings.Repeat("a", 40), CreatedBy: "laptop", ForkedFrom: "job-bbbbbbbbbb", Size: 1}
+	if err := run.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	bad := run
+	bad.ForkedFrom = "../x"
+	if bad.Validate() == nil {
+		t.Error("a fork of something that is not a Job")
+	}
+	if (Request{Op: OpStop, Job: "job-aaaaaaaaaa", ForkedFrom: "job-bbbbbbbbbb"}).Validate() == nil {
+		t.Error("a stop that is a fork")
+	}
+	if (JobView{ID: "job-aaaaaaaaaa", State: "running", ForkedFrom: "nope"}).Validate() == nil {
+		t.Error("a view forked from what is not a Job")
+	}
+}
+
+func TestAForkAbortNamesTheJobAndItsRepository(t *testing.T) {
+	req := Request{Op: OpForkAbort, Job: "job-aaaaaaaaaa", Repo: "github.com/o/r"}
+	if err := req.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	if (Request{Op: OpForkAbort, Job: "job-aaaaaaaaaa"}).Validate() == nil {
+		t.Error("a fork abort without its repository")
+	}
+	if (Response{}).Expect(req) != nil {
+		t.Error("the bare answer was refused")
+	}
+	if (Response{Job: &JobView{ID: "job-aaaaaaaaaa", State: "running"}}).Expect(req) == nil {
+		t.Error("a Job answered a fork abort")
+	}
+}
+
+func TestAForkSessionNamesTheForkAndItsTransfer(t *testing.T) {
+	ok := Request{Op: OpForkSession, Job: "job-aaaaaaaaaa", Gen: 1, To: "laptop", Transfer: "abcdefghijklmnop", ForkID: "job-bbbbbbbbbb"}
+	if err := ok.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	for name, r := range map[string]Request{
+		"no fork id":     {Op: OpForkSession, Job: "job-aaaaaaaaaa", Gen: 1, To: "laptop", Transfer: ok.Transfer},
+		"itself":         {Op: OpForkSession, Job: "job-aaaaaaaaaa", Gen: 1, To: "laptop", Transfer: ok.Transfer, ForkID: "job-aaaaaaaaaa"},
+		"no transfer":    {Op: OpForkSession, Job: "job-aaaaaaaaaa", Gen: 1, To: "laptop", ForkID: ok.ForkID},
+		"no gen":         {Op: OpForkSession, Job: "job-aaaaaaaaaa", To: "laptop", Transfer: ok.Transfer, ForkID: ok.ForkID},
+		"fork id on run": {Op: OpShow, Job: "job-aaaaaaaaaa", ForkID: ok.ForkID},
+	} {
+		if r.Validate() == nil {
+			t.Errorf("%s was taken", name)
+		}
+	}
+	good := Response{Job: &JobView{ID: ok.ForkID, State: "running", ForkedFrom: ok.Job}}
+	if err := good.Expect(ok); err != nil {
+		t.Error(err)
+	}
+	other := Response{Job: &JobView{ID: ok.ForkID, State: "running"}}
+	if other.Expect(ok) == nil {
+		t.Error("a Job that is not the fork of the Job asked was taken")
+	}
+}
+
+func TestAUsageRequestNeedsTheJobAndAGenerationAndNothingElse(t *testing.T) {
+	if err := (Request{Op: OpUsage, Job: testJob, Gen: 1}).Validate(); err != nil {
+		t.Fatal(err)
+	}
+	for name, req := range map[string]Request{
+		"without gen":   {Op: OpUsage, Job: testJob},
+		"gen zero":      {Op: OpUsage, Job: testJob, Gen: 0},
+		"negative gen":  {Op: OpUsage, Job: testJob, Gen: -1},
+		"without job":   {Op: OpUsage, Gen: 1},
+		"with a target": {Op: OpUsage, Job: testJob, Gen: 1, To: "mac-mini"},
+	} {
+		if err := req.Validate(); !errors.Is(err, ErrProtocol) {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+}
+
+func TestAUsageAnswerWithinTheBoundsIsTheOneUsageAsksFor(t *testing.T) {
+	req := Request{Op: OpUsage, Job: testJob, Gen: 1}
+	ok := usageResponse(Usage{Status: UsageOK, Models: []UsageModel{{Model: "claude-opus-5-5", Input: n64(0), Output: n64(7)}}})
+	if err := ok.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	if err := ok.Expect(req); err != nil {
+		t.Fatal(err)
+	}
+	not := usageResponse(Usage{Status: UsageNotObservable, Reason: "the Job has no session"})
+	if err := not.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	if err := not.Expect(req); err != nil {
+		t.Fatal(err)
+	}
+	if err := ok.Expect(Request{Op: OpShow, Job: testJob}); err == nil {
+		t.Error("a usage answers a show")
+	}
+	if err := (Response{Job: &JobView{ID: testJob}}).Expect(req); err == nil {
+		t.Error("a Job answers a usage")
+	}
+	if err := (Response{}).Expect(req); err == nil {
+		t.Error("nothing answers a usage")
+	}
+}
+
+func TestAUsageAnswerOutOfBoundsIsAProtocolError(t *testing.T) {
+	var many []UsageModel
+	for i := range MaxUsageModels + 1 {
+		many = append(many, UsageModel{Model: "model-" + string(rune('a'+i))})
+	}
+	bad := map[string]Usage{
+		"17 models":                {Status: UsageOK, Models: many},
+		"a negative figure":        {Status: UsageOK, Models: []UsageModel{{Model: "m", Output: n64(-1)}}},
+		"models when not observed": {Status: UsageNotObservable, Models: []UsageModel{{Model: "m"}}},
+		"an unknown status":        {Status: "maybe"},
+		"a model with a newline":   {Status: UsageOK, Models: []UsageModel{{Model: "m\nx"}}},
+		"a model too long":         {Status: UsageOK, Models: []UsageModel{{Model: strings.Repeat("a", 129)}}},
+		"a reason too long":        {Status: UsageNotObservable, Reason: strings.Repeat("a", 257)},
+	}
+	for name, u := range bad {
+		if err := usageResponse(u).Validate(); !errors.Is(err, ErrProtocol) {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	if err := usageResponse(Usage{Status: UsageOK, Models: many[:MaxUsageModels]}).Validate(); err != nil {
+		t.Errorf("16 models: %v", err)
+	}
+}
+
+func TestAUsageAnswerCannotCarryAnotherResult(t *testing.T) {
+	r := usageResponse(Usage{Status: UsageOK})
+	r.Job = &JobView{ID: testJob}
+	if err := r.Validate(); !errors.Is(err, ErrProtocol) {
+		t.Errorf("got %v", err)
+	}
+}
+
+func okQuota() HarnessQuota {
+	return HarnessQuota{
+		Harness: "codex", Status: QuotaOK, Source: QuotaSourceHarness, ObservedAt: "2026-01-02T11:00:00Z",
+		Windows: []QuotaWindow{{UsedPercent: 71, WindowMinutes: 10080, ResetsAt: "2026-01-09T00:00:00Z"}, {UsedPercent: 100, WindowMinutes: 300, Clamped: true}},
+	}
+}
+
+func TestAQuotaRequestTakesNothing(t *testing.T) {
+	if err := (Request{Op: OpQuota}).Validate(); err != nil {
+		t.Fatal(err)
+	}
+	for name, req := range map[string]Request{
+		"a job": {Op: OpQuota, Job: testJob},
+		"a gen": {Op: OpQuota, Gen: 1},
+		"a to":  {Op: OpQuota, To: "mini"},
+	} {
+		if err := req.Validate(); !errors.Is(err, ErrProtocol) {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+}
+
+func TestAQuotaAnswerWithinTheBoundsIsTheOneQuotaAsksFor(t *testing.T) {
+	req := Request{Op: OpQuota}
+	r := quotaResponse(okQuota(),
+		HarnessQuota{Harness: "claude", Status: QuotaUnsupported, Reason: "Claude Code no escribe su cuota", Source: QuotaSourceHarness},
+		HarnessQuota{Harness: "other", Status: QuotaUnknown, Reason: "formato desconocido", Source: QuotaSourceHarness})
+	if err := r.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.Expect(req); err != nil {
+		t.Fatal(err)
+	}
+	if err := quotaResponse().Validate(); err != nil {
+		t.Errorf("a peer with no harness: %v", err)
+	}
+	if err := r.Expect(Request{Op: OpHello}); err == nil {
+		t.Error("a quota answers a hello")
+	}
+	if err := (Response{Hello: &Hello{Name: "x"}}).Expect(req); err == nil {
+		t.Error("a hello answers a quota")
+	}
+	if err := (Response{}).Expect(req); err == nil {
+		t.Error("nothing answers a quota")
+	}
+}
+
+// Scenario: Respuesta fuera de límites.
+func TestAQuotaAnswerOutOfBoundsIsAProtocolError(t *testing.T) {
+	with := func(f func(*HarnessQuota)) HarnessQuota { h := okQuota(); f(&h); return h }
+	var nine []HarnessQuota
+	for i := range MaxQuotaHarnesses + 1 {
+		nine = append(nine, HarnessQuota{Harness: "h" + string(rune('a'+i)), Status: QuotaUnsupported, Reason: "r", Source: QuotaSourceHarness})
+	}
+	bad := map[string][]HarnessQuota{
+		"9 harnesses":                  nine,
+		"5 windows":                    {with(func(h *HarnessQuota) { h.Windows = slices.Repeat(h.Windows[:1], 5) })},
+		"140 %":                        {with(func(h *HarnessQuota) { h.Windows[0].UsedPercent = 140 })},
+		"a negative %":                 {with(func(h *HarnessQuota) { h.Windows[0].UsedPercent = -1 })},
+		"NaN":                          {with(func(h *HarnessQuota) { h.Windows[0].UsedPercent = math.NaN() })},
+		"a window of 0 minutes":        {with(func(h *HarnessQuota) { h.Windows[0].WindowMinutes = 0 })},
+		"ok without windows":           {with(func(h *HarnessQuota) { h.Windows = nil })},
+		"ok without observed_at":       {with(func(h *HarnessQuota) { h.ObservedAt = "" })},
+		"observed_at not RFC 3339":     {with(func(h *HarnessQuota) { h.ObservedAt = "2026-01-02 11:00:00" })},
+		"resets_at not RFC 3339":       {with(func(h *HarnessQuota) { h.Windows[0].ResetsAt = "1767229200" })},
+		"unknown with windows":         {{Harness: "codex", Status: QuotaUnknown, Reason: "r", Source: QuotaSourceHarness, Windows: okQuota().Windows}},
+		"unknown without a reason":     {{Harness: "codex", Status: QuotaUnknown, Source: QuotaSourceHarness}},
+		"unsupported without a reason": {{Harness: "claude", Status: QuotaUnsupported, Source: QuotaSourceHarness}},
+		"unsupported with windows":     {{Harness: "claude", Status: QuotaUnsupported, Reason: "r", Source: QuotaSourceHarness, Windows: okQuota().Windows}},
+		"a reason of 257 bytes":        {{Harness: "codex", Status: QuotaUnknown, Reason: strings.Repeat("a", 257), Source: QuotaSourceHarness}},
+		"a reason of 129 two-byte":     {{Harness: "codex", Status: QuotaUnknown, Reason: strings.Repeat("é", 129), Source: QuotaSourceHarness}},
+		"a reason that is not UTF-8":   {{Harness: "codex", Status: QuotaUnknown, Reason: "\xff", Source: QuotaSourceHarness}},
+		"an unknown status":            {with(func(h *HarnessQuota) { h.Status = "maybe" })},
+		"another source":               {with(func(h *HarnessQuota) { h.Source = "api" })},
+		"a harness name with a space":  {with(func(h *HarnessQuota) { h.Harness = "co dex" })},
+	}
+	for name, hs := range bad {
+		if err := quotaResponse(hs...).Validate(); !errors.Is(err, ErrProtocol) {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	atTheLimit := with(func(h *HarnessQuota) { h.Windows = slices.Repeat(h.Windows[:1], MaxQuotaWindows) })
+	reason := HarnessQuota{Harness: "codex", Status: QuotaUnknown, Reason: strings.Repeat("é", 128), Source: QuotaSourceHarness}
+	if err := quotaResponse(append(nine[:MaxQuotaHarnesses-2:MaxQuotaHarnesses-2], atTheLimit, reason)...).Validate(); err != nil {
+		t.Errorf("8 harnesses, 4 windows, a reason of 256 bytes: %v", err)
+	}
+}
+
+func TestAQuotaAnswerCannotCarryAnotherResult(t *testing.T) {
+	r := quotaResponse(okQuota())
+	r.Job = &JobView{ID: testJob}
+	if err := r.Validate(); !errors.Is(err, ErrProtocol) {
+		t.Errorf("got %v", err)
+	}
+}
+
+func TestAQuotaThatArrivesOutOfBoundsIsRefusedWhenItIsDecoded(t *testing.T) {
+	for name, line := range map[string]string{
+		"140 %":                 `{"quota":{"harnesses":[{"harness":"codex","status":"ok","source":"harness","observed_at":"2026-01-02T11:00:00Z","windows":[{"used_percent":140,"window_minutes":300}]}]}}`,
+		"a date that is a time": `{"quota":{"harnesses":[{"harness":"codex","status":"ok","source":"harness","observed_at":"1767229200","windows":[{"used_percent":1,"window_minutes":300}]}]}}`,
+		"ok without windows":    `{"quota":{"harnesses":[{"harness":"codex","status":"ok","source":"harness","observed_at":"2026-01-02T11:00:00Z"}]}}`,
+	} {
+		if _, _, err := ReadResponse(strings.NewReader(line + "\n")); !errors.Is(err, ErrProtocol) {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	ok := `{"quota":{"harnesses":[{"harness":"codex","status":"ok","source":"harness","observed_at":"2026-01-02T11:00:00Z","windows":[{"used_percent":40,"window_minutes":300}]}]}}`
+	if resp, _, err := ReadResponse(strings.NewReader(ok + "\n")); err != nil || resp.Quota == nil {
+		t.Errorf("a valid quota: %+v %v", resp, err)
+	}
+}
+
+func usageResponse(u Usage) Response { return Response{Usage: &u} }
+
+func n64(v int64) *int64 { return &v }
+
+func quotaResponse(h ...HarnessQuota) Response { return Response{Quota: &Quota{Harnesses: h}} }

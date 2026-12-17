@@ -2,7 +2,7 @@
 
 The adapter of Claude Code (Anthropic). A Run gets it when it asks for
 `requirements.harness: claude-code`. This file documents it as §7.3 of
-`docs/codefabric-spec.md` asks every adapter to. Verified against
+`docs/codefabric-spec.md` (the Controller-era specification) asks every adapter to. Verified against
 `2.1.314 (Claude Code)`.
 
 Registered in the binaries: `cmd/cf` and the Worker daemon
@@ -124,7 +124,7 @@ Registered in the binaries: `cmd/cf` and the Worker daemon
    what is not JSON or not understood is skipped. Each line is mapped on its
    own, with no state between lines (the executor reads chunks of whole
    lines). `system/init` gives `session_started` with the session id and the
-   model. `result` gives the usage events (point 7) and then `result`;
+   model. `result` gives the `result` event;
    `is_error` or a subtype starting with `error` gives `error` and a failed
    `result` (a Claude Code without a login answers `is_error: true` with
    subtype `success`). `input_required` is the attempt to ask the person: a
@@ -133,14 +133,8 @@ Registered in the binaries: `cmd/cf` and the Worker daemon
    two events. Other denials, and `permission_denials` of the `result`, do
    not count. The exit code of the process is still what ends the Run.
 
-7. **Model and usage.** `ModelSelection` passes `--model`; `UsageEvents` is
-   declared. Usage has a single source, the `result` (it already adds up the
-   assistant messages, which are not counted): one event per entry of
-   `modelUsage` (by model name), or, with none, one event with no model from
-   `usage`: `input_tokens`, `output_tokens`, `cache_read_input_tokens`,
-   `cache_creation_input_tokens`. A field not reported is unknown, never 0.
-   `CollectUsage` reads the same from `events.jsonl`. Cost is not taken from
-   `total_cost_usd`. The shape of a successful stream is built from the
+7. **Model.** `ModelSelection` passes `--model`. The Controller reads no
+   usage. The shape of a successful stream is built from the
    documented schema (`testdata/success-handbuilt.jsonl`); only the failed one
    (`notlogged-2.1.314.jsonl`) is a real recording of 2.1.314.
 

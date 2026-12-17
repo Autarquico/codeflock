@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"errors"
-	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -91,70 +90,6 @@ func checkInput(t *testing.T, f Fixture) {
 	}
 }
 
-func checkUsage(t *testing.T, f Fixture) {
-	e := newEnv(t, f)
-	h := e.recorded(t)
-	var usage []harness.UsageEvent
-	var err error
-	e.homeUnchanged(t, "CollectUsage", func() { usage, err = e.a.CollectUsage(t.Context(), e.host, h) })
-	if !e.caps.UsageEvents {
-		isUnsupported(t, "CollectUsage", usage, err)
-		return
-	}
-	requireUsageFixture(t, f.ExpectUsage)
-	if err != nil {
-		t.Fatalf("UsageEvents is declared but CollectUsage: %v", err)
-	}
-	if !reflect.DeepEqual(usage, f.ExpectUsage) {
-		t.Errorf("CollectUsage =\n%s\nwant\n%s", usageString(usage), usageString(f.ExpectUsage))
-	}
-}
-
-// requireUsageFixture fails t unless want tells unknown, a known zero and a
-// known non-zero apart, which a parser that guesses would confuse.
-func requireUsageFixture(t *testing.T, want []harness.UsageEvent) {
-	t.Helper()
-	var unknown, zero, known bool
-	for _, u := range want {
-		for _, p := range usageFields(u) {
-			switch {
-			case p == nil:
-				unknown = true
-			case *p == 0:
-				zero = true
-			default:
-				known = true
-			}
-		}
-	}
-	if !unknown || !zero || !known {
-		t.Fatal("harnesstest: ExpectUsage needs an unknown (nil) field, a known zero and a known non-zero")
-	}
-}
-
-func usageFields(u harness.UsageEvent) []*int64 {
-	return []*int64{u.InputTokens, u.OutputTokens, u.CacheReadTokens, u.CacheWriteTokens, u.RequestCount, u.LatencyMS}
-}
-
-func usageString(us []harness.UsageEvent) string {
-	if us == nil {
-		return "  nil"
-	}
-	var b strings.Builder
-	for _, u := range us {
-		fields := make([]string, 0, 6)
-		for i, p := range usageFields(u) {
-			v := "?"
-			if p != nil {
-				v = fmt.Sprint(*p)
-			}
-			fields = append(fields, []string{"in", "out", "cache_read", "cache_write", "requests", "latency_ms"}[i]+"="+v)
-		}
-		fmt.Fprintf(&b, "  %s %s %s %s\n", u.At.Format(time.RFC3339), u.Provider, u.Model, strings.Join(fields, " "))
-	}
-	return b.String()
-}
-
 // readCloser is a source of Events that tells when it is closed.
 type readCloser struct {
 	io.Reader
@@ -193,8 +128,8 @@ func checkEvents(t *testing.T, f Fixture) {
 	ch, err := e.a.Events(t.Context(), h, src)
 	if errors.Is(err, harness.ErrUnsupported) {
 		isUnsupported(t, "Events", ch, err)
-		if e.caps.UsageEvents || e.caps.NeedsInputSignal {
-			t.Error("UsageEvents or NeedsInputSignal is declared but Events is unsupported")
+		if e.caps.NeedsInputSignal {
+			t.Error("NeedsInputSignal is declared but Events is unsupported")
 		}
 		return
 	}
@@ -208,14 +143,12 @@ func checkEvents(t *testing.T, f Fixture) {
 	if !reflect.DeepEqual(evs, f.ExpectEvents) {
 		t.Errorf("Events =\n%s\nwant\n%s", describe(evs), describe(f.ExpectEvents))
 	}
-	for kind, declared := range map[harness.EventKind]bool{harness.EventUsage: e.caps.UsageEvents, harness.EventInputRequired: e.caps.NeedsInputSignal} {
-		has := slices.ContainsFunc(evs, func(ev harness.Event) bool { return ev.Kind == kind })
-		switch {
-		case declared && !has:
-			t.Errorf("the capability of %s events is declared but the recording gave none", kind)
-		case !declared && has:
-			t.Errorf("the capability of %s events is not declared but Events gave one", kind)
-		}
+	asks := slices.ContainsFunc(evs, func(ev harness.Event) bool { return ev.Kind == harness.EventInputRequired })
+	switch {
+	case e.caps.NeedsInputSignal && !asks:
+		t.Errorf("the capability of %s events is declared but the recording gave none", harness.EventInputRequired)
+	case !e.caps.NeedsInputSignal && asks:
+		t.Errorf("the capability of %s events is not declared but Events gave one", harness.EventInputRequired)
 	}
 	garbage := "not json\n{\n[]\n{}\nnull\n\"usage\"\n{\"type\":\"harnesstest\"}\n\x00\x01\x02\n"
 	ch, err = e.a.Events(t.Context(), h, &readCloser{Reader: strings.NewReader(garbage)})

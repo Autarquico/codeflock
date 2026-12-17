@@ -116,18 +116,10 @@ func TestScenario_CodexAdapter_Contrato(t *testing.T) {
 		ExpectEvents: []harness.Event{
 			{Kind: harness.EventSessionStarted, SessionID: "01a1819d-734d-7a60-88f8-293969dcf0bd"},
 			{Kind: harness.EventAgentMessage, Message: "ok"},
-			{Kind: harness.EventUsage, Usage: &harness.UsageEvent{
-				InputTokens: i64(10326), CacheReadTokens: i64(7168), CacheWriteTokens: i64(0), OutputTokens: i64(5),
-			}},
 			{Kind: harness.EventResult, Result: &harness.Result{Summary: "ok"}},
 		},
-		ExpectUsage: []harness.UsageEvent{{
-			InputTokens: i64(10326), CacheReadTokens: i64(7168), CacheWriteTokens: i64(0), OutputTokens: i64(5),
-		}},
 	})
 }
-
-func i64(v int64) *int64 { return &v }
 
 // copyTree copies the files under src to dst, mode included.
 func copyTree(t *testing.T, src, dst string) {

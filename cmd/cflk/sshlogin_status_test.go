@@ -4,13 +4,10 @@ import (
 	"context"
 	"errors"
 	"os"
-	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
 	"time"
-
-	"github.com/Autarquico/codeflock/internal/peer/wire"
 )
 
 // No test asks the real `claude`: the answer of the probe is always a fake.
@@ -58,21 +55,15 @@ func TestAnExpiredClaudeLoginIsAProblemAndAProbeThatFailsIsNot(t *testing.T) {
 }
 
 func TestHelloDoesNotOfferAClaudeWhoseLoginIsClosed(t *testing.T) {
-	bin := t.TempDir()
-	for _, name := range []string{"claude", "codex"} {
-		if err := os.WriteFile(filepath.Join(bin, name), []byte("#!/bin/sh\n"), 0o700); err != nil { //nolint:gosec // a fake binary must be executable
+	t.Setenv("SSH_CONNECTION", "")
+	l := quotaPeer(t, t.TempDir(), "claude", "codex")
+	l.over.login = loginProblemCtx // the probe of production, over the fake `claude auth status`
+	hello := func() []string {
+		h, err := (peerService{l}).Hello(t.Context())
+		if err != nil {
 			t.Fatal(err)
 		}
-	}
-	t.Setenv("PATH", bin)
-	t.Setenv("SSH_CONNECTION", "")
-	tp := newTwoPeers(t)
-	hello := func() []string {
-		resp, _, err := tp.call(t, wire.Request{Op: wire.OpHello}, "")
-		if err != nil || resp.Hello == nil {
-			t.Fatalf("hello = %+v, %v", resp.Hello, err)
-		}
-		return resp.Hello.Harnesses
+		return h.Harnesses
 	}
 	fakeStatus(t, []byte(`{"loggedIn":true}`), nil)
 	if got := hello(); !slices.Equal(got, []string{"claude", "codex"}) {

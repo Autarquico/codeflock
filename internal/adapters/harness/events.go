@@ -11,8 +11,6 @@ type Event struct {
 	At        time.Time
 	SessionID string
 	Model     string
-	// Usage is set on EventUsage.
-	Usage *UsageEvent
 	// Result is set on EventResult.
 	Result *Result
 	// Message is set on EventError, EventInputRequired and EventAgentMessage.
@@ -30,7 +28,6 @@ type EventKind string
 // The kinds of event.
 const (
 	EventSessionStarted EventKind = "session_started"
-	EventUsage          EventKind = "usage"
 	EventInputRequired  EventKind = "input_required"
 	EventResult         EventKind = "result"
 	// EventAgentMessage is a message of the agent that may turn out to be the
@@ -45,22 +42,6 @@ const (
 	// not the last word.
 	EventTurnActivity EventKind = "turn_activity"
 )
-
-// UsageEvent is the usage of one model request (§14.4). A nil field is
-// unknown, which is not the same as 0: the harness did not report it, and it
-// is never filled with a guess. Cost is not here: it is derived where
-// there is pricing (§14.6).
-type UsageEvent struct {
-	At               time.Time
-	Provider         string
-	Model            string
-	InputTokens      *int64
-	OutputTokens     *int64
-	CacheReadTokens  *int64
-	CacheWriteTokens *int64
-	RequestCount     *int64
-	LatencyMS        *int64
-}
 
 // Result is how the harness reports the end of its work.
 type Result struct {

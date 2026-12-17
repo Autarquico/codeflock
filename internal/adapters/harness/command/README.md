@@ -3,7 +3,7 @@
 The generic harness of the first phase. It runs the prompt of the Run as a
 POSIX shell script, with no model behind it. A Run gets it only when it asks
 for `requirements.harness: command`. This file documents it as §7.3 of
-`docs/codefabric-spec.md` asks every adapter to.
+`docs/codefabric-spec.md` (the Controller-era specification) asks every adapter to.
 
 1. **Installation.** There is nothing to install. `Detect` says it is
    installed when the shell its Runs are started with, `/bin/sh`, is an
@@ -37,9 +37,7 @@ for `requirements.harness: command`. This file documents it as §7.3 of
    is unsupported, and so are `SendInput` and the input signal. The end of the
    Run is the exit code of the script.
 
-7. **Model and usage.** It has no model and no usage. `ModelSelection` and
-   `UsageEvents` are false, and `CollectUsage` is unsupported: a Run of
-   `command` reports no usage rather than a usage of zero.
+7. **Model.** It has no model: `ModelSelection` is false.
 
 8. **Checkpoint and handoff.** There is no native state to export, so
    `Checkpoint` is unsupported. A handoff of a Run of `command` carries only

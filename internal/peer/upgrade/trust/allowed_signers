@@ -1,0 +1,3 @@
+# BEGIN allowed_signers
+release@codefabric namespaces="codefabric-release" ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOZwPPPOq0JVZPk3SPcMUDHnCNq5WLxZwBXDdpGq8s1p
+# END allowed_signers

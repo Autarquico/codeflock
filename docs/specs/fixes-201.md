@@ -1,5 +1,5 @@
 ---
-codename: codefabric
+codename: codeflock
 title: Arreglos de la batería de live-attach y Claude Code (beta.5)
 type: task
 status: shipped

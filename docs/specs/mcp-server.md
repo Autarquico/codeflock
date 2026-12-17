@@ -1,5 +1,5 @@
 ---
-codename: codefabric
+codename: codeflock
 title: Servidor MCP
 type: task
 status: shipped
@@ -21,6 +21,8 @@ updated: 2026-11-07
 ---
 
 # Servidor MCP y skills para Claude Code y Codex
+
+> **Desde la v0.5 (red de peers) esto describe el servidor con Controller.** Hoy los perfiles son solo `read` y `write` (`internal/mcp/server.go`) y las tools son `peers_list` y `jobs_*` (`internal/mcp/tools.go`); `workers.drain` y los perfiles `execute`/`modify` ya no existen. Ninguna tool es de shell, pero los agentes que lanza `jobs_run` sí ejecutan comandos en su peer: los de Claude con `bypassPermissions` (`internal/peer/runner/claude.go`), los de Codex con la configuración de Codex de ese peer.
 
 ## Contexto / problema
 

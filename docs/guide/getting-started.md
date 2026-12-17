@@ -30,14 +30,14 @@ This guide describes the behaviour of the 0.5.0 betas. Verified with the real CL
 On every machine of the network:
 
 ```sh
-curl -fsSL https://github.com/Autarquico/codeflock/releases/download/v0.5.0-beta.3/install.sh | CFLK_VERSION=v0.5.0-beta.3 sh
+curl -fsSL https://github.com/Autarquico/codeflock/releases/download/v0.8.0-beta.1/install.sh | CFLK_VERSION=v0.8.0-beta.1 sh
 ```
 
 `releases/latest` skips prereleases, so while 0.5.0 is a beta, pin the version as above. The installer puts `cflk` in `~/.local/bin`. Two variables change that:
 
 | Variable | Meaning |
 | --- | --- |
-| `CFLK_VERSION` | The version to install, such as `v0.5.0-beta.3`. |
+| `CFLK_VERSION` | The version to install, such as `v0.8.0-beta.1`. |
 | `CFLK_INSTALL_DIR` | Where to put `cflk`. Default: `~/.local/bin`. |
 
 Before it installs anything, the script checks an OpenSSH signature on the list of checksums, then the checksum of the archive. It needs OpenSSH 8.2 or later (`ssh-keygen`). If a check fails, nothing is written. The installer and its signing chain are tested in CI against a throwaway key; it has not yet been verified on a clean machine against a published release.
@@ -75,6 +75,15 @@ peers = ["mac-mini.local", "omarch01"]
 [cflk_path]
 "mac-mini.local" = "bin/cflk"
 ```
+
+A peer serves the conversation of its Jobs (what the agent said and did, one page at a time) to other peers only if its own config says so; by default it does not, and the others get `CF_TRANSCRIPT_NOT_SHARED`. Reading a Job that runs on the machine you type on never needs it.
+
+```toml
+[transcript]
+share = true
+```
+
+A conversation can hold secrets the agent read or wrote. The peer redacts what it can know (words with an `@`, URLs with a query or fragment) before anything leaves, but it does not know your tokens or keys: share only with machines you trust to read your sessions.
 
 On the peer, `cflk peer` adds the `PATH` of your login shell and the usual directories (`~/.local/bin`, Homebrew, mise) to its own, so `tmux`, `git`, `claude` and `codex` are found as in your terminal. Check it from here:
 

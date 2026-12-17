@@ -33,7 +33,7 @@ func (a claudeAgent) Prepare(ctx context.Context, in Input) (Plan, error) {
 		return Plan{}, err
 	}
 	settings := filepath.Join(in.LaunchDir, ClaudeSettingsFile)
-	if err := writeClaudeSettings(settings, in.Waiting); err != nil {
+	if err := writeClaudeSettings(settings, in.Waiting, in.LaunchDir, in.HookCmd); err != nil {
 		return Plan{}, err
 	}
 	run := interactive(in)
@@ -76,10 +76,19 @@ func (claudeAgent) Discover(context.Context, Input, time.Time, time.Time) ([]str
 	return nil, nil
 }
 
-// writeClaudeSettings installs the hooks that say that the agent waits: Stop, the
-// end of a turn, writes the marker, and UserPromptSubmit, which also fires for
-// text that arrives through tmux, removes it.
-func writeClaudeSettings(path, marker string) error {
+// writeClaudeSettings installs the hooks that say that the agent waits: Stop,
+// the end of a turn, writes the marker, and UserPromptSubmit, which also fires
+// for text that arrives through tmux, removes it. With hookCmd, Stop runs it
+// with the launch directory instead: it writes the marker and tells the person.
+func writeClaudeSettings(path, marker, launchDir string, hookCmd []string) error {
+	stop := "touch -- " + shellQuote(marker)
+	if len(hookCmd) > 0 {
+		quoted := make([]string, 0, len(hookCmd)+1)
+		for _, a := range append(append([]string{}, hookCmd...), launchDir) {
+			quoted = append(quoted, shellQuote(a))
+		}
+		stop = strings.Join(quoted, " ")
+	}
 	hook := func(command string) []map[string]any {
 		return []map[string]any{{"hooks": []map[string]any{{"type": "command", "command": command}}}}
 	}
@@ -88,7 +97,7 @@ func writeClaudeSettings(path, marker string) error {
 		// disclaimer; this setting is what newer versions read instead of .claude.json.
 		"skipDangerousModePermissionPrompt": true,
 		"hooks": map[string]any{
-			"Stop":             hook("touch -- " + shellQuote(marker)),
+			"Stop":             hook(stop),
 			"UserPromptSubmit": hook("rm -f -- " + shellQuote(marker)),
 		},
 	}, "", "  ")

@@ -59,7 +59,7 @@ type Ownership string
 
 // The owners of a component.
 const (
-	// Managed is owned by CodeFabric: apply writes and deletes it.
+	// Managed is owned by Code Flock: apply writes and deletes it.
 	Managed Ownership = "managed"
 	// Local is owned by the person: apply never deletes or overwrites it.
 	Local Ownership = "local"

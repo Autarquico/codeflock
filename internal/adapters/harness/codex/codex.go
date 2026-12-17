@@ -46,7 +46,6 @@ func (Adapter) Capabilities() harness.Capabilities {
 		Modes:                  []domain.Mode{domain.ModeHeadless, domain.ModeInteractive},
 		Resume:                 true,
 		NativeCheckpoint:       true,
-		UsageEvents:            true,
 		ModelSelection:         true,
 		ConfigIsolation:        true,
 		PreapprovedPermissions: true,

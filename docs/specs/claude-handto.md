@@ -1,5 +1,5 @@
 ---
-codename: codefabric
+codename: codeflock
 title: /handto desde Claude Code
 type: task
 status: shipped

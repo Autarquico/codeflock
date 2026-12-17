@@ -228,9 +228,15 @@ func peerOf(n tsNode) (Peer, bool) {
 //
 //	[cflk_path]            # optional: where cflk is on a peer, from its $HOME
 //	"mac-mini.local" = "bin/cflk"
+//
+//	[transcript]         # optional: serve the transcripts of my Jobs to other peers
+//	share = true
 type File struct {
-	Peers    []string          `toml:"peers"`
-	CflkPath map[string]string `toml:"cflk_path"`
+	Peers      []string          `toml:"peers"`
+	CflkPath   map[string]string `toml:"cflk_path"`
+	Transcript struct {
+		Share bool `toml:"share"`
+	} `toml:"transcript"`
 }
 
 // ReadConfig reads the config file at path; none is an empty File.

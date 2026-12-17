@@ -37,6 +37,7 @@ const (
 	CodeRepoConfigInvalid        Code = "CF_REPO_CONFIG_INVALID"
 	CodeIdempotencyMismatch      Code = "CF_IDEMPOTENCY_MISMATCH"
 	CodeInProgress               Code = "CF_IN_PROGRESS"
+	CodeEvalFailed               Code = "CF_EVAL_FAILED"
 	CodeCursorExpired            Code = "CF_CURSOR_EXPIRED"
 	CodeConfirmationStale        Code = "CF_CONFIRMATION_STALE"
 	CodeNotImplemented           Code = "CF_NOT_IMPLEMENTED"
@@ -44,8 +45,16 @@ const (
 	CodePeerUnreachable Code = "CF_PEER_UNREACHABLE"  // could not be reached: offline, no ssh, no cflk
 	CodePeerNoAnswer    Code = "CF_PEER_NO_ANSWER"    // was reached and did not answer in time
 	CodeNoCandidatePeer Code = "CF_NO_CANDIDATE_PEER" // no reachable peer can take the Job
+	CodeGHUnavailable   Code = "CF_GH_UNAVAILABLE"    // gh is missing or failed: the branch is pushed, the PR is not done
 	CodeInvalidRequest  Code = "CF_INVALID_REQUEST"
 	CodeInternal        Code = "CF_INTERNAL"
+)
+
+// Codes of the transcript op: the owner does not share its transcripts with
+// other peers, and the cursor of a page does not fit the session any more.
+const (
+	CodeTranscriptNotShared Code = "CF_TRANSCRIPT_NOT_SHARED"
+	CodeTranscriptReset     Code = "CF_TRANSCRIPT_RESET"
 )
 
 // Error is a failure that carries a §40 code. Parsing and invariant failures
@@ -85,6 +94,9 @@ var exitCodes = map[Code]int{
 	CodeDependencyCycle:          4,
 	CodeCursorExpired:            4,
 	CodePolicyDenied:             5,
+	CodeEvalFailed:               5,
+	CodeTranscriptNotShared:      5,
+	CodeTranscriptReset:          4,
 	CodeBudgetExceeded:           5,
 	CodeSecretUnavailable:        5,
 	CodeControllerUnreachable:    6,
@@ -115,10 +127,4 @@ func ExitCode(code Code) int {
 		return n
 	}
 	return exitCodeUnclassified
-}
-
-func invalidTransition(machine, from, event string) *Error {
-	return NewError(CodeInvalidTransition,
-		fmt.Sprintf("%s: event %q is not valid in state %q", machine, event, from),
-		map[string]any{"machine": machine, "state": from, "event": event})
 }

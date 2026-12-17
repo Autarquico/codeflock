@@ -22,6 +22,7 @@ import (
 	"time"
 
 	"github.com/Autarquico/codeflock/internal/adapters/harness/claude"
+	"github.com/Autarquico/codeflock/internal/adapters/harness/codex"
 	"github.com/Autarquico/codeflock/internal/cli"
 	"github.com/Autarquico/codeflock/internal/domain"
 	"github.com/Autarquico/codeflock/internal/peer/discovery"
@@ -129,6 +130,7 @@ type movePeer struct {
 	*localJobs
 	name   string
 	home   string
+	config string // the config file of this peer: it does not exist until a test writes it
 	faults *crashFaults
 	have   bool // the harness is installed
 	broken atomic.Bool
@@ -155,9 +157,7 @@ var errCut = errors.New("the connection was cut")
 
 func newMoveNet(t *testing.T, steps []fakeharness.Step, names ...string) *moveNet {
 	t.Helper()
-	if _, err := exec.LookPath("tmux"); err != nil {
-		t.Skip("tmux is not installed")
-	}
+	requireTmux(t)
 	t.Setenv("HOME", t.TempDir())
 	repoWithOrigin(t)
 	n := &moveNet{t: t, peers: map[string]*movePeer{}, dialer: &remotetest.Dialer{Peers: map[string]remotetest.ServeFunc{}}, log: filepath.Join(t.TempDir(), "launches")}
@@ -171,23 +171,25 @@ func newMoveNet(t *testing.T, steps []fakeharness.Step, names ...string) *moveNe
 	}
 	seq := new(int)
 	for _, name := range names {
-		mp := &movePeer{name: name, home: t.TempDir(), faults: &crashFaults{}, have: true}
+		mp := &movePeer{name: name, home: t.TempDir(), config: filepath.Join(t.TempDir(), "config.toml"), faults: &crashFaults{}, have: true}
 		ss := sessions.New()
 		ss.ConfigDirs = map[string]string{claude.ID: mp.home}
 		mp.localJobs = newLocalJobs("/cflk", overrides{
-			name: name, root: shortDir(t), share: t.TempDir(), sessions: ss, faults: mp.faults,
-			installed: func(string) bool { return mp.have },
-			agents:    map[string]runner.Agent{claude.ID: moveAgent{script: script, home: mp.home, peer: name, log: n.log, seq: seq, broken: &mp.broken}},
+			name: name, root: shortDir(t), share: t.TempDir(), config: mp.config, sessions: ss, faults: mp.faults,
+			installed: func(string) bool { return mp.have }, login: loggedIn,
+			agents: map[string]runner.Agent{
+				claude.ID: moveAgent{script: script, home: mp.home, peer: name, log: n.log, seq: seq, broken: &mp.broken},
+				codex.ID:  moveAgent{script: script, home: mp.home, peer: name, log: n.log, seq: seq, broken: &mp.broken},
+			},
 			wrapper:   func(dir string) []string { return []string{"/usr/bin/env", asWrapper + "=" + dir, os.Args[0]} },
+			evaluator: func(dir string) []string { return []string{"/usr/bin/env", asEvaluator + "=" + dir, os.Args[0]} },
 			stopper:   runner.Stopper{Grace: 200 * time.Millisecond, KillWait: 2 * time.Second, Poll: 10 * time.Millisecond},
 		})
 		p, err := mp.open()
 		if err != nil {
 			t.Fatal(err)
 		}
-		if err := p.tmux.Check(t.Context()); err != nil {
-			t.Skipf("tmux: %v", err)
-		}
+		requireWorkingTmux(t, p.tmux.Check(t.Context()))
 		t.Cleanup(func() {
 			ctx := context.WithoutCancel(t.Context())
 			jobs, _ := p.store.List()
@@ -640,7 +642,8 @@ func TestAJobWhoseAgentSurvivesTheStopIsNotMoved(t *testing.T) {
 	if got := n.record(t, "laptop", v.ID); got.State != job.Stopping || got.Move != nil {
 		t.Fatalf("source = %+v", got)
 	}
-	if _, err := n.peers["mini"].store().Get(v.ID); err == nil || len(n.dialer.Dialed) != 0 {
+	// The one request to the destination is the hello that checks its version.
+	if _, err := n.peers["mini"].store().Get(v.ID); err == nil || len(n.dialer.Dialed) != 1 {
 		t.Fatalf("something was sent: %v", n.dialer.Dialed)
 	}
 }

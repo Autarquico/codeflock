@@ -65,7 +65,7 @@ Settings > Pages > Source: **GitHub Actions**. `pages.yml` publica el sitio cuan
 
 ## 5. Hacer el tag
 
-Con el commit ya en `main` y todos los checks requeridos de `ci.yml` en verde (`packaging/release/required-checks.txt`):
+Con el commit ya en `main` y todos los checks requeridos de `ci.yml` en verde (`packaging/release/required-checks.txt`), desde el clon del repo `Autarquico/codeflock` (con `origin` apuntando a él):
 
 ```sh
 git switch main && git pull --ff-only
@@ -178,6 +178,31 @@ Lleva sobre beta.2:
 
 Mismo flujo que beta.1 desde el paso 3, con el tag `v0.5.0-beta.3` sobre `main` tras mergear el PR que sube los comandos de instalación a beta.3.
 
+### v0.8.0-beta.1 (flota, experimentos y visibilidad en una sola release)
+
+La 0.6 y la 0.7 no se publican sueltas: sin release no hay forma de probarlas en la flota, así que entran juntas en la 0.8. Lleva sobre la 0.5:
+
+- **Limpieza (#242–#246):** issues obsoletos de #141/#156, followups de release de #143, `mcp install` de #141, resto del renombrado de #177 y el código muerto del Controller.
+- **Mantener la flota (#247–#254):** la versión en la red y el estado `outdated` (#248), `cflk peers upgrade` (#249), `doctor` con versiones mezcladas (#253), los avisos `[notify]` por ntfy y hook (#250) y el MCP por HTTP (#254).
+- **Experimentos (#251, #255–#261):** `pull --finish --pr|--merge` (#255), snapshot y `cflk diff` (#256), `cflk eval` y `pull --finish --eval` (#258, #260), `cflk fork` con y sin conversación (#257, #261).
+- **Visibilidad (#259, #262–#271):** tokens por Job (`show`, `ps --json --usage`), cuota en `cflk peers`, `cflk models [status]`, `cflk transcript [--follow]`, `cflk stats` e `history.jsonl`, y el panel de uso del `tui`.
+
+Todo llega en un único PR de integración (`release/v0.8`) que mergea esos PRs en orden y resuelve sus cruces: `created_at` y `base` quedan como cadena RFC 3339 en `job.json` y en la red, `stats` fecha por `created_at`, y los ops nuevos (`usage`, `quota`, `transcript`, `stats`, `snapshot`, `eval`, `fork-*`) solo se hablan entre peers de la misma minor. Mismo flujo que beta.1 desde el paso 3, con el tag `v0.8.0-beta.1` sobre `main`.
+
+#### Prueba real de la flota (pendiente)
+
+Con la beta instalada en el MacBook y la 0.5 en el resto:
+
+1. **Versiones.** `cflk peers` en el MacBook: omarch01, Mac mini y omarch02 salen `outdated` con su versión y la pista de `install.sh`; `cflk doctor` avisa de los tres. `cflk run --on any` elige solo peers de la 0.8 y `cflk move` a un peer `outdated` se niega sin parar el agente.
+2. **Upgrade.** Instalar la beta a mano (`install.sh`) en un peer y, desde el MacBook, `cflk peers upgrade --all --version v0.8.0-beta.1 --dry-run` y luego sin `--dry-run`: los demás quedan en la beta, con un Job vivo en uno de ellos que sigue `running` y responde a `send`, `stop` y `resume`. Un peer con Homebrew se niega con la pista de `brew upgrade`.
+3. **Lo pendiente de la 0.5.** Entrar en un Job desde el `tui`; `mcp install --codex` y devolver un Job de Codex a su peer; moves MacBook↔Mac mini y a omarch02; attach con el plazo de 15 s; login caducado, `ps`/`clean`, `/handto` y `/workers`.
+4. **Avisos.** `[notify]` con un topic de ntfy en dos peers: un aviso por turno cuando Claude y Codex esperan, `done` y `failed` al acabar, ninguno al hacer `stop` o `move`, un solo `done` con `pull --finish`. `cflk notify test` en cada uno.
+5. **MCP por HTTP.** `cflk mcp serve --http <IP de la tailnet>:7391` en el Mac mini; en el MacBook `cflk mcp install --claude --http http://mac-mini:7391/` con `CFLK_MCP_TOKEN` exportado, y Claude Code lista los Jobs de la red. `cflk mcp token --rotate` en el Mac mini corta al cliente.
+6. **Experimentos.** `cflk fork` de un Job de Claude a Codex en otro peer y con conversación en el mismo harness; `cflk diff` entre ambos; un `cflk eval --wait` largo que no para al agente; `pull --finish --eval -- make test` que falla y deja el Job `stopped`; `pull --finish --pr` contra `cflk-sandbox` con un PR real y `--merge` en terminal.
+7. **Visibilidad.** `cflk show` con la fila `tokens` en un Job de Claude y en uno de Codex; `cflk peers` con la columna `QUOTA` de Codex; `cflk models status` con las páginas de estado reales y `cflk models` con y sin admin key; `cflk transcript --follow` con un `[transcript] share` en el dueño y latencia por debajo de 2 s; `cflk stats --by peer`; colores y panel de uso del `tui` en una terminal real.
+
+Lo que se haga se anota aquí con fecha y el commit, como en la 0.5. Tras la prueba, `v0.8.0`.
+
 ## 6. Verificar una release a mano
 
 Con la release ya publicada:
@@ -218,8 +243,8 @@ gh release download vX.Y.Z -R Autarquico/codeflock -p 'checksums.txt*' --dir "$f
 echo "$f/codeflock.rb"
 ```
 
-`checksums.txt` y `checksums.txt.sig` deben estar juntos; `$repo/install.sh` es el del repo en el commit del tag
-(nunca el de la release; tras una revocación, el de `main`). El script
+`checksums.txt` y `checksums.txt.sig` deben estar juntos; `$repo/install.sh` es el del repo en el commit del tag,
+nunca el de la release (tras una revocación, ver §8). El script
 verifica la firma antes de leer nada y rechaza versiones con sufijo, plataformas que faltan o repetidas, y una
 cabecera distinta de `vX.Y.Z`. No emite nada si falla.
 

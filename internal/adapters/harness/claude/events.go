@@ -31,26 +31,8 @@ type line struct {
 		Content json.RawMessage `json:"content"`
 	} `json:"message"`
 	// The rest is the result.
-	IsError    bool             `json:"is_error"`
-	Result     string           `json:"result"`
-	Usage      *tokens          `json:"usage"`
-	ModelUsage map[string]model `json:"modelUsage"`
-}
-
-// tokens is the usage of a result, with the names of the Anthropic API.
-type tokens struct {
-	Input      *int64 `json:"input_tokens"`
-	Output     *int64 `json:"output_tokens"`
-	CacheRead  *int64 `json:"cache_read_input_tokens"`
-	CacheWrite *int64 `json:"cache_creation_input_tokens"`
-}
-
-// model is the usage of one model in modelUsage, in camel case.
-type model struct {
-	Input      *int64 `json:"inputTokens"`
-	Output     *int64 `json:"outputTokens"`
-	CacheRead  *int64 `json:"cacheReadInputTokens"`
-	CacheWrite *int64 `json:"cacheCreationInputTokens"`
+	IsError bool   `json:"is_error"`
+	Result  string `json:"result"`
 }
 
 // block is an element of the content of an assistant message.
@@ -144,10 +126,10 @@ func askedQuestion(content json.RawMessage) (question, bool) {
 	return q, true
 }
 
-// result is the usage of the Run, then its end. An error result is a failed
-// Run; is_error says so even when the subtype is "success".
+// result is the end of the Run. An error result is a failed Run; is_error
+// says so even when the subtype is "success".
 func result(l line) []harness.Event {
-	evs := usageEvents(l)
+	var evs []harness.Event
 	if failed := l.IsError || strings.HasPrefix(l.Subtype, "error"); failed {
 		msg := l.Result
 		if msg == "" {

@@ -12,11 +12,14 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"time"
 	"unicode"
 
 	"github.com/spf13/cobra"
 
 	"github.com/Autarquico/codeflock/internal/domain"
+	"github.com/Autarquico/codeflock/internal/providers/status"
+	"github.com/Autarquico/codeflock/internal/providers/usage"
 	"github.com/Autarquico/codeflock/internal/worker/doctor"
 )
 
@@ -33,6 +36,12 @@ type Options struct {
 	Doctor func(ctx context.Context, fix bool) ([]doctor.Component, error)
 	// Jobs is the peer the job commands act on; nil answers CF_NOT_IMPLEMENTED.
 	Jobs Jobs
+	// ModelsStatus reads the status of the model providers; nil reads their
+	// public status pages.
+	ModelsStatus func(ctx context.Context) status.Report
+	// ModelsUsage reads the usage of the organization at the providers over
+	// since; nil reads it with the admin keys of the environment.
+	ModelsUsage func(ctx context.Context, since time.Duration) usage.Report
 	// Commands are more commands of the root, which cmd/cflk composes with what
 	// only it can build (`cflk mcp`).
 	Commands []*cobra.Command
@@ -40,11 +49,20 @@ type Options struct {
 	// Notify is the program Codex runs at the end of a turn (`cflk internal notify`).
 	Wrapper func(launchDir string) error
 	Notify  func(marker, sessionFile, payload string) error
+	// Hook is the hook of a harness (`cflk internal hook waiting LAUNCHDIR`), and
+	// Notice the detached process that tells the person (`cflk internal notice`).
+	Hook   func(event, launchDir string) error
+	Notice func(launchDir, event, key string) error
+	// EvalRunner is `cflk internal eval DIR`: the process of an eval.
+	EvalRunner func(evalDir string) error
 	// PeerServe answers one request of another peer read from stdin on stdout
 	// (`cflk peer`), and PeerAttach enters a Job's terminal for it
 	// (`cflk peer attach`). Both are what `ssh <peer> cflk peer` runs.
 	PeerServe  func(ctx context.Context, stdin io.Reader, stdout io.Writer) error
-	PeerAttach func(ctx context.Context, id string, readOnly bool) error
+	PeerAttach func(ctx context.Context, id string, readOnly bool, callerVersion string) error
+	// Interactive says whether the command runs on a terminal a person types
+	// in; nil says it does not. Only there may `pull --finish --merge` ask.
+	Interactive func() bool
 }
 
 // ExecuteWith runs the cf command tree with the composition of the binary and
@@ -73,11 +91,23 @@ func RunContextWith(ctx context.Context, opts Options, args []string, stdin io.R
 	root.InitDefaultCompletionCmd()
 	reportUsageAsInvalidRequest(root)
 	if err := root.ExecuteContext(ctx); err != nil {
+		var quiet exitCode
+		if errors.As(err, &quiet) {
+			return int(quiet)
+		}
 		debug, _ := root.PersistentFlags().GetBool(flagDebug)
 		return report(stdout, stderr, err, jsonRequested(root, args), debug)
 	}
 	return 0
 }
+
+// exitCode ends a command that already said what happened with that code,
+// printing nothing more: `cflk eval --wait` of an eval that did not pass.
+type exitCode int
+
+func (c exitCode) Error() string { return fmt.Sprintf("exit %d", int(c)) }
+
+func exitWith(code int) error { return exitCode(code) }
 
 // jsonRequested also looks at the raw arguments: a usage error can stop flag
 // parsing before --json was read, and its report must still be JSON.
@@ -152,10 +182,11 @@ func humanError(e *domain.Error, debug bool) string {
 }
 
 // printable drops control characters from text that came from outside, so
-// it cannot move the cursor, recolour the terminal or fake extra lines.
+// it cannot move the cursor, recolour the terminal, fake extra lines or
+// reorder what is printed around it.
 func printable(s string) string {
 	return strings.Map(func(r rune) rune {
-		if unicode.IsControl(r) {
+		if unicode.IsControl(r) || unicode.Is(unicode.Bidi_Control, r) {
 			return -1
 		}
 		return r
@@ -176,6 +207,7 @@ func newRootCmd(opts Options) *cobra.Command {
 	flags.Bool(flagDebug, false, "show the details of an error")
 	root.AddCommand(newVersionCmd(), newDoctorCmd(opts))
 	root.AddCommand(newJobCmds(opts)...)
+	root.AddCommand(newModelsCmd(opts))
 	root.AddCommand(opts.Commands...)
 	return root
 }

@@ -30,9 +30,7 @@ func realPeers(t *testing.T, binary string) *fleet {
 	if _, err := exec.LookPath(binary); err != nil {
 		t.Skipf("%s is not installed", binary)
 	}
-	if _, err := exec.LookPath("tmux"); err != nil {
-		t.Skip("tmux is not installed")
-	}
+	requireTmux(t)
 	repoWithOrigin(t)
 	// Codex runs this as its notify program: marker, session file and payload follow.
 	notify := filepath.Join(shortDir(t), "cflk")

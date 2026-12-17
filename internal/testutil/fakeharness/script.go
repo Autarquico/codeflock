@@ -38,8 +38,6 @@ type Line struct {
 	At        *time.Time        `json:"at,omitempty"`
 	SessionID string            `json:"session_id,omitempty"`
 	Model     string            `json:"model,omitempty"`
-	// Usage is set on a usage line.
-	Usage *Usage `json:"usage,omitempty"`
 	// Result is set on a result line.
 	Result *Result `json:"result,omitempty"`
 	// Message is set on an error or input_required line.
@@ -48,19 +46,6 @@ type Line struct {
 	// and offers answers.
 	ID      string   `json:"id,omitempty"`
 	Options []string `json:"options,omitempty"`
-}
-
-// Usage is the usage of a usage line. A field left out is unknown; one that
-// is 0 is a known zero.
-type Usage struct {
-	Provider         string `json:"provider,omitempty"`
-	Model            string `json:"model,omitempty"`
-	InputTokens      *int64 `json:"input_tokens,omitempty"`
-	OutputTokens     *int64 `json:"output_tokens,omitempty"`
-	CacheReadTokens  *int64 `json:"cache_read_tokens,omitempty"`
-	CacheWriteTokens *int64 `json:"cache_write_tokens,omitempty"`
-	RequestCount     *int64 `json:"request_count,omitempty"`
-	LatencyMS        *int64 `json:"latency_ms,omitempty"`
 }
 
 // Result is the result of a result line.
@@ -206,10 +191,6 @@ func checkTimeout(step string, ms int64) error {
 
 func (l Line) check() error {
 	switch l.Type {
-	case harness.EventUsage:
-		if l.Usage == nil {
-			return errors.New("emit: usage line without usage")
-		}
 	case harness.EventResult:
 		if l.Result == nil {
 			return errors.New("emit: result line without result")
@@ -233,18 +214,6 @@ func event(b []byte) (harness.Event, bool) {
 		ev.At = *l.At
 	}
 	switch l.Type {
-	case harness.EventUsage:
-		u := l.Usage
-		model := u.Model
-		if model == "" {
-			model = l.Model
-		}
-		ev.Usage = &harness.UsageEvent{
-			At: ev.At, Provider: u.Provider, Model: model,
-			InputTokens: u.InputTokens, OutputTokens: u.OutputTokens,
-			CacheReadTokens: u.CacheReadTokens, CacheWriteTokens: u.CacheWriteTokens,
-			RequestCount: u.RequestCount, LatencyMS: u.LatencyMS,
-		}
 	case harness.EventResult:
 		ev.Result = &harness.Result{Failed: l.Result.Failed, Summary: l.Result.Summary}
 	case harness.EventError, harness.EventInputRequired, harness.EventAgentMessage:

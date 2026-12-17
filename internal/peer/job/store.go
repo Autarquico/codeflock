@@ -37,11 +37,17 @@ func DefaultRoot() (string, error) {
 	return filepath.Join(home, ".local", "state", "cflk"), nil
 }
 
+// Root is the state directory the store lives in.
+func (s *Store) Root() string { return s.root }
+
 // Dir is the directory of a Job.
 func (s *Store) Dir(id string) string { return filepath.Join(s.root, "jobs", id) }
 
 // WorktreeDir is the worktree of one generation of a Job: jobs/<id>/g<gen>.
 func (s *Store) WorktreeDir(id string, gen int) string { return filepath.Join(s.Dir(id), GenDir(gen)) }
+
+// WaitingFile is the marker, in the launch directory, that says the agent waits.
+const WaitingFile = "waiting"
 
 // LaunchDir holds the records of one launch: started, exit and the waiting marker.
 func (s *Store) LaunchDir(id, launchID string) string {
@@ -60,7 +66,7 @@ func (s *Store) ExitPath(id, launchID string) string {
 
 // WaitingPath is the marker that says the agent waits for a person.
 func (s *Store) WaitingPath(id, launchID string) string {
-	return filepath.Join(s.LaunchDir(id, launchID), "waiting")
+	return filepath.Join(s.LaunchDir(id, launchID), WaitingFile)
 }
 
 // TransferDir holds what this peer keeps of one movement of a Job: jobs/<id>/transfers/<transfer>.

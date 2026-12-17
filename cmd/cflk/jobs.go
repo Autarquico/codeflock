@@ -12,6 +12,7 @@ import (
 	"runtime"
 	"strings"
 	"sync"
+	"time"
 
 	"golang.org/x/sys/unix"
 
@@ -28,6 +29,7 @@ import (
 	"github.com/Autarquico/codeflock/internal/peer/job"
 	"github.com/Autarquico/codeflock/internal/peer/runner"
 	"github.com/Autarquico/codeflock/internal/peer/sessions"
+	"github.com/Autarquico/codeflock/internal/peer/wire"
 )
 
 // stateDirVar overrides where this peer keeps its Jobs (~/.local/state/cflk).
@@ -60,8 +62,10 @@ type peer struct {
 	root     string
 	host     harness.Host
 	sessions *sessions.Local
-	// installed says whether a harness (its binary) is on this machine.
+	// installed says whether a harness (its binary) is on this machine, and
+	// login why it cannot authenticate here ("" if it can).
 	installed func(name string) bool
+	login     func(ctx context.Context, harness string) string
 	// faults is where a test makes a movement fail; nil in production.
 	faults faults
 }
@@ -75,12 +79,20 @@ type overrides struct {
 	name, root, share string
 	agents            map[string]runner.Agent
 	wrapper           func(launchDir string) []string
-	// sessions, installed, faults and stopper stand in for the conversations of the
-	// machine, its harness binaries, the failures of a movement and the end of a process group.
+	// evaluator is the argv of the process of an eval (`cflk internal eval DIR`).
+	evaluator func(evalDir string) []string
+	// config is the config file shares() reads (the one of the user if empty).
+	config string
+	// sessions, installed, login, faults and stopper stand in for the conversations of the
+	// machine, its harness binaries and their logins, the failures of a movement and the end of a
+	// process group.
 	sessions  *sessions.Local
 	installed func(string) bool
+	login     func(ctx context.Context, harness string) string
 	faults    faults
 	stopper   runner.Stopper
+	// upgrade stands in for installing a release over this binary.
+	upgrade func(ctx context.Context, release string) (wire.Upgrade, error)
 }
 
 func newLocalJobs(exe string, over ...overrides) *localJobs {
@@ -131,6 +143,10 @@ func openPeer(exe string, over overrides) (*peer, error) {
 	if installed == nil {
 		installed = func(name string) bool { _, err := exec.LookPath(name); return err == nil }
 	}
+	login := over.login
+	if login == nil {
+		login = loginProblemCtx
+	}
 	return &peer{
 		name:    cmp.Or(over.name, config.MachineName(hostname, "this machine")),
 		mirrors: filepath.Join(share, "repos"),
@@ -140,10 +156,13 @@ func openPeer(exe string, over overrides) (*peer, error) {
 			Store: store, Host: host, Tmux: rt,
 			Wrapper:   wrapper,
 			NotifyCmd: []string{exe, "internal", "notify"},
+			HookCmd:   []string{exe, "internal", "hook", "waiting"},
+			OnWaiting: func(launchDir, turn string) { spawnNotice(launchDir, launchWaiting, turn) },
 			Agents:    over.agents,
 			Stopper:   over.stopper,
 		}),
 		root: root, host: host, sessions: cmp.Or(over.sessions, sessions.New()), installed: installed, faults: over.faults,
+		login: login,
 	}, nil
 }
 
@@ -216,6 +235,8 @@ type startSpec struct {
 	repoDir, repo, harness, commit, prompt, createdBy string
 	// id is the id another peer drew; empty draws one.
 	id string
+	// forkedFrom is the Job the new one is a fork of.
+	forkedFrom string
 }
 
 // start creates the Job, its worktree at the commit and its first launch. When
@@ -224,7 +245,8 @@ func (p *peer) start(ctx context.Context, sp startSpec) (cli.JobView, error) {
 	top := sp.repoDir
 	proto := job.Job{
 		Repo: sp.repo, Harness: sp.harness, Gen: 1, Peer: p.name, State: job.Stopped, CreatedBy: sp.createdBy,
-		History: []job.Entry{{Gen: 1, Peer: p.name, Commit: sp.commit}},
+		CreatedAt: job.Now(), History: []job.Entry{{Gen: 1, Peer: p.name, Commit: sp.commit, At: job.Now()}},
+		BaseCommit: sp.commit, ForkedFrom: sp.forkedFrom,
 	}
 	create := p.store.Create
 	if sp.id != "" {
@@ -506,7 +528,10 @@ func notRunning(id string, state job.State, code domain.Code) error {
 }
 
 func view(j job.Job, problem string) cli.JobView {
-	v := cli.JobView{ID: j.ID, Peer: j.Peer, Repo: j.Repo, Branch: j.Branch, Harness: j.Harness, State: string(j.State), Gen: j.Gen, SessionID: j.SessionID, Problem: problem}
+	v := cli.JobView{ID: j.ID, Peer: j.Peer, Repo: j.Repo, Branch: j.Branch, Harness: j.Harness, State: string(j.State), Gen: j.Gen, SessionID: j.SessionID, Problem: problem, CreatedAt: j.CreatedAt}
+	for _, e := range j.History {
+		v.History = append(v.History, domain.HistoryStep{Gen: e.Gen, Peer: e.Peer, At: e.At})
+	}
 	if j.Launch != nil {
 		v.Terminal = j.Launch.Session
 	}
@@ -516,7 +541,29 @@ func view(j job.Job, problem string) cli.JobView {
 	if j.State == job.Finishing && j.Finish != nil {
 		v.FinishID = j.Finish.ID
 	}
+	v.Base, v.ForkedFrom = baseOf(j), j.ForkedFrom
+	if e := j.LastEval; e != nil {
+		v.LastEval, v.LastEvalCommit, v.LastEvalAt = e.Status, e.Commit, timeText(e.At)
+	}
 	return v
+}
+
+// baseOf is the commit the Job started from: for a Job of 0.5, which did not
+// keep it, the oldest of its history, which is the start unless it moved more
+// than wire.MaxHistory times.
+func baseOf(j job.Job) string {
+	if j.BaseCommit != "" || len(j.History) == 0 {
+		return j.BaseCommit
+	}
+	return j.History[0].Commit
+}
+
+// timeText is t as the wire carries it; empty for a zero time.
+func timeText(t time.Time) string {
+	if t.IsZero() {
+		return ""
+	}
+	return t.UTC().Format(time.RFC3339)
 }
 
 func invalid(format string, args ...any) error {
@@ -589,7 +636,3 @@ func windowArgv(c cfruntime.Command) []string {
 
 // runWrapper is `cflk internal wrapper`: execwrap on a launch directory, in the
 // terminal of the launch.
-func runWrapper(dir string) error {
-	useToolDirs()
-	return runner.RunWrapper(dir)
-}

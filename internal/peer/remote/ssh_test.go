@@ -36,12 +36,12 @@ func TestTheCommandOfARequestIsSSHToTheHostRunningCflkPeerAndNothingElse(t *test
 func TestAttachIsSSHWithATerminalAndTheJobIdAsTheOnlyOperand(t *testing.T) {
 	const id = "job-abcdefghij"
 	got, err := ssh.AttachArgv(mini, id, false)
-	want := argv([]string{"ssh", "-t"}, sshFixed, []string{"--", mini.Host, ".local/bin/cflk", "peer", "attach", id})
+	want := argv([]string{"ssh", "-t"}, sshFixed, []string{"--", mini.Host, ".local/bin/cflk", "peer", "attach", "--caller-version", remote.Version, id})
 	if err != nil || !reflect.DeepEqual(got, want) {
 		t.Errorf("argv = %q, %v\nwant   %q", got, err, want)
 	}
 	got, err = ssh.AttachArgv(mini, id, true)
-	want = argv([]string{"ssh", "-t"}, sshFixed, []string{"--", mini.Host, ".local/bin/cflk", "peer", "attach", "--read-only", id})
+	want = argv([]string{"ssh", "-t"}, sshFixed, []string{"--", mini.Host, ".local/bin/cflk", "peer", "attach", "--caller-version", remote.Version, "--read-only", id})
 	if err != nil || !reflect.DeepEqual(got, want) {
 		t.Errorf("read-only argv = %q, %v\nwant   %q", got, err, want)
 	}

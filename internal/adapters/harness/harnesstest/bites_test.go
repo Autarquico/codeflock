@@ -48,9 +48,6 @@ var broken = []struct {
 		caps.GracefulStop = true
 		return fakeFixture(caps)
 	}},
-	{"reads unknown usage as zero", "usage", func() harnesstest.Fixture {
-		return wrap(everyCap, func(a fakeharness.Adapter) harness.Adapter { return zeroUsage{a} })
-	}},
 	{"leaks a credential into the snapshot", "snapshot", func() harnesstest.Fixture {
 		return wrap(everyCap, func(a fakeharness.Adapter) harness.Adapter { return leakySnapshot{a} })
 	}},
@@ -129,20 +126,6 @@ func (a constantResume) Resume(ctx context.Context, host harness.Host, run harne
 	l, err := a.Start(ctx, host, run)
 	l.Argv = append(l.Argv, "--resume", "last")
 	return l, err
-}
-
-type zeroUsage struct{ fakeharness.Adapter }
-
-func (a zeroUsage) CollectUsage(ctx context.Context, host harness.Host, h harness.Handle) ([]harness.UsageEvent, error) {
-	us, err := a.Adapter.CollectUsage(ctx, host, h)
-	for i := range us {
-		for _, p := range []**int64{&us[i].InputTokens, &us[i].OutputTokens, &us[i].CacheReadTokens, &us[i].CacheWriteTokens, &us[i].RequestCount, &us[i].LatencyMS} {
-			if *p == nil {
-				*p = new(int64)
-			}
-		}
-	}
-	return us, err
 }
 
 // leakySnapshot copies the credentials into the first file of the snapshot,
@@ -256,9 +239,6 @@ func TestScenario_HarnessAdapterFramework_CapacidadAusente(t *testing.T) {
 		}},
 		{"Checkpoint", func(c *harness.Capabilities) { c.NativeCheckpoint = false }, func(a harness.Adapter, run harness.RunSpec) (any, error) {
 			return a.Checkpoint(ctx, host, handle(t, run))
-		}},
-		{"CollectUsage", func(c *harness.Capabilities) { c.UsageEvents = false }, func(a harness.Adapter, run harness.RunSpec) (any, error) {
-			return a.CollectUsage(ctx, host, handle(t, run))
 		}},
 	} {
 		name := c.name

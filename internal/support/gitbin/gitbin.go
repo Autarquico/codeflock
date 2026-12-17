@@ -1,6 +1,5 @@
 // Package gitbin finds the git executable and checks it is new enough for what
-// CodeFabric asks of it. The Controller (git relay) and the Worker (gitops) both
-// need git 2.31 or later: that is the first version that reads its configuration
+// Code Flock asks of it. Every peer needs git 2.31 or later: that is the first version that reads its configuration
 // from GIT_CONFIG_COUNT, which is how credentials reach git without argv or files.
 package gitbin
 
@@ -15,7 +14,7 @@ import (
 	"time"
 )
 
-// Minimum is the oldest git that CodeFabric supports.
+// Minimum is the oldest git that Code Flock supports.
 const (
 	MinMajor = 2
 	MinMinor = 31

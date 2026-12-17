@@ -11,6 +11,7 @@ import (
 	"io"
 	"maps"
 	"slices"
+	"time"
 	"unicode"
 
 	"github.com/google/jsonschema-go/jsonschema"
@@ -19,6 +20,7 @@ import (
 	"github.com/Autarquico/codeflock/internal/buildinfo"
 	"github.com/Autarquico/codeflock/internal/cli"
 	"github.com/Autarquico/codeflock/internal/domain"
+	"github.com/Autarquico/codeflock/internal/providers/status"
 )
 
 // Profile is what a model may do. Write includes Read.
@@ -40,34 +42,75 @@ func ParseProfile(s string) (Profile, error) {
 		fmt.Sprintf("unknown profile %q: use read or write", s), nil)
 }
 
+// Transport is how the model reaches the server. What a conversation shows
+// depends on it: only a model on this machine's stdio may read its text.
+type Transport string
+
+// The transports of the server.
+const (
+	Stdio Transport = "stdio"
+	HTTP  Transport = "http"
+)
+
 // Jobs is what the tools use of a peer: the use cases of the CLI, which
 // cli.Jobs implements.
 type Jobs interface {
 	Run(ctx context.Context, req cli.RunRequest) (cli.JobView, error)
 	List(ctx context.Context, peer string) (cli.JobList, error)
 	Peers(ctx context.Context) ([]cli.PeerView, error)
+	Diff(ctx context.Context, req cli.DiffRequest) (cli.DiffResult, error)
 	Show(ctx context.Context, id string) (cli.JobView, error)
+	ShowUsage(ctx context.Context, id string) (cli.JobWithUsage, error)
 	Stop(ctx context.Context, id string) (cli.JobView, error)
 	Resume(ctx context.Context, id string) (cli.JobView, error)
 	Screen(ctx context.Context, id string) (string, error)
+	Transcript(ctx context.Context, id, after string) (cli.TranscriptPage, error)
 	Send(ctx context.Context, id, text string) (cli.JobView, error)
 	Move(ctx context.Context, req cli.MoveRequest) (cli.JobView, error)
 	Pull(ctx context.Context, req cli.PullRequest) (cli.JobView, error)
 	Clean(ctx context.Context, id string, force bool) (cli.JobView, error)
+	Eval(ctx context.Context, req cli.EvalRequest) (cli.EvalView, error)
+	EvalShow(ctx context.Context, id, eid string) (cli.EvalView, error)
+	Fork(ctx context.Context, req cli.ForkRequest) (cli.JobView, error)
+	Stats(ctx context.Context, req cli.StatsRequest) (cli.StatsReport, error)
 	// Attach opens a window attached to the Job: the server has no terminal.
 	Attach(ctx context.Context, id string, readOnly bool) error
 }
 
 var _ Jobs = cli.Jobs(nil)
 
-// NewServer builds the MCP server of a profile. Only the tools the profile
+// Option changes what NewServer composes.
+type Option func(*tools)
+
+// WithModelsStatus replaces how `models_status` reads the status pages.
+func WithModelsStatus(read func(context.Context) status.Report) Option {
+	return func(t *tools) { t.modelsStatus = read }
+}
+
+// NewServer builds the MCP server of a profile for a model that arrives over
+// transport, which every caller must say: jobs_transcript shows the text of a
+// conversation only to the write profile over stdio. Only the tools the profile
 // allows are registered, so asking for another is an unknown tool. diag
 // receives the text of the errors the model is not shown.
-func NewServer(profile Profile, jobs Jobs, diag io.Writer) *sdk.Server {
+func NewServer(transport Transport, profile Profile, jobs Jobs, diag io.Writer, options ...Option) *sdk.Server {
+	return newServer(tools{jobs: jobs, profile: profile, diag: diag, transcriptText: profile == Write && transport == Stdio}, options)
+}
+
+// NewRemoteServer is NewServer for a client on another machine (ServeHTTP):
+// without jobs_attach, without the text of transcripts, and with a line in
+// diag for every call.
+func NewRemoteServer(profile Profile, jobs Jobs, diag io.Writer, options ...Option) *sdk.Server {
+	return newServer(tools{jobs: jobs, profile: profile, diag: diag, remote: true}, options)
+}
+
+func newServer(t tools, options []Option) *sdk.Server {
 	s := sdk.NewServer(&sdk.Implementation{Name: "codeflock", Version: buildinfo.Get().Version}, nil)
-	t := tools{jobs: jobs, profile: profile, diag: diag}
+	t.modelsStatus = status.NewClient().Fetch
+	for _, o := range options {
+		o(&t)
+	}
 	t.read(s)
-	if profile == Write {
+	if t.profile == Write {
 		t.write(s)
 	}
 	return s
@@ -88,7 +131,10 @@ func add[In any](t tools, s *sdk.Server, name, description string, out *jsonsche
 	}
 	withoutNull(in)
 	sdk.AddTool(s, &sdk.Tool{Name: name, Description: description, InputSchema: in, OutputSchema: out},
-		func(ctx context.Context, _ *sdk.CallToolRequest, in In) (*sdk.CallToolResult, any, error) {
+		func(ctx context.Context, _ *sdk.CallToolRequest, in In) (result *sdk.CallToolResult, _ any, _ error) {
+			if t.remote {
+				defer logCall(t.diag, name, time.Now(), &result)
+			}
 			res, err := h(ctx, in)
 			var coded *domain.Error
 			if errors.As(err, &coded) {
@@ -98,7 +144,9 @@ func add[In any](t tools, s *sdk.Server, name, description string, out *jsonsche
 				if ctx.Err() != nil && errors.Is(err, ctx.Err()) {
 					return nil, nil, ctx.Err()
 				}
-				fmt.Fprintf(t.diag, "cflk mcp: %s: %v\n", name, err)
+				if !t.remote { // over HTTP the log has the code only: the text may carry what a peer said
+					fmt.Fprintf(t.diag, "cflk mcp: %s: %v\n", name, err)
+				}
 				return toolError(domain.NewError(domain.CodeInternal, "unexpected error; see the stderr of cflk mcp serve", nil)), nil, nil
 			}
 			return nil, res, nil

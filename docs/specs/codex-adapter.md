@@ -1,5 +1,5 @@
 ---
-codename: codefabric
+codename: codeflock
 title: Adapter de Codex CLI
 type: task
 status: shipped

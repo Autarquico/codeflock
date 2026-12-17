@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -33,7 +34,14 @@ type mcpClient struct {
 	scoped bool
 	hint   string
 	skills []string // the skills install writes for this tool
+	// timeoutKey says whether the tool cuts a tool call unless its configuration
+	// says otherwise (Codex: a minute), so install sets toolTimeoutKey.
+	timeoutKey bool
 }
+
+// notAnAlias is said when the CLI of a tool is not found: cflk runs the
+// program itself, so an alias or a function of the shell does not count.
+const notAnAlias = " (an alias or a shell function does not count: cflk runs the program itself)"
 
 var (
 	claudeClient = mcpClient{
@@ -44,7 +52,7 @@ var (
 	codexClient = mcpClient{
 		name: "codex", skillsDir: filepath.Join(".agents", "skills"),
 		hint:   "install Codex (npm install -g @openai/codex) and run this again",
-		skills: skills.Codex,
+		skills: skills.Codex, timeoutKey: true,
 	}
 )
 
@@ -53,6 +61,7 @@ type mcpInstall struct {
 	Tool     string     `json:"tool"`
 	Scope    string     `json:"scope"`
 	Profile  string     `json:"profile,omitempty"`
+	URL      string     `json:"url,omitempty"`
 	Binary   string     `json:"binary,omitempty"`
 	DryRun   bool       `json:"dry_run"`
 	Commands [][]string `json:"commands"` // what ran, or in a dry run what would run first
@@ -60,13 +69,21 @@ type mcpInstall struct {
 	// registration of ours that it can write again exists: remove it.
 	Fallback [][]string   `json:"fallback,omitempty"`
 	Skills   []skillState `json:"skills"`
-	Note     string       `json:"note,omitempty"`
+	// Settings are what install set in the tool's own configuration besides the
+	// registration, as `key = value in file`.
+	Settings []string `json:"settings,omitempty"`
+	Note     string   `json:"note,omitempty"`
 }
 
 type skillState struct {
 	Name  string `json:"name"`
 	Path  string `json:"path"`
 	State string `json:"state"` // written, current, removed, kept or absent
+	// guard is the directory under which no part of Path may be a symlink: the
+	// repository with --scope project, where .claude and .claude/skills are the
+	// repository's; the skills directory with --scope user, where ~/.claude is
+	// often a link the user made on purpose.
+	guard string
 }
 
 // execCommand runs a program and returns its combined output; tests replace it.
@@ -77,9 +94,9 @@ func realExec(ctx context.Context, name string, args ...string) ([]byte, error) 
 }
 
 type mcpFlags struct {
-	claude, codex  bool
-	scope, profile string
-	dryRun         bool
+	claude, codex       bool
+	scope, profile, url string
+	dryRun              bool
 }
 
 func (f *mcpFlags) bind(cmd *cobra.Command, withProfile bool) {
@@ -91,6 +108,19 @@ func (f *mcpFlags) bind(cmd *cobra.Command, withProfile bool) {
 	if withProfile {
 		fl.StringVar(&f.profile, "profile", string(mcp.Write), "what the model may do: read or write")
 	}
+	fl.StringVar(&f.url, "http", "", "the URL of a cflk mcp serve --http (http://peer:7391/) instead of this binary over stdio; the client reads the token from "+mcp.TokenEnv)
+}
+
+// checkURL refuses a URL that is not http(s) or that carries credentials.
+func (f *mcpFlags) checkURL() error {
+	if f.url == "" {
+		return nil
+	}
+	u, err := url.Parse(f.url)
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" {
+		return invalid("--http must be the http(s) URL of the server, without credentials or query, such as http://peer:7391/")
+	}
+	return nil
 }
 
 func (f *mcpFlags) client() (mcpClient, error) {
@@ -108,7 +138,7 @@ func (f *mcpFlags) client() (mcpClient, error) {
 func newMCPInstallCommand() *cobra.Command {
 	var f mcpFlags
 	cmd := &cobra.Command{
-		Use:   "install --claude|--codex [--scope user|project] [--profile read|write] [--dry-run]",
+		Use:   "install --claude|--codex [--scope user|project] [--profile read|write | --http url] [--dry-run]",
 		Short: "Register `cflk mcp serve` in Claude Code or Codex and install the skills of cflk",
 		Long: "Registers `cflk mcp serve` with the CLI of the tool (claude mcp add, codex mcp add) and writes the\n" +
 			"skills of cflk where the tool reads skills: codeflock for both, and /handto and /workers for Claude Code.\n" +
@@ -119,11 +149,17 @@ func newMCPInstallCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
+			if err := f.checkURL(); err != nil {
+				return err
+			}
+			if f.url != "" && cmd.Flags().Changed("profile") {
+				return invalid("with --http the profile is the server's: pass it to `cflk mcp serve --http`")
+			}
 			p, err := mcp.ParseProfile(f.profile)
 			if err != nil {
 				return err
 			}
-			res, err := installMCP(cmd.Context(), realExec, c, f.scope, p, f.dryRun)
+			res, err := installMCP(cmd.Context(), realExec, c, f.scope, p, f.url, f.dryRun)
 			if err != nil {
 				return err
 			}
@@ -137,7 +173,7 @@ func newMCPInstallCommand() *cobra.Command {
 func newMCPUninstallCommand() *cobra.Command {
 	var f mcpFlags
 	cmd := &cobra.Command{
-		Use:   "uninstall --claude|--codex [--scope user|project] [--dry-run]",
+		Use:   "uninstall --claude|--codex [--scope user|project] [--http url] [--dry-run]",
 		Short: "Remove the registration of `cflk mcp serve` and the skills of cflk",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
@@ -145,7 +181,10 @@ func newMCPUninstallCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			res, err := uninstallMCP(cmd.Context(), realExec, c, f.scope, f.dryRun)
+			if err := f.checkURL(); err != nil {
+				return err
+			}
+			res, err := uninstallMCP(cmd.Context(), realExec, c, f.scope, f.url, f.dryRun)
 			if err != nil {
 				return err
 			}
@@ -164,41 +203,117 @@ func (c mcpClient) removeArgs(scope string) []string {
 	return append(args, mcpServerName)
 }
 
-func (c mcpClient) addArgs(scope, command string, args ...string) []string {
+// served is what a registration called cflk runs: a command and its
+// arguments, or the URL of an HTTP server.
+type served struct {
+	command string
+	args    []string
+	url     string
+	// tokenVar says that the token of the HTTP server is read from
+	// mcp.TokenEnv, as install writes it; otherBits, that the registration has
+	// headers or settings install does not write.
+	tokenVar, otherBits bool
+}
+
+func (s served) String() string {
+	if s.url != "" {
+		return s.url
+	}
+	return strings.TrimSpace(s.command + " " + strings.Join(s.args, " "))
+}
+
+// tokenHeader is the header Claude Code sends to an HTTP server of cflk: it
+// expands the variable when it connects, so the token is never in its config.
+const tokenHeader = "Authorization: Bearer ${" + mcp.TokenEnv + "}"
+
+func (c mcpClient) addArgs(scope string, s served) []string {
 	argv := []string{c.name, "mcp", "add"}
 	if c.scoped {
 		argv = append(argv, "--scope", scope)
 	}
-	return append(append(argv, mcpServerName, "--", command), args...)
+	switch {
+	case s.url == "":
+		return append(append(argv, mcpServerName, "--", s.command), s.args...)
+	case c.scoped: // Claude Code
+		return append(argv, "--transport", "http", mcpServerName, s.url, "--header", tokenHeader)
+	default: // Codex
+		return append(argv, mcpServerName, "--url", s.url, "--bearer-token-env-var", mcp.TokenEnv)
+	}
 }
 
 func (c mcpClient) getArgs() []string { return []string{c.name, "mcp", "get", mcpServerName} }
 
-// registration is the command and arguments of the server called cflk, as
-// `mcp get` of Claude Code (Command: / Args:) and of Codex (command: / args:)
-// print them; ok is false when the output has no command.
-func registration(out []byte) (command string, args []string, ok bool) {
+// registration is what the server called cflk runs, as `mcp get` of Claude
+// Code (Command: / Args:, or URL: and Headers:) and of Codex (command: /
+// args:, or url: and bearer_token_env_var:) print it; ok is false when the
+// output has neither a command nor a URL.
+func registration(out []byte) (s served, ok bool) {
+	inHeaders := false
 	for line := range strings.Lines(string(out)) {
-		key, value, _ := strings.Cut(strings.TrimSpace(line), ":")
+		if !strings.HasPrefix(line, " ") { // the name of the server, and what the CLI says around it (a WARNING on stderr)
+			inHeaders = false
+			continue
+		}
+		trimmed := strings.TrimSpace(line)
+		key, value, _ := strings.Cut(trimmed, ":")
 		value = strings.TrimSpace(value)
-		switch strings.ToLower(key) {
+		lower := strings.ToLower(key)
+		if inHeaders && strings.HasPrefix(line, "    ") { // the lines under Headers:
+			if trimmed == tokenHeader {
+				s.tokenVar = true
+			} else if trimmed != "" {
+				s.otherBits = true
+			}
+			continue
+		}
+		inHeaders = false
+		switch lower {
 		case "command":
-			command = value
+			s.command = value
 		case "args":
 			if value != "-" {
-				args = strings.Fields(value)
+				s.args = strings.Fields(value)
+			}
+		case "url":
+			s.url = value
+		case "headers":
+			inHeaders = true
+		case "bearer_token_env_var":
+			if value == mcp.TokenEnv {
+				s.tokenVar = true
+			} else if value != "-" {
+				s.otherBits = true
+			}
+		case "enabled":
+			if value != "true" {
+				s.otherBits = true // the user turned it off
+			}
+		default:
+			if !describing[lower] && value != "" && value != "-" {
+				s.otherBits = true // a setting install does not write: tools, timeouts, other headers
 			}
 		}
 	}
-	return command, args, command != ""
+	return s, s.command != "" || s.url != ""
 }
 
-// ours says whether a registration is `<this binary or a cflk> mcp serve ...`,
-// the one install writes. Anything else called cflk is the user's.
-func ours(command string, args []string) bool {
+// describing are the keys of `mcp get` that describe a registration without
+// setting anything in it; any other key with a value is a setting.
+var describing = map[string]bool{
+	"cflk": true, "scope": true, "status": true, "issue": true, "type": true, "transport": true,
+	"remove": true, "to remove this server, run": true, "environment": true, "env": true,
+}
+
+// ours says whether a registration is the one install writes:
+// `<this binary or a cflk> mcp serve ...`, or an HTTP server whose token comes
+// from mcp.TokenEnv. Anything else called cflk is the user's.
+func ours(s served) bool {
+	if s.url != "" {
+		return s.tokenVar
+	}
 	self, _ := os.Executable()
-	isBinary := command == self || filepath.Base(command) == "cflk"
-	return isBinary && len(args) >= 2 && args[0] == "mcp" && args[1] == "serve"
+	isBinary := s.command == self || filepath.Base(s.command) == "cflk"
+	return isBinary && len(s.args) >= 2 && s.args[0] == "mcp" && s.args[1] == "serve"
 }
 
 // legacyProfiles are the profiles that cflk 0.4 registered besides read; its
@@ -210,8 +325,12 @@ var legacyProfiles = []string{"execute", "modify"}
 // exactly the arguments `mcp serve --profile <profile>` (a profile of this
 // version or of 0.4) and no environment.
 func replaceable(out []byte) bool {
-	command, args, found := registration(out)
-	if !found || !ours(command, args) || len(args) != 4 || args[2] != "--profile" {
+	s, found := registration(out)
+	if found && s.url != "" {
+		return ours(s) && !s.otherBits
+	}
+	args := s.args
+	if !found || !ours(s) || len(args) != 4 || args[2] != "--profile" {
 		return false
 	}
 	if _, err := mcp.ParseProfile(args[3]); err != nil && !slices.Contains(legacyProfiles, args[3]) {
@@ -305,7 +424,11 @@ func (c mcpClient) skillPaths(ctx context.Context, scope string) ([]skillState, 
 	}
 	out := make([]skillState, len(c.skills))
 	for i, name := range c.skills {
-		out[i] = skillState{Name: name, Path: filepath.Join(base, c.skillsDir, name, "SKILL.md")}
+		guard := filepath.Join(base, c.skillsDir)
+		if scope == "project" {
+			guard = base
+		}
+		out[i] = skillState{Name: name, Path: filepath.Join(base, c.skillsDir, name, "SKILL.md"), guard: guard}
 	}
 	return out, nil
 }
@@ -314,8 +437,12 @@ func (c mcpClient) skillPaths(ctx context.Context, scope string) ([]skillState, 
 // looked up before anything is written. The registration is read before it is
 // touched, so that one that is not ours, or that has settings cflk cannot write
 // again, is never replaced.
-func installMCP(ctx context.Context, run execCommand, c mcpClient, scope string, p mcp.Profile, dryRun bool) (mcpInstall, error) {
-	res := mcpInstall{Tool: c.name, Scope: scope, Profile: string(p), DryRun: dryRun, Commands: [][]string{}}
+func installMCP(ctx context.Context, run execCommand, c mcpClient, scope string, p mcp.Profile, serverURL string, dryRun bool) (mcpInstall, error) {
+	res := mcpInstall{Tool: c.name, Scope: scope, Profile: string(p), URL: serverURL, DryRun: dryRun, Commands: [][]string{}}
+	if serverURL != "" {
+		res.Profile = ""
+		res.Note = "export " + mcp.TokenEnv + " with the content of the token file of the server (`cflk mcp token` on it says where) where " + c.name + " runs"
+	}
 	bin, err := os.Executable()
 	if err != nil {
 		return res, err
@@ -325,7 +452,7 @@ func installMCP(ctx context.Context, run execCommand, c mcpClient, scope string,
 		return res, err
 	}
 	if _, err := exec.LookPath(c.name); err != nil && !dryRun {
-		return res, domain.NewError(domain.CodeInvalidRequest, fmt.Sprintf("%s is not in PATH: %s", c.name, c.hint), nil)
+		return res, domain.NewError(domain.CodeInvalidRequest, fmt.Sprintf("%s is not in PATH%s: %s", c.name, notAnAlias, c.hint), nil)
 	}
 	// Every skill is read before anything is touched: one that cflk did not
 	// write stops the whole install, so nothing is left half done.
@@ -335,7 +462,7 @@ func installMCP(ctx context.Context, run execCommand, c mcpClient, scope string,
 		if want[i], err = skills.Render(s.Name, buildinfo.Get().Version); err != nil {
 			return res, err
 		}
-		have, linked, err := readSkill(s.Path)
+		have, linked, err := readSkill(s.guard, s.Path)
 		if err != nil {
 			return res, err
 		}
@@ -347,21 +474,44 @@ func installMCP(ctx context.Context, run execCommand, c mcpClient, scope string,
 			s.State = "current"
 		}
 	}
-	add := c.addArgs(scope, bin, "mcp", "serve", "--profile", string(p))
+	target := served{command: bin, args: []string{"mcp", "serve", "--profile", string(p)}}
+	if serverURL != "" {
+		target = served{url: serverURL}
+	}
+	add := c.addArgs(scope, target)
 	if c.managesServer(scope) {
 		if dryRun {
 			res.Commands = append(res.Commands, c.getArgs(), add)
 			res.Fallback = [][]string{c.removeArgs(scope)}
 		}
 	} else {
-		res.Note = codexProjectNote
+		note := codexProjectNote
+		if res.Note != "" {
+			note += ". " + res.Note
+		}
+		res.Note = note
+	}
+	// A longer timeout that someone set survives the remove and add of a
+	// reinstall; a shorter one, maybe written by an older cflk, is raised.
+	timeout := toolTimeoutSeconds
+	if c.timeoutKey && c.managesServer(scope) {
+		if kept, ok := readToolTimeout(codexConfig()); ok {
+			timeout = max(kept, toolTimeoutSeconds)
+		}
+		res.Settings = []string{fmt.Sprintf("%s = %d in %s", toolTimeoutKey, timeout, codexConfig())}
 	}
 	if dryRun {
 		return res, nil
 	}
+	var timeoutErr error
 	if c.managesServer(scope) {
 		if err := register(ctx, &res, run, c, scope, add); err != nil {
 			return res, err
+		}
+		if c.timeoutKey {
+			if err := setToolTimeout(codexConfig(), timeout); err != nil {
+				timeoutErr = fmt.Errorf("the server was registered and the skills written, but %s could not be set, so Codex cuts calls longer than a minute: %w; run this again once fixed", toolTimeoutKey, err)
+			}
 		}
 	}
 	for i, s := range res.Skills {
@@ -375,7 +525,7 @@ func installMCP(ctx context.Context, run execCommand, c mcpClient, scope string,
 			return res, err
 		}
 	}
-	return res, nil
+	return res, timeoutErr
 }
 
 // register adds the server. A registration called cflk that exists is
@@ -401,22 +551,21 @@ func register(ctx context.Context, res *mcpInstall, run execCommand, c mcpClient
 		return nil
 	case c.scoped && effectiveScope(current) != "" && effectiveScope(current) != scope:
 		effective := effectiveScope(current)
-		if command, args, _ := registration(current); !ours(command, args) {
+		if reg, _ := registration(current); !ours(reg) {
 			// Not ours: removing it is the user's call, so no command to do it.
 			return domain.NewError(domain.CodeInvalidRequest, fmt.Sprintf("%s uses a server called %s from the %s scope that is not cflk's (%s), and it hides one in %s: "+
-				"nothing was changed; rename or remove it yourself if you want cflk's", c.name, mcpServerName, effective,
-				strings.TrimSpace(command+" "+strings.Join(args, " ")), scope), nil)
+				"nothing was changed; rename or remove it yourself if you want cflk's", c.name, mcpServerName, effective, reg, scope), nil)
 		}
 		return domain.NewError(domain.CodeInvalidRequest, fmt.Sprintf("the server called %s that %s uses comes from the %s scope, not from %s: "+
 			"nothing was changed; run `%s` and then this again", mcpServerName, c.name, effective, scope,
 			strings.Join(c.removeArgs(effective), " ")), nil)
 	case !replaceable(current):
-		command, args, _ := registration(current)
+		reg, _ := registration(current)
 		return domain.NewError(domain.CodeInvalidRequest, fmt.Sprintf("%s already has a server called %s that cflk cannot replace without losing settings (%s): "+
-			"nothing was changed; run `%s` and then this again", c.name, mcpServerName, strings.TrimSpace(command+" "+strings.Join(args, " ")),
+			"nothing was changed; run `%s` and then this again", c.name, mcpServerName, reg,
 			strings.Join(c.removeArgs(scope), " ")), nil)
 	}
-	command, args, _ := registration(current)
+	reg, _ := registration(current)
 	if out, err := do(ctx, c.removeArgs(scope)); err != nil {
 		return fmt.Errorf("could not replace the registration of %s: %w", mcpServerName, failed(c.removeArgs(scope), out, err))
 	}
@@ -424,7 +573,7 @@ func register(ctx context.Context, res *mcpInstall, run execCommand, c mcpClient
 	if err == nil {
 		return nil
 	}
-	previous := c.addArgs(scope, command, args...)
+	previous := c.addArgs(scope, reg)
 	// Put it back even if the install was cancelled meanwhile.
 	if _, restoreErr := do(context.WithoutCancel(ctx), previous); restoreErr != nil {
 		return fmt.Errorf("%w (the previous registration could not be put back: `%s`)", failed(add, out, err), strings.Join(previous, " "))
@@ -436,15 +585,15 @@ func register(ctx context.Context, res *mcpInstall, run execCommand, c mcpClient
 // that cflk did not write stays. A registration that cannot be removed is an
 // error, and the skills go only after the server is gone: a skill that
 // outlives its server is harmless, a server that outlives its skill is not.
-func uninstallMCP(ctx context.Context, run execCommand, c mcpClient, scope string, dryRun bool) (mcpInstall, error) {
-	res := mcpInstall{Tool: c.name, Scope: scope, DryRun: dryRun, Commands: [][]string{}}
+func uninstallMCP(ctx context.Context, run execCommand, c mcpClient, scope, serverURL string, dryRun bool) (mcpInstall, error) {
+	res := mcpInstall{Tool: c.name, Scope: scope, URL: serverURL, DryRun: dryRun, Commands: [][]string{}}
 	var err error
 	if res.Skills, err = c.skillPaths(ctx, scope); err != nil {
 		return res, err
 	}
 	for i := range res.Skills {
 		s := &res.Skills[i]
-		have, linked, err := readSkill(s.Path)
+		have, linked, err := readSkill(s.guard, s.Path)
 		if err != nil {
 			return res, err
 		}
@@ -465,7 +614,7 @@ func uninstallMCP(ctx context.Context, run execCommand, c mcpClient, scope strin
 	case dryRun:
 		res.Commands = append(res.Commands, c.getArgs(), c.removeArgs(scope))
 	default:
-		if err := removeServer(ctx, &res, run, c, scope); err != nil {
+		if err := removeServer(ctx, &res, run, c, scope, serverURL); err != nil {
 			return res, err
 		}
 	}
@@ -484,15 +633,16 @@ func uninstallMCP(ctx context.Context, run execCommand, c mcpClient, scope strin
 			errs = append(errs, err)
 			continue
 		}
-		_ = os.Remove(filepath.Dir(s.Path)) // only when it is empty
+		removeEmptyDirs(filepath.Dir(s.Path), s.guard)
 	}
 	return res, errors.Join(errs...)
 }
 
 // removeServer removes the registration if it is ours; none registered is done.
-func removeServer(ctx context.Context, res *mcpInstall, run execCommand, c mcpClient, scope string) error {
+// With url, only an HTTP registration of that URL is ours to remove.
+func removeServer(ctx context.Context, res *mcpInstall, run execCommand, c mcpClient, scope, url string) error {
 	if _, err := exec.LookPath(c.name); err != nil {
-		return domain.NewError(domain.CodeInvalidRequest, fmt.Sprintf("%s is not in PATH, so its registration of %s was not removed: %s", c.name, mcpServerName, c.hint), nil)
+		return domain.NewError(domain.CodeInvalidRequest, fmt.Sprintf("%s is not in PATH%s, so its registration of %s was not removed: %s", c.name, notAnAlias, mcpServerName, c.hint), nil)
 	}
 	do := func(argv []string) ([]byte, error) {
 		res.Commands = append(res.Commands, argv)
@@ -505,9 +655,9 @@ func removeServer(ctx context.Context, res *mcpInstall, run execCommand, c mcpCl
 		}
 		return fmt.Errorf("%s: %w: %s (the registration of %s may still be there, so the skill was kept)", strings.Join(c.getArgs()[:3], " "), err, strings.TrimSpace(string(current)), mcpServerName)
 	}
-	if command, args, found := registration(current); !found || !ours(command, args) {
-		return domain.NewError(domain.CodeInvalidRequest, fmt.Sprintf("%s has a server called %s that cflk did not register (%s): "+
-			"it was left as it is", c.name, mcpServerName, strings.TrimSpace(command+" "+strings.Join(args, " "))), nil)
+	if reg, found := registration(current); !found || !ours(reg) || (url != "" && reg.url != url) {
+		return domain.NewError(domain.CodeInvalidRequest, fmt.Sprintf("%s has a server called %s that cflk did not register here (%s): "+
+			"it was left as it is", c.name, mcpServerName, reg), nil)
 	}
 	if out, err := do(c.removeArgs(scope)); err != nil {
 		return fmt.Errorf("%s: %w: %s", strings.Join(c.removeArgs(scope)[:3], " "), err, strings.TrimSpace(string(out)))
@@ -515,13 +665,29 @@ func removeServer(ctx context.Context, res *mcpInstall, run execCommand, c mcpCl
 	return nil
 }
 
-// readSkill is the content of a SKILL.md, nil when there is none.
+// removeEmptyDirs removes dir and each parent of it below guard while they are
+// empty: the skill directory, and with --scope project the skills directory and
+// its parent (.claude or .agents).
+func removeEmptyDirs(dir, guard string) {
+	for ; dir != guard && strings.HasPrefix(dir, guard+string(filepath.Separator)); dir = filepath.Dir(dir) {
+		if os.Remove(dir) != nil { // not empty, or not ours to remove
+			return
+		}
+	}
+}
+
 // readSkill is the SKILL.md at path, nil if there is none. linked says that it,
-// or the directory of the skill, is a symlink: cflk writes neither, so what is
-// there is someone else's, and writing or removing through it would land
+// or a directory between guard and it, is a symlink: cflk writes none of them, so
+// what is there is someone else's, and writing or removing through it would land
 // elsewhere.
-func readSkill(path string) (content []byte, linked bool, err error) {
-	for _, p := range []string{filepath.Dir(path), path} {
+func readSkill(guard, path string) (content []byte, linked bool, err error) {
+	rel, err := filepath.Rel(guard, path)
+	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+		return nil, false, fmt.Errorf("%s is not under %s", path, guard)
+	}
+	p := guard
+	for _, part := range strings.Split(rel, string(filepath.Separator)) {
+		p = filepath.Join(p, part)
 		fi, err := os.Lstat(p)
 		switch {
 		case errors.Is(err, fs.ErrNotExist):
@@ -562,6 +728,11 @@ func writeMCP(w io.Writer, res mcpInstall, verb string) error {
 	}
 	for _, s := range res.Skills {
 		if _, err := fmt.Fprintf(w, "  skill %s %s: %s\n", s.Name, s.State, s.Path); err != nil {
+			return err
+		}
+	}
+	for _, setting := range res.Settings {
+		if _, err := fmt.Fprintf(w, "  set %s\n", setting); err != nil {
 			return err
 		}
 	}

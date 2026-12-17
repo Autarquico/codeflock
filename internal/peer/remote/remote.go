@@ -44,7 +44,12 @@ const maxPeerText = 1024
 //     answer in time: a *domain.Error with CF_PEER_UNREACHABLE or CF_PEER_NO_ANSWER,
 //     whose message is what ssh said;
 //   - the peer answered something that is not the wire: a wire.ErrProtocol.
+//
+// A peer of another minor version refuses every request but hello: that is a
+// *domain.Error with CF_VERSION_INCOMPATIBLE whose Details["version"] is the
+// version the peer said in a hello.
 func Call(ctx context.Context, d Dialer, peer discovery.Peer, req wire.Request, body []byte) (wire.Response, []byte, error) {
+	req = stamp(req)
 	conn, err := d.Dial(ctx, peer)
 	if err != nil {
 		return wire.Response{}, nil, transportError(ctx, peer, err)
@@ -63,6 +68,9 @@ func Call(ctx context.Context, d Dialer, peer discovery.Peer, req wire.Request, 
 		return wire.Response{}, nil, fmt.Errorf("peer %s: %w", peer.Name, err)
 	}
 	if resp.Error != nil {
+		if refused, legacy := refusedVersion(resp.Error); refused && req.Op != wire.OpHello {
+			return wire.Response{}, nil, incompatible(ctx, d, peer, legacy)
+		}
 		return wire.Response{}, nil, peerError(resp.Error)
 	}
 	if err := resp.Expect(req); err != nil {

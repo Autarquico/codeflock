@@ -1,5 +1,5 @@
 ---
-codename: codefabric
+codename: codeflock
 title: Adapter de Claude Code
 type: task
 status: shipped

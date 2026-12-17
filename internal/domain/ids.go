@@ -47,12 +47,6 @@ type ID string
 
 func (id ID) String() string { return string(id) }
 
-// ulidPart is the text after the first underscore, or "" if there is none.
-func (id ID) ulidPart() string {
-	_, rest, _ := strings.Cut(string(id), "_")
-	return rest
-}
-
 // IDGenerator issues IDs that sort by creation time, even within one millisecond.
 type IDGenerator struct {
 	clock func() time.Time

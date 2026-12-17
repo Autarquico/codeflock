@@ -1,6 +1,6 @@
 // Package harness is the port of the programs that do the work of a Run.
 //
-// [Adapter] is the interface of §7.2 of docs/codefabric-spec.md, adapted to the
+// [Adapter] is the interface of §7.2 of docs/codefabric-spec.md (the specification of the Controller era, kept as a record), adapted to the
 // Runtime + wrapper model of the executor (Appendix B5 §6.4): the process of a
 // Run belongs to tmux and to `cflk worker exec`, never to the adapter. That
 // model is where it departs from §7.2:
@@ -21,7 +21,7 @@
 //   - ApplyConfig returns an [ApplyResult], which names the auth links it
 //     made, the only symlinks a configuration digest leaves out, and the auth
 //     copies, the only regular files it leaves out (see [AuthSyncer]).
-//   - CollectUsage, Checkpoint and SendInput receive the [Handle] too.
+//   - Checkpoint and SendInput receive the [Handle] too.
 //   - There is one interface. An adapter embeds [Unsupported] and implements
 //     what it supports; [Capabilities] declares it, and [Capabilities.Modes]
 //     is the only source of the modes it supports.
@@ -32,7 +32,7 @@
 //
 // # Ownership of configuration
 //
-// A [Component] is managed (CodeFabric owns it) or local (the person owns
+// A [Component] is managed (Code Flock owns it) or local (the person owns
 // it). ApplyConfig honours that by target:
 //
 //   - [TargetRun] writes into an empty directory: the configuration of one

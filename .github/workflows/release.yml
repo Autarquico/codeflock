@@ -62,10 +62,8 @@ jobs:
       - name: record what was built
         id: manifest
         run: |
-          cd dist
-          sha256sum cflk_*.tar.gz >SHA256SUMS
-          [ "$(wc -l <SHA256SUMS | tr -d ' ')" -eq 4 ]
-          echo "digest=$(sha256sum SHA256SUMS | cut -d' ' -f1)" >>"$GITHUB_OUTPUT"
+          digest=$(packaging/release/inventory.sh record dist)
+          echo "digest=$digest" >>"$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: dist
@@ -96,14 +94,8 @@ jobs:
         env:
           WANT_DIGEST: ${{ needs.build.outputs.digest }}
         run: |
-          cd dist
-          [ -n "$WANT_DIGEST" ]
-          [ "$(sha256sum SHA256SUMS | cut -d' ' -f1)" = "$WANT_DIGEST" ]
-          sha256sum -c SHA256SUMS
-          [ "$(wc -l <SHA256SUMS | tr -d ' ')" -eq 4 ]
-          [ "$(find . -mindepth 1 -type f ! -name SHA256SUMS | sed 's|^\./||' | sort)" = "$(awk '{print $2}' SHA256SUMS | sort)" ]
-          [ "$(find . -mindepth 1 | wc -l | tr -d ' ')" -eq 5 ]
-          rm SHA256SUMS
+          packaging/release/inventory.sh verify dist "$WANT_DIGEST"
+          rm dist/SHA256SUMS
       - name: write checksums.txt and sign it and install.sh
         env:
           CF_RELEASE_SIGNING_KEY: ${{ secrets.CF_RELEASE_SIGNING_KEY }}

@@ -19,11 +19,11 @@ Each command registers the server with the CLI of that tool (`claude mcp add`, `
 | Flag | Meaning |
 | --- | --- |
 | `--claude`, `--codex` | Which tool to set up. |
-| `--scope user\|project` | `user` (default): this machine. `project`: this repository. |
+| `--scope user\|project` | `user` (default): this machine. `project`: this repository; `.claude`, `.claude/skills` and `.agents/skills` must not be links, and uninstall removes them if they are left empty. |
 | `--profile read\|write` | What the model may do. |
 | `--dry-run` | Print what would run and what would be written, and change nothing. |
 
-Claude Code and Codex load MCP servers and skills when a session starts: open a new session after an install, or after changing `--profile`. The skills are embedded in the `cflk` binary; after updating `cflk`, run `cflk mcp install` again to refresh them. For Codex, the command also sets `tool_timeout_sec` in `$CODEX_HOME/config.toml`, because Codex cuts a tool call at 60 seconds unless told otherwise.
+Claude Code and Codex load MCP servers and skills when a session starts: open a new session after an install, or after changing `--profile`. The skills are embedded in the `cflk` binary; after updating `cflk`, run `cflk mcp install` again to refresh them. For Codex, the command also sets `tool_timeout_sec` of the server in `$CODEX_HOME/config.toml`, because Codex cuts a tool call at 60 seconds and moving a Job can take longer; a value that is already there is kept.
 
 ## Uninstall
 
@@ -41,16 +41,24 @@ On the wire the tools are named with an underscore.
 | Tool | Command | In `read` |
 | --- | --- | --- |
 | `peers_list` | `cflk peers` | yes |
+| `peers_quota` | the `QUOTA` column of `cflk peers`, as `{peers: [{name, reachable, quota}]}` | yes |
 | `jobs_list` | `cflk ps` | yes |
+| `jobs_stats` | `cflk stats --by --since` | yes |
 | `jobs_get` | `cflk show` | yes |
 | `jobs_screen` | `cflk screen` | yes |
+| `jobs_transcript` | `cflk transcript`, one page per call with `after` | yes, without text |
 | `jobs_attach` | `cflk attach` | yes, always read-only |
+| `models_status` | `cflk models status` | yes |
 | `jobs_run` | `cflk run` | no |
 | `jobs_send` | `cflk send` | no |
 | `jobs_stop`, `jobs_resume` | `cflk stop`, `cflk resume` | no |
 | `jobs_clean` | `cflk clean` | no |
 | `jobs_move` | `cflk move --to`, `--retry`, `--abort` | no |
-| `jobs_pull` | `cflk pull`, with `--finish`, `--push`, `--abort` | no |
+| `jobs_diff` | `cflk diff`, the patch cut to 64 KiB | yes |
+| `jobs_eval_get` | `cflk eval --show` | yes |
+| `jobs_eval` | `cflk eval`, without waiting | no |
+| `jobs_fork` | `cflk fork`, with `retry`, `abort` | no |
+| `jobs_pull` | `cflk pull`, with `--finish`, `--push`, `--pr`, `--abort` (merging is only on a terminal) | no |
 
 In the `read` profile the tools that change something do not exist. `jobs_attach` opens the Job in a new window of the terminal the server runs in (tmux, iTerm2 or Terminal.app) and, with `read`, always read-only, even if the model asks otherwise. If no window can be opened, it fails with the command to run by hand.
 
@@ -61,6 +69,7 @@ A typical turn: the model calls `jobs_list`, sees a Job `waiting`, reads `jobs_s
 - **Profiles are a local restriction on the model, not a security boundary.** They apply to `cflk mcp serve` on your machine. They do not limit the peers: every peer trusts every other one fully, and anyone who can run commands as you can just use `cflk`.
 - **There is no shell.** The server only runs the `cflk` operations above.
 - **`write` lets the model send input to agents**, which run with their permission prompts off. Choose `read` if you want the model to watch only.
+- **`jobs_transcript` shows text only with `write` over stdio.** In `read`, and in any profile over HTTP, entries carry roles, tool names, outcomes, times and counts, never what was said or read. Today the server only speaks stdio.
 - **`read` already shows the screen of Jobs** through `jobs_screen`. Do not give it to a model that should not see what your Jobs print.
 
 ## What is tested, and what is not
@@ -74,3 +83,26 @@ cflk mcp serve --profile read
 ```
 
 Standard output carries only the MCP protocol and diagnostics go to standard error, so do not pipe it through anything else. `--json` is rejected.
+
+## Over HTTP, from another machine
+
+A client that cannot start `cflk` itself, or that runs on another machine of the tailnet, can reach a peer's server over HTTP:
+
+```sh
+# on the peer that serves
+cflk mcp serve --http 100.101.102.103:7391          # its address in the tailnet; profile read unless --profile write
+cflk mcp token                                       # where the token is (~/.config/cflk/mcp-token)
+
+# where the client runs
+export CFLK_MCP_TOKEN="$(ssh peer cat .config/cflk/mcp-token)"
+cflk mcp install --claude --http http://peer:7391/   # or --codex
+```
+
+- Every request needs `Authorization: Bearer <token>`; a request from a browser (with an `Origin` header) is refused. The token is created on the first `serve --http`, only its owner can read it, and `cflk mcp token --rotate` replaces it: clients with the old one are refused from the next request.
+- The server listens only on loopback or on the tailnet (100.64.0.0/10, fd7a:115c:a1e0::/48). Any other address needs `--any-address`, and then only the token protects it. There is no TLS: the tailnet encrypts, and outside it put a proxy in front.
+- Over HTTP the profile is `read` unless told, and `jobs_attach` does not exist: it would open a window on the server's machine.
+- `install --http` never writes the token. Claude Code gets the header `Authorization: Bearer ${CFLK_MCP_TOKEN}`, which it expands when it connects, and Codex `--bearer-token-env-var CFLK_MCP_TOKEN`. Both need `CFLK_MCP_TOKEN` in their environment. `uninstall --http <url>` removes only a registration of that URL.
+- The server writes one line per call to standard error: the tool, its result code and how long it took, never its arguments.
+- It runs in the foreground until Ctrl-C. To keep it running, use a user service of your own, such as a systemd unit with `ExecStart=/usr/local/bin/cflk mcp serve --http 100.101.102.103:7391`.
+
+Checked with Claude Code 2.1.341 and Codex 0.175.0 (`go test -tags realcli -run RealHTTP ./cmd/cflk`).

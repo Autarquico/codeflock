@@ -14,9 +14,10 @@ import (
 	"github.com/Autarquico/codeflock/internal/adapters/harness/codex"
 	"github.com/Autarquico/codeflock/internal/adapters/harness/command"
 	"github.com/Autarquico/codeflock/internal/adapters/harness/localhost"
+	"github.com/Autarquico/codeflock/internal/buildinfo"
 	"github.com/Autarquico/codeflock/internal/cli"
 	"github.com/Autarquico/codeflock/internal/config"
-	"github.com/Autarquico/codeflock/internal/peer/runner"
+	"github.com/Autarquico/codeflock/internal/peer/remote"
 	"github.com/Autarquico/codeflock/internal/worker/doctor"
 )
 
@@ -24,6 +25,7 @@ func main() { os.Exit(run()) }
 
 // run composes the binary: the CLI with the checks of this machine.
 func run() int {
+	remote.Version = buildinfo.Get().Version
 	exe, err := os.Executable()
 	if err != nil {
 		exe = os.Args[0]
@@ -34,13 +36,17 @@ func run() int {
 		return code
 	}
 	return cli.ExecuteWith(cli.Options{
-		Doctor:     checkThisMachine,
-		Jobs:       jobs,
-		Commands:   []*cobra.Command{newMCPCommand(jobs), newTUICommand()},
-		Wrapper:    runWrapper,
-		Notify:     runner.HandleNotify,
-		PeerServe:  local.servePeer,
-		PeerAttach: local.attachPeer,
+		Doctor:      checkWithPeers(jobs),
+		Jobs:        jobs,
+		Commands:    []*cobra.Command{newMCPCommand(jobs), newTUICommand(), newNotifyCommand()},
+		Wrapper:     runWrapper,
+		Notify:      codexNotify,
+		Hook:        hookWaiting,
+		Notice:      runNotice,
+		EvalRunner:  runEval,
+		PeerServe:   local.servePeer,
+		PeerAttach:  local.attachPeer,
+		Interactive: func() bool { return isTerminal(os.Stdin) && isTerminal(os.Stderr) },
 	})
 }
 

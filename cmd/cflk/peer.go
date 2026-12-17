@@ -6,13 +6,12 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"os/exec"
 	"path/filepath"
 
-	"github.com/Autarquico/codeflock/internal/buildinfo"
 	"github.com/Autarquico/codeflock/internal/cli"
 	"github.com/Autarquico/codeflock/internal/domain"
 	"github.com/Autarquico/codeflock/internal/peer/job"
+	"github.com/Autarquico/codeflock/internal/peer/remote"
 	"github.com/Autarquico/codeflock/internal/peer/server"
 	"github.com/Autarquico/codeflock/internal/peer/wire"
 )
@@ -21,7 +20,9 @@ import (
 // of localJobs, in the views the wire carries.
 type peerService struct{ l *localJobs }
 
-func (s peerService) server() server.Server { return server.Server{Local: s} }
+func (s peerService) server() server.Server {
+	return server.Server{Local: s, Version: remote.Version}
+}
 
 func (s peerService) Hello(ctx context.Context) (wire.Hello, error) {
 	p, err := s.l.open()
@@ -32,19 +33,20 @@ func (s peerService) Hello(ctx context.Context) (wire.Hello, error) {
 	if err != nil {
 		return wire.Hello{}, err
 	}
-	installed := []string{}
+	ready := []string{}
 	for _, name := range []string{"claude", "codex"} {
-		if _, err := exec.LookPath(name); err == nil && loginProblemCtx(ctx, name) == "" {
-			installed = append(installed, name)
+		if p.installed(name) && p.login(ctx, name) == "" {
+			ready = append(ready, name)
 		}
 	}
-	return wire.Hello{Name: p.name, Version: buildinfo.Get().Version, Harnesses: installed, Jobs: len(jobs)}, nil
+	return wire.Hello{Name: p.name, Version: remote.Version, Harnesses: ready, Jobs: len(jobs)}, nil
 }
 
 func (s peerService) List(ctx context.Context) ([]wire.JobView, error) {
 	views, err := s.l.List(ctx)
 	out := make([]wire.JobView, len(views))
 	for i, v := range views {
+		v.History = nil // a listing is many Jobs: their history is in show
 		out[i] = wire.JobView(v)
 	}
 	return out, err
@@ -91,6 +93,27 @@ func (s peerService) Finish(ctx context.Context, in server.FinishInput) (wire.Fi
 	return s.l.finish(ctx, in)
 }
 
+func (s peerService) Eval(ctx context.Context, in server.EvalInput) (wire.Eval, error) {
+	return s.l.evalStart(ctx, in)
+}
+
+func (s peerService) EvalShow(ctx context.Context, id, eval string) (wire.Eval, []byte, error) {
+	return s.l.evalShow(ctx, id, eval)
+}
+
+func (s peerService) ForkSession(ctx context.Context, in server.ForkInput) (wire.JobView, error) {
+	v, err := s.l.forkSession(ctx, in)
+	return wire.JobView(v), err
+}
+
+func (s peerService) ForkAbort(ctx context.Context, id, repo string) error {
+	return s.l.forkAbortHere(ctx, id, repo)
+}
+
+func (s peerService) Snapshot(ctx context.Context, in server.SnapshotInput) (wire.Snapshot, error) {
+	return s.l.snapshot(ctx, in)
+}
+
 func (s peerService) FinishDone(ctx context.Context, in server.FinishNotice) (wire.JobView, error) {
 	v, err := s.l.finishDone(ctx, in)
 	return wire.JobView(v), err
@@ -116,6 +139,11 @@ func (s peerService) Mirror(ctx context.Context, repo string) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	return p.ensureMirror(ctx, repo)
+}
+
+// ensureMirror makes sure the bare mirror of repo exists and returns where it is.
+func (p *peer) ensureMirror(ctx context.Context, repo string) (string, error) {
 	dir := p.mirrorDir(repo)
 	if _, err := os.Stat(filepath.Join(dir, "HEAD")); err == nil {
 		return dir, nil
@@ -161,6 +189,10 @@ func (s peerService) RunFromMirror(ctx context.Context, in server.RunInput) (wir
 	}
 	defer release()
 	mirror := p.mirrorDir(in.Repo)
+	if in.ForkedFrom != "" && p.forkAborted(in.Job) {
+		_, _ = git(context.WithoutCancel(ctx), mirror, "update-ref", "-d", ref) // what the late sender pushed
+		return wire.JobView{}, domain.NewError(domain.CodeInvalidTransition, fmt.Sprintf("the fork %s was undone here: fork again", in.Job), nil)
+	}
 	pushed, err := git(ctx, mirror, "rev-parse", "--verify", "--end-of-options", ref+"^{commit}")
 	if err != nil || pushed != in.Commit {
 		return wire.JobView{}, invalid("%s is not at %s in the mirror of %s: push the code first", ref, in.Commit, in.Repo)
@@ -168,7 +200,7 @@ func (s peerService) RunFromMirror(ctx context.Context, in server.RunInput) (wir
 	if v, found, err := p.launchedJob(ctx, mirror, harnessID, in); found || err != nil {
 		return v, err
 	}
-	if err := refuseWithoutLogin(in.Harness); err != nil {
+	if err := p.refuseWithoutLogin(ctx, in.Harness); err != nil {
 		return wire.JobView{}, err
 	}
 	v, err := p.startFromMirror(ctx, mirror, harnessID, in)
@@ -218,7 +250,7 @@ func (p *peer) startFromMirror(ctx context.Context, mirror, harnessID string, in
 	}
 	return p.start(ctx, startSpec{
 		repoDir: mirror, repo: in.Repo, harness: harnessID, commit: in.Commit,
-		prompt: in.Prompt, createdBy: in.CreatedBy, id: in.Job,
+		prompt: in.Prompt, createdBy: in.CreatedBy, id: in.Job, forkedFrom: in.ForkedFrom,
 	})
 }
 
@@ -228,8 +260,8 @@ func (l *localJobs) servePeer(ctx context.Context, in io.Reader, out io.Writer) 
 	return peerService{l}.server().Serve(ctx, in, out)
 }
 
-// attachPeer is `cflk peer attach [--read-only] JOB`.
-func (l *localJobs) attachPeer(ctx context.Context, id string, readOnly bool) error {
+// attachPeer is `cflk peer attach [--read-only] --caller-version V JOB`.
+func (l *localJobs) attachPeer(ctx context.Context, id string, readOnly bool, callerVersion string) error {
 	useLoginPath(ctx)
-	return peerService{l}.server().Attach(ctx, id, readOnly)
+	return peerService{l}.server().Attach(ctx, id, readOnly, callerVersion)
 }

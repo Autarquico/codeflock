@@ -5,6 +5,7 @@ package job
 import (
 	"errors"
 	"fmt"
+	"time"
 )
 
 // State is where a Job is in its life on this peer.
@@ -32,16 +33,32 @@ func (s State) Valid() bool {
 
 // Job is the record kept in jobs/<id>/job.json.
 type Job struct {
-	ID        string  `json:"id"`
-	Repo      string  `json:"repo"` // normalized host/owner/repo
-	Branch    string  `json:"branch"`
-	Harness   string  `json:"harness"`
-	SessionID string  `json:"session_id,omitempty"`
-	Gen       int     `json:"gen"`
-	Peer      string  `json:"peer"`
-	State     State   `json:"state"`
-	CreatedBy string  `json:"created_by"`
+	ID        string `json:"id"`
+	Repo      string `json:"repo"` // normalized host/owner/repo
+	Branch    string `json:"branch"`
+	Harness   string `json:"harness"`
+	SessionID string `json:"session_id,omitempty"`
+	Gen       int    `json:"gen"`
+	Peer      string `json:"peer"`
+	State     State  `json:"state"`
+	CreatedBy string `json:"created_by"`
+	// CreatedAt is when the Job was created, on the peer where it was (RFC 3339
+	// in UTC); empty in a Job recorded before 0.8.
+	CreatedAt string  `json:"created_at,omitempty"`
 	History   []Entry `json:"history,omitempty"`
+	// BaseCommit is the commit the Job started from, kept whole across moves;
+	// a Job recorded before 0.8 has none.
+	BaseCommit string `json:"base_commit,omitempty"`
+	// LastEval is the last eval of the Job that ended on this peer.
+	LastEval *EvalNote `json:"last_eval,omitempty"`
+	// ForkedFrom is the Job this one is a fork of; it started from a snapshot
+	// of that Job's work, its BaseCommit.
+	ForkedFrom string `json:"forked_from,omitempty"`
+
+	// Imported is the conversation a move brought, as it was when it arrived: what
+	// the transcript holds up to Bytes was written on another peer, under another
+	// account.
+	Imported *Imported `json:"imported,omitempty"`
 
 	// StoppingFrom is the state the Job was in when the Stop that is under way
 	// began, so that a retry of it knows what it was cutting short.
@@ -57,12 +74,22 @@ type Job struct {
 	MovedTo *Location `json:"moved_to,omitempty"` // set when Moved
 }
 
+// Imported is the transcript a session was imported as: its id and its length.
+type Imported struct {
+	SessionID string `json:"session_id"`
+	Bytes     int64  `json:"bytes"`
+}
+
 // Entry is one ownership step of the Job.
 type Entry struct {
 	Gen    int    `json:"gen"`
 	Peer   string `json:"peer"`
 	Commit string `json:"commit,omitempty"`
+	At     string `json:"at,omitempty"` // when Peer got it, RFC 3339 in UTC
 }
+
+// Now is the time as a Job records it: RFC 3339 in UTC, to the second.
+func Now() string { return time.Now().UTC().Format(time.RFC3339) }
 
 // Move is the reservation a source peer writes before transferring the Job.
 type Move struct {
@@ -129,4 +156,13 @@ func (j Job) OwnedGen(peer string, gen int) bool {
 		}
 	}
 	return false
+}
+
+// EvalNote is what a Job keeps of an eval: which, how it went, over which
+// commit and when it ended.
+type EvalNote struct {
+	ID     string    `json:"id"`
+	Status string    `json:"status"`
+	Commit string    `json:"commit"`
+	At     time.Time `json:"at"`
 }

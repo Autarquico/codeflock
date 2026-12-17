@@ -1,0 +1,24 @@
+{
+  "object": "page",
+  "data": [
+    {
+      "object": "bucket",
+      "start_time": 1765152000,
+      "end_time": 1765238400,
+      "results": [
+        {"object": "organization.usage.completions.result", "input_tokens": 1000, "output_tokens": 200, "num_model_requests": 5, "input_cached_tokens": 300, "model": "gpt-5"},
+        {"object": "organization.usage.completions.result", "input_tokens": 50, "output_tokens": 10, "num_model_requests": 1, "model": "gpt-5-mini"}
+      ]
+    },
+    {
+      "object": "bucket",
+      "start_time": 1765238400,
+      "end_time": 1765324800,
+      "results": [
+        {"object": "organization.usage.completions.result", "input_tokens": 500, "output_tokens": 100, "num_model_requests": 2, "input_cached_tokens": 100, "model": "gpt-5"}
+      ]
+    }
+  ],
+  "has_more": false,
+  "next_page": null
+}

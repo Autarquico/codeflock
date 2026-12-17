@@ -7,7 +7,7 @@ import (
 	"github.com/Autarquico/codeflock/internal/domain"
 )
 
-// Adapter is one harness (§7.2): what CodeFabric knows of a program that does
+// Adapter is one harness (§7.2): what Code Flock knows of a program that does
 // the work of a Run. Every method but ID and Capabilities is optional: an
 // adapter that does not support one returns an error that is
 // [ErrUnsupported], usually by embedding [Unsupported].
@@ -65,8 +65,6 @@ type Adapter interface {
 	// ErrInputNotSent wrote nothing, and the input can be sent again; any other
 	// may have written part of it.
 	SendInput(ctx context.Context, host Host, h Handle, in Input) error
-	// CollectUsage reads the usage of a Run from what it left in h.
-	CollectUsage(ctx context.Context, host Host, h Handle) ([]UsageEvent, error)
 }
 
 // RunSpec is what Start and Resume are given to build the process of a Run.

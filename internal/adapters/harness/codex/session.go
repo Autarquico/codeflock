@@ -89,6 +89,19 @@ func rollouts(configDir string) ([]rollout, error) {
 	return found, err
 }
 
+// RolloutFile is a rollout of a CODEX_HOME and the session it holds.
+type RolloutFile struct{ Path, ID string }
+
+// Rollouts lists the rollouts under <configDir>/sessions, sorted by path.
+func Rollouts(configDir string) ([]RolloutFile, error) {
+	all, err := rollouts(configDir)
+	out := make([]RolloutFile, len(all))
+	for i, r := range all {
+		out[i] = RolloutFile{Path: r.path, ID: r.id}
+	}
+	return out, err
+}
+
 // Locate finds the rollout of the session under <configDir>/sessions. Codex
 // does not key sessions by cwd, so ref.Cwd is not used. There are no
 // attachments: the rollout is the session.

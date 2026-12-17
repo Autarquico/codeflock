@@ -15,7 +15,7 @@ import (
 	"github.com/Autarquico/codeflock/internal/domain"
 )
 
-// sessionNamespace is the UUID v5 namespace of the sessions CodeFabric starts.
+// sessionNamespace is the UUID v5 namespace of the sessions Code Flock starts (the bytes of the namespace stay as they were).
 // It never changes: the id of a Run's session is derived from it, and a Start
 // repeated after a restart must derive the same one.
 var sessionNamespace = [16]byte{
