@@ -140,7 +140,7 @@ func (f *fleet) identity(ctx context.Context) (to string, names []string, err er
 
 func (f *fleet) isThis(name string) (bool, error) {
 	self, err := f.selfName()
-	return name == "local" || name == self, err
+	return name == "local" || strings.EqualFold(name, self), err
 }
 
 // List is the Jobs of this peer and the others. Discovery and the peers share

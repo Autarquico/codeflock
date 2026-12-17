@@ -1,9 +1,11 @@
 package stats
 
 import (
+	"cmp"
 	"math"
 	"slices"
 	"sort"
+	"strings"
 
 	"github.com/Autarquico/codeflock/internal/peer/job"
 )
@@ -22,6 +24,10 @@ const (
 
 // Unknown is the state, and the owner, of a Job that no peer that answered owns.
 const Unknown = "unknown"
+
+// Unconfirmed is the state of a Job that only moved records tell of, and whose
+// pointer is known: it is in the peer the pointer names, which did not confirm it.
+const Unconfirmed = "unconfirmed"
 
 // PeerSummaries are the summaries one peer answered.
 type PeerSummaries struct {
@@ -79,6 +85,7 @@ type record struct {
 // jobFigures is a Job once the records of every peer are put together.
 type jobFigures struct {
 	owner     *record
+	pointer   string // where the Job moved to, if known and no peer owns it
 	records   []record
 	maxGen    int
 	active    int64
@@ -90,19 +97,11 @@ type jobFigures struct {
 	notStart  int
 }
 
-// Aggregate puts together the summaries of the peers that answered. A Job is
-// counted once: its state is the one of the record that is not a moved one (the
-// highest generation if more than one), its duration the sum of the active time of
-// every record, its launches the sum of all of them. unreachable says that some
-// peer did not answer, so a Job that moved may be missing a leg of its time.
-func Aggregate(by string, peers []PeerSummaries, unreachable bool) Report {
+// gather puts the records of every peer under their Job, in the order the Jobs appear.
+func gather(peers []PeerSummaries) (map[string]*jobFigures, []string) {
 	byJob := map[string]*jobFigures{}
 	var order []string
-	var truncated []string
 	for _, p := range peers {
-		if p.Truncated {
-			truncated = append(truncated, p.Peer)
-		}
 		for _, s := range p.Summaries {
 			f := byJob[s.Job]
 			if f == nil {
@@ -113,10 +112,42 @@ func Aggregate(by string, peers []PeerSummaries, unreachable bool) Report {
 			f.records = append(f.records, record{peer: p.Peer, Summary: s})
 		}
 	}
+	return byJob, order
+}
+
+// Aggregate puts together the summaries of the peers that answered. A Job is
+// counted once: its state is the one of the record that is not a moved one (the
+// highest generation if more than one), its duration the sum of the active time of
+// every record, its launches the sum of all of them. unreachable says that some
+// peer did not answer, so a Job that moved may be missing a leg of its time.
+// pointers, if not nil, is asked once, with the Jobs that no peer that answered
+// owns, where they moved to (id to peer); a Job with an answer is grouped under
+// that peer, as unconfirmed. The name is the one the peer that moved the Job gave
+// the target, so a target known by two names may show as two groups: a limit, not
+// reconciled here as the listing does.
+func Aggregate(by string, peers []PeerSummaries, unreachable bool, pointers func(unowned []string) map[string]string) Report {
+	byJob, order := gather(peers)
+	var truncated []string
+	for _, p := range peers {
+		if p.Truncated {
+			truncated = append(truncated, p.Peer)
+		}
+	}
+	var unowned []string
+	for _, id := range order {
+		byJob[id].settle(unreachable)
+		if byJob[id].owner == nil {
+			unowned = append(unowned, id)
+		}
+	}
+	var to map[string]string
+	if pointers != nil && len(unowned) > 0 {
+		to = pointers(unowned)
+	}
 	groups := map[string]*groupBuilder{}
 	for _, id := range order {
 		f := byJob[id]
-		f.settle(unreachable)
+		f.pointer = strings.ToLower(to[id])
 		key := f.key(by)
 		g := groups[key]
 		if g == nil {
@@ -167,10 +198,13 @@ func (f *jobFigures) settle(unreachable bool) {
 }
 
 func (f *jobFigures) state() string {
-	if f.owner == nil {
-		return Unknown
+	switch {
+	case f.owner != nil:
+		return f.owner.State
+	case f.pointer != "":
+		return Unconfirmed
 	}
-	return f.owner.State
+	return Unknown
 }
 
 func (f *jobFigures) key(by string) string {
@@ -184,10 +218,10 @@ func (f *jobFigures) key(by string) string {
 	case ByRepo:
 		return ref.Repo
 	case ByPeer:
-		if f.owner == nil {
-			return Unknown
+		if f.owner != nil {
+			return strings.ToLower(f.owner.peer)
 		}
-		return f.owner.peer
+		return cmp.Or(f.pointer, Unknown)
 	}
 	return "all"
 }

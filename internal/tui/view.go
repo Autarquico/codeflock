@@ -306,7 +306,7 @@ func (m *Model) quotaProblems(j cli.JobView) []string {
 		return []string{th.Warning.Render("quota ?: " + clean(m.quotaErr.Error()))}
 	}
 	for _, p := range m.quota {
-		if p.Name != j.Peer {
+		if !strings.EqualFold(p.Name, j.Peer) {
 			continue
 		}
 		h, ok := codexQuota(p)

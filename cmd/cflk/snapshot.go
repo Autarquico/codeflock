@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/Autarquico/codeflock/internal/cli"
@@ -32,7 +33,7 @@ func (l *localJobs) snapshot(ctx context.Context, in server.SnapshotInput) (wire
 		return wire.Snapshot{}, err
 	}
 	var to *discovery.Peer // resolved before anything is captured
-	if in.To != "" && in.To != p.name {
+	if in.To != "" && !strings.EqualFold(in.To, p.name) {
 		t, err := l.reachable(ctx, in.To, in.ToNames)
 		if err != nil {
 			return wire.Snapshot{}, err

@@ -24,6 +24,9 @@ const (
 // StatsUnknownState is the state of a Job whose owner did not answer.
 const StatsUnknownState = "unknown"
 
+// StatsUnconfirmedState is the state of a Job only a moved pointer tells of.
+const StatsUnconfirmedState = "unconfirmed"
+
 // StatsRequest asks how the Jobs went. By is StatsByHarness, StatsByPeer,
 // StatsByRepo or empty for one group; Since is the zero time for all there is.
 type StatsRequest struct {
@@ -208,6 +211,7 @@ func notesOf(g StatsGroup) string {
 		{g.Running, "launches running"},
 		{g.Unfinished, "launches without an end"},
 		{g.States[StatsUnknownState], "Jobs of unknown state"},
+		{g.States[StatsUnconfirmedState], "Jobs moved, unconfirmed"},
 	} {
 		if n.count > 0 {
 			notes = append(notes, fmt.Sprintf("%d %s", n.count, n.what))

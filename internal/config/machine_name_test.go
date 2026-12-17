@@ -9,7 +9,8 @@ func TestMachineName_FitsTheControllerLimit(t *testing.T) {
 	long := strings.Repeat("a", 80)
 	for hostname, want := range map[string]string{
 		"laptop":               "laptop",
-		"Mac-1760116234.local": "Mac-1760116234",
+		"Mac-1760116234.local": "mac-1760116234",
+		"Mac-mini":             "mac-mini",
 		long + ".example.com":  strings.Repeat("a", 64),
 		"":                     "machine",
 		".local":               "machine",

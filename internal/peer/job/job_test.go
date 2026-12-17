@@ -294,3 +294,10 @@ func TestAJobThatDoesNotExistIsCreatedUnderTheLockAndDroppedOnRequest(t *testing
 		t.Fatalf("dropped: %v", err)
 	}
 }
+
+func TestOwnedGenIgnoresTheCaseOfTheNameTheHistoryWasWrittenWith(t *testing.T) {
+	j := Job{History: []Entry{{Gen: 1, Peer: "Mac-mini"}}}
+	if !j.OwnedGen("mac-mini", 1) || j.OwnedGen("mac-mini", 2) || j.OwnedGen("laptop", 1) {
+		t.Errorf("OwnedGen is not case-insensitive by peer and exact by generation")
+	}
+}

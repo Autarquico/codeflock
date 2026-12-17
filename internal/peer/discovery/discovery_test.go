@@ -174,7 +174,7 @@ func TestAMachineNamedWithSpacesAndACaseDifferingConfigHostAreTheSamePeer(t *tes
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := names(res.Peers); !reflect.DeepEqual(got, []string{"Mac-mini"}) || res.Peers[0].ID != "nMINI" || res.Peers[0].Host != "mac-mini.tail1.ts.net" {
+	if got := names(res.Peers); !reflect.DeepEqual(got, []string{"mac-mini"}) || res.Peers[0].ID != "nMINI" || res.Peers[0].Host != "mac-mini.tail1.ts.net" {
 		t.Fatalf("peers = %+v", res.Peers)
 	}
 	if res.Self.ID != "nSELF" {

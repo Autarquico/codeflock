@@ -94,7 +94,7 @@ func (l *localJobs) moveStart(ctx context.Context, p *peer, in server.MoveInput)
 	if err != nil {
 		return cli.JobView{}, err
 	}
-	if target.Name == p.name {
+	if strings.EqualFold(target.Name, p.name) {
 		return cli.JobView{}, invalid("job %s is on %s already", in.Job, p.name)
 	}
 	if !target.Online {

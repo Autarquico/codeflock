@@ -51,7 +51,7 @@ func (l *localJobs) finish(ctx context.Context, in server.FinishInput) (wire.Fin
 		return wire.Finish{}, mapErr(err)
 	}
 	var target *discovery.Peer // resolved before anything is stopped or sealed
-	if in.To != "" && in.To != p.name {
+	if in.To != "" && !strings.EqualFold(in.To, p.name) {
 		t, err := l.reachable(ctx, in.To, in.ToNames)
 		if err != nil {
 			return wire.Finish{}, err

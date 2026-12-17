@@ -509,6 +509,18 @@ func TestQuota_UnsupportedAndUnknownAreNotAFigure(t *testing.T) {
 	}
 }
 
+func TestQuota_TheWarningFindsThePeerOfAJobStoredUnderAnotherCase(t *testing.T) {
+	f := fleet()
+	for i := range f.list.Jobs {
+		f.list.Jobs[i].Peer = strings.ToUpper(f.list.Jobs[i].Peer[:1]) + f.list.Jobs[i].Peer[1:] // "Mac": a record from before names were lowercase
+	}
+	f.peers = []cli.PeerView{peerQuota("mac", cli.HarnessQuota{Harness: "codex", Status: cli.QuotaUnknown, Reason: "no rollout"})}
+	m := opened(t, f, 120, 24)
+	if got := screenOf(m); !strings.Contains(got, "quota ? (unknown): no rollout") {
+		t.Errorf("the warning is gone:\n%s", got)
+	}
+}
+
 func TestQuota_AFailedRefreshShowsQuestionMarkWithItsReason(t *testing.T) {
 	f := fleet()
 	m := opened(t, f, 100, 24)
