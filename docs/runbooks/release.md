@@ -146,7 +146,7 @@ Con `cflk 0.5.0-beta.1` en el MacBook, omarch01 y el Mac mini, y ssh entre todos
 | `cflk mcp install --claude`, y `peers_list` y `jobs_run` desde Claude Code | ok; una registración de la 0.4 hay que quitarla antes a mano |
 | `cflk doctor --fix` en los tres | ok: retira el Worker de omarch01 y los binarios `cf`/`cf.prev` |
 
-Lo que encontró, sin arreglar todavía:
+Lo que encontró, arreglado en v0.8.0-beta.2 (#294–#300):
 
 - `doctor` y la lista de peers ofrecen `claude` con un login caducado: solo miran que exista.
 - `cflk ps` sigue listando como `moved` Jobs ya limpiados.
@@ -228,6 +228,20 @@ Lo que encontró, sin arreglar todavía:
 - Menores: un Job `failed` no se puede limpiar; tras `move` o `resume` el Job sigue `running` hasta el siguiente turno; `move` imprime el Job de antes; `transcript --follow` repite el mensaje del usuario; `show` y `ps` usan el hostname (`Mac-mini`) y `peers` el nombre configurado (`mac-mini`); `stats` agrupa 4 Jobs sin dueño como `unknown`.
 
 Sin probar en la flota: el `tui` (entrar en un Job, colores, panel de uso), `attach` con el plazo de 15 s, `/handto` y `/workers`, un login caducado y `models` con admin key.
+
+#### Repetición con v0.8.0-beta.2 (2026-12-17, 090b587)
+
+`install.sh` en omarch02 y `cflk peers upgrade --all --version v0.8.0-beta.2` (primero con `--dry-run`) para los otros tres: los cuatro en la beta.2. Así quedó probado el upgrade real del paso 2; Homebrew sigue sin probar.
+
+| Hallazgo | Resultado |
+| --- | --- |
+| #283 | ok: `peers` ya no ofrece Codex en el Mac mini; `run --on mac-mini --harness codex` se niega al momento con `CF_HARNESS_UNAVAILABLE` «codex sin login» y no deja `.start` |
+| #284 | ok: Job de Codex en omarch02 (con `hooks.json`) arranca sin diálogo; tras omarch02 → omarch01 → omarch02 el primer `send` llega y recuerda la conversación |
+| #285 | ok: con `mcp install --codex` en omarch01, un Job de Codex llama a `peers_list` sin aprobación (solo las herramientas de lectura van aprobadas) |
+| #286 | `doctor` en el Mac mini avisa (`firewall`, con la orden `sudo`). Sin probar que la orden abra la conexión: necesita sudo en el Mac |
+| Menores | ok: `clean` de un Job `failed`; `waiting` tras `move` (también 8 s después); `move` imprime el Job nuevo; `transcript --follow` sin duplicados; un Job nuevo en el Mac mini sale `mac-mini`; `stats --by peer` sin grupo `unknown` |
+
+Queda: los registros anteriores al arreglo conservan el nombre con mayúsculas (`Mac-mini`); `clean --force` de un Job de otro peer se niega y da el `ssh … cflk clean` del dueño; los `.start` huérfanos de antes del arreglo siguen en disco.
 
 ## 6. Verificar una release a mano
 
