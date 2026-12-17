@@ -22,7 +22,8 @@ type codexAgent struct{ host harness.Host }
 
 // Prepare trusts the worktree in config.toml (a -c flag does not stop Codex's "trust
 // this folder?" prompt; cflk clean takes the entry back) and installs the notify
-// program with a -c flag, which lives and dies with this process.
+// program with a -c flag, which lives and dies with this process. Hooks are off for
+// the same reason: with a hooks.json on the peer Codex stops at "Hooks need review".
 func (a codexAgent) Prepare(ctx context.Context, in Input) (Plan, error) {
 	if len(in.NotifyCmd) == 0 {
 		return Plan{}, errors.New("runner: codex needs a notify program to tell when it waits")
@@ -43,6 +44,7 @@ func (a codexAgent) Prepare(ctx context.Context, in Input) (Plan, error) {
 	}
 	argv := withFlags(l.Argv,
 		"-c", "notify="+notify,
+		"-c", "features.hooks=false",
 	)
 	return Plan{Argv: argv, Env: harnessEnv(a.host, codex.ConfigHomeEnv+"="+configDir), SessionID: in.SessionID}, nil
 }

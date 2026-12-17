@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 	"runtime"
 	"strings"
 	"sync"
@@ -16,6 +17,7 @@ import (
 
 	"github.com/Autarquico/codeflock/internal/adapters/harness"
 	"github.com/Autarquico/codeflock/internal/adapters/harness/claude"
+	"github.com/Autarquico/codeflock/internal/adapters/harness/codex"
 	"github.com/Autarquico/codeflock/internal/adapters/runtime/tmux"
 	"github.com/Autarquico/codeflock/internal/worker/sysinfo"
 )
@@ -229,7 +231,21 @@ func (d *Doctor) harness(ctx context.Context, a harness.Adapter) []Component {
 	if _, isAuth := a.(globalAuth); isAuth {
 		out = append(out, d.auth(ctx, a))
 	}
+	if a.ID() == codex.ID {
+		if c, found := d.codexHooks(); found {
+			out = append(out, c)
+		}
+	}
 	return out
+}
+
+// codexHooks says that Jobs of Codex run without the hooks.json of the peer.
+func (d *Doctor) codexHooks() (Component, bool) {
+	path := filepath.Join(codex.ConfigDir(d.o.Host), "hooks.json")
+	if _, err := os.Stat(path); err != nil {
+		return Component{}, false
+	}
+	return ok("hooks:codex", "los Jobs de Codex corren sin hooks ("+path+")"), true
 }
 
 func (d *Doctor) config(ctx context.Context, a harness.Adapter) Component {

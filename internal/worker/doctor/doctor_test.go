@@ -268,6 +268,19 @@ func TestCodexAuth(t *testing.T) {
 	}
 }
 
+func TestCodexHooksComponentAppearsOnlyWithAHooksFile(t *testing.T) {
+	h := newHost(t)
+	d := newDoctor(t, h, codex.Adapter{})
+	if c, found := findOpt(d.Check(t.Context()), "hooks:codex"); found {
+		t.Errorf("without hooks.json: %+v", c)
+	}
+	writeFile(t, filepath.Join(h.home, ".codex", "hooks.json"), `{}`)
+	c := find(t, d.Check(t.Context()), "hooks:codex")
+	if c.Status != doctor.ComponentOK || !strings.Contains(c.Message, "sin hooks") {
+		t.Errorf("with hooks.json: %+v", c)
+	}
+}
+
 // sharedClaude is claude-code without ConfigIsolation: it runs on the
 // configuration of the host.
 type sharedClaude struct{ claude.Adapter }
