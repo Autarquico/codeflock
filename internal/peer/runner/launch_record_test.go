@@ -239,3 +239,25 @@ func TestGivenARelativeCodexHomeThenThePlanAndDiscoveryUseItAbsolute(t *testing.
 		t.Errorf("env %v, want CODEX_HOME=%s", plan.Env, abs)
 	}
 }
+
+func TestGivenCodexThenNewAndResumedLaunchesRunWithoutHooks(t *testing.T) {
+	bin := t.TempDir()
+	if err := os.WriteFile(filepath.Join(bin, "codex"), []byte("#!/bin/sh\n"), 0o700); err != nil { //nolint:gosec // a stub binary
+		t.Fatal(err)
+	}
+	host, err := localhost.New(localhost.Options{Home: t.TempDir(), Env: []string{"PATH=" + bin}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, session := range map[string]string{"new": "", "resume": "019b0000-0000-7000-8000-000000000000"} {
+		t.Run(name, func(t *testing.T) {
+			plan, err := runner.PrepareFor(runner.New(runner.Config{Host: host}), codex.ID, runner.Input{Worktree: t.TempDir(), LaunchDir: t.TempDir(), Waiting: "w", NotifyCmd: []string{"n"}, Prompt: "p", SessionID: session})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !slices.Contains(plan.Argv, "features.hooks=false") {
+				t.Errorf("argv %v lacks -c features.hooks=false", plan.Argv)
+			}
+		})
+	}
+}
