@@ -106,19 +106,24 @@ func realMoveKeepsTheConversation(t *testing.T, binary, harness string) {
 	was := waitWaiting(v.ID, 90*time.Second)
 
 	moved, err := f.Move(ctx, cli.MoveRequest{ID: v.ID, To: "mini"})
-	if err != nil || moved.State != "moved" {
+	if err != nil || moved.State != string(job.Waiting) || moved.Peer != "mini" {
 		t.Fatalf("move = %+v, %v", moved, err)
 	}
-	// A resumed conversation has not ended a turn, so it need not be waiting: it is
-	// there when its agent runs and its screen is up.
+	// Nothing is sent yet: the resumed conversation has no turn to run, so it reads
+	// waiting with its screen up, and still does after the rollout's stale window.
 	var there cli.JobView
 	for deadline := time.Now().Add(90 * time.Second); time.Now().Before(deadline); time.Sleep(time.Second) {
 		there, err = f.Show(ctx, v.ID)
-		if screen, _ := f.Screen(ctx, v.ID); err == nil && there.Peer == "mini" && (there.State == string(job.Running) || there.State == string(job.Waiting)) && strings.TrimSpace(screen) != "" {
+		if screen, _ := f.Screen(ctx, v.ID); err == nil && there.Peer == "mini" && there.State == string(job.Waiting) && strings.TrimSpace(screen) != "" {
 			break
 		}
 	}
-	if there.Peer != "mini" || there.Gen != 2 || there.SessionID == was.SessionID {
+	time.Sleep(5*time.Second)
+	if later, err := f.Show(ctx, v.ID); err != nil || later.State != string(job.Waiting) {
+		screen, _ := f.Screen(ctx, v.ID)
+		t.Fatalf("after the stale window the job is %+v, %v, not waiting; the screen:\n%s", later, err, screen)
+	}
+	if there.Peer != "mini" || there.State != string(job.Waiting) || there.Gen != 2 || there.SessionID == was.SessionID {
 		t.Fatalf("destination = %+v (was %+v)", there, was)
 	}
 	if _, err := f.Send(ctx, v.ID, "Reply with the secret word spelled backwards, in capitals, and nothing else."); err != nil {

@@ -112,10 +112,10 @@ func TestADelegatedJobRunsOnTheOtherPeerFromTheCommitThatWasPushed(t *testing.T)
 	if stopped, _, err := tp.call(t, wire.Request{Op: wire.OpStop, Job: v.ID, Gen: 1}, ""); err != nil || stopped.Job.State != "stopped" {
 		t.Fatalf("stop = %+v, %v", stopped, err)
 	}
-	if resumed, _, err := tp.call(t, wire.Request{Op: wire.OpResume, Job: v.ID}, ""); err != nil || resumed.Job.State != "running" {
+	if resumed, _, err := tp.call(t, wire.Request{Op: wire.OpResume, Job: v.ID}, ""); err != nil || resumed.Job.State != "waiting" {
 		t.Fatalf("resume = %+v, %v", resumed, err)
 	}
-	if shown, _, err := tp.call(t, wire.Request{Op: wire.OpShow, Job: v.ID}, ""); err != nil || shown.Job.State != "running" {
+	if shown, _, err := tp.call(t, wire.Request{Op: wire.OpShow, Job: v.ID}, ""); err != nil || shown.Job.State != "waiting" {
 		t.Fatalf("show = %+v, %v", shown, err)
 	}
 	if _, _, err := tp.call(t, wire.Request{Op: wire.OpStop, Job: v.ID, Gen: 7}, ""); codeOf(err) != domain.CodeStaleLease {

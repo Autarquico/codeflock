@@ -17,7 +17,7 @@ func TestADelegatedJobMovedAwayComesBackToItsPeer(t *testing.T) {
 
 	mustMove(t, n.fleet("laptop"), cli.MoveRequest{ID: v.ID, To: "laptop"})
 	back := mustMove(t, n.fleet("laptop"), cli.MoveRequest{ID: v.ID, To: "mini"})
-	if back.State != "moved" || back.MovedTo != "mini" || back.MovedGen != 3 {
+	if back.Peer != "mini" || back.Gen != 3 || back.State == "moved" {
 		t.Fatalf("laptop view = %+v", back)
 	}
 	if got := n.record(t, "mini", v.ID); got.Gen != 3 || got.State != job.Running && got.State != job.Waiting {

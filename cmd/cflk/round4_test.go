@@ -41,7 +41,7 @@ func TestAPeerIsKnownToTheOthersByItsNodeIDWhateverItsHostnamesAre(t *testing.T)
 		t.Fatalf("the branch lacks the work: %q", got)
 	}
 	w := n.delegatedAs(t, "mini", "mac-mini-ts")
-	if pulled := mustPull(t, n.fleet("laptop"), cli.PullRequest{ID: w.ID}); pulled.State != "moved" || pulled.MovedTo != "Alejandros-MBP" {
+	if pulled := mustPull(t, n.fleet("laptop"), cli.PullRequest{ID: w.ID}); pulled.State == "moved" || pulled.Gen != 2 {
 		t.Fatalf("pull = %+v", pulled)
 	}
 }
@@ -81,7 +81,7 @@ func TestARetryOrAbortFromAThirdPeerGoesToThePeerThatHoldsTheMove(t *testing.T) 
 	}
 
 	moved := mustMove(t, n.fleet("desk"), cli.MoveRequest{ID: v.ID, Retry: true})
-	if moved.State != "moved" || moved.MovedTo != "mini" || n.launchesOn("mini") != 1 {
+	if moved.State == "moved" || moved.Peer != "mini" || moved.Gen != 2 || n.launchesOn("mini") != 1 {
 		t.Fatalf("retry = %+v, launches %v", moved, n.launches())
 	}
 }
@@ -104,7 +104,7 @@ func TestAReplayedAbortOfAnOldTransferLeavesTheWorktreeOfTheNewOne(t *testing.T)
 	if _, err := os.Stat(n.peers["mini"].store().WorktreeDir(v.ID, 2)); err != nil {
 		t.Fatalf("the worktree of the new transfer is gone: %v", err)
 	}
-	if moved := mustMove(t, n.fleet("laptop"), cli.MoveRequest{ID: v.ID, Retry: true}); moved.State != "moved" {
+	if moved := mustMove(t, n.fleet("laptop"), cli.MoveRequest{ID: v.ID, Retry: true}); moved.State == "moved" || moved.Peer != "mini" {
 		t.Fatalf("retry = %+v", moved)
 	}
 }

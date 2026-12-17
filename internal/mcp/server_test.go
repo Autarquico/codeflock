@@ -107,7 +107,7 @@ func (f *fakeJobs) Send(_ context.Context, id, text string) (cli.JobView, error)
 
 func (f *fakeJobs) Move(_ context.Context, req cli.MoveRequest) (cli.JobView, error) {
 	f.moves = append(f.moves, req)
-	f.state = "moved"
+	f.state = "running"
 	return f.job(req.ID), nil
 }
 
@@ -360,7 +360,7 @@ func TestMovePullAndCleanMapToTheirRequests(t *testing.T) {
 	s := connect(t, mcp.Write, f)
 	id := "job-0000000001"
 
-	if got := structured(t, call(t, s, "jobs_move", map[string]any{"job": id, "to": "mac-mini"})); got["state"] != "moved" {
+	if got := structured(t, call(t, s, "jobs_move", map[string]any{"job": id, "to": "mac-mini"})); got["state"] != "running" {
 		t.Errorf("jobs_move = %v", got)
 	}
 	call(t, s, "jobs_move", map[string]any{"job": id, "retry": true})

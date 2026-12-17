@@ -658,7 +658,7 @@ func (f *fleet) Clean(ctx context.Context, id string, force bool) (cli.JobView, 
 	where := fmt.Sprintf("job %s is not on this peer: it is on %s (%s). ", id, o.peer.Name, o.view.State)
 	cflk := cmp.Or(o.peer.Cflk, discovery.DefaultCflk)
 	switch job.State(o.view.State) {
-	case job.Moved, job.Done, job.Stopped:
+	case job.Moved, job.Done, job.Stopped, job.Failed, job.Lost:
 		return v, domain.NewError(domain.CodeNotFound, where+fmt.Sprintf(
 			"Clean it there: ssh %s %s clean %s", o.peer.Host, cflk, id), nil)
 	case job.Running, job.Waiting:
@@ -666,7 +666,7 @@ func (f *fleet) Clean(ctx context.Context, id string, force bool) (cli.JobView, 
 			"It is still active there: stop it first (ssh %s %s stop %s), then clean it", o.peer.Host, cflk, id), nil)
 	default:
 		return v, domain.NewError(domain.CodeNotFound, where+fmt.Sprintf(
-			"clean takes a Job that is moved, done or stopped; see it with: ssh %s %s show %s", o.peer.Host, cflk, id), nil)
+			"clean takes a Job that is moved, done, stopped, failed or lost; see it with: ssh %s %s show %s", o.peer.Host, cflk, id), nil)
 	}
 }
 

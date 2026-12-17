@@ -124,7 +124,8 @@ func Force() Option { return func(o *options) { o.force = true } }
 // generation. A Job without a session names one (Claude) or has it discovered
 // (Codex); one with a session resumes it, and prompt may then be empty. The Job
 // must be in a state that may become running (stopped, failed or lost). It returns
-// the Job with its new launch, running.
+// the Job with its new launch, running (waiting if there was no prompt: the
+// agent is at its prompt).
 //
 // The launch is written to the Job, running, before anything starts, so that
 // whatever the wrapper starts is always referenced by job.json. If the agent does
@@ -181,10 +182,22 @@ func (r *Runner) Launch(ctx context.Context, id, prompt string, opts ...Option) 
 			return r.failLaunch(j, before, in, save, err)
 		}
 		j.SessionID = session
+		if prompt == "" {
+			markResumedWaiting(j, in.Waiting)
+		}
 		out = *j
 		return nil
 	})
 	return out, err
+}
+
+// markResumedWaiting: a launch without prompt has no turn to end, so the agent
+// waits at once. The marker comes after settle, so a rollout written at startup
+// is older than it. Best effort: the agent runs either way.
+func markResumedWaiting(j *job.Job, marker string) {
+	if atomicfile.Write(marker, nil, 0o600) == nil {
+		_ = j.Transition(job.Waiting)
+	}
 }
 
 // failLaunch is what becomes of a Job whose launch did not come to be: the Job

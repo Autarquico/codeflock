@@ -253,14 +253,23 @@ func TestGivenARunningJobWhenThePeerRestartsThenItIsLostNothingRelaunchesItAndRe
 	if err != nil {
 		t.Fatal(err)
 	}
-	if resumed.State != job.Running || resumed.Launch.ID == launched.Launch.ID {
-		t.Errorf("after resume = %+v", resumed)
+	if resumed.State != job.Waiting || resumed.Launch.ID == launched.Launch.ID {
+		t.Errorf("after resume = %+v, want waiting on a new launch: the agent is at its prompt", resumed)
+	}
+	if _, err := os.Stat(p.store.WaitingPath(sj.id, resumed.Launch.ID)); err != nil {
+		t.Errorf("a resume must leave the waiting marker of its launch: %v", err)
 	}
 	if got := (*p.asked)[len(*p.asked)-1]; got != launched.SessionID {
 		t.Errorf("resume asked for session %q, want %q", got, launched.SessionID)
 	}
+	if got := p.state(t, sj.id); got != job.Waiting {
+		t.Errorf("state after resume = %s, want waiting", got)
+	}
+	if err := p.run.Send(t.Context(), sj.id, "go on"); err != nil {
+		t.Fatal(err)
+	}
 	if got := p.state(t, sj.id); got != job.Running {
-		t.Errorf("state after resume = %s, want running", got)
+		t.Errorf("state after sending to the resumed job = %s, want running", got)
 	}
 }
 
