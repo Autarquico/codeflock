@@ -15,6 +15,7 @@ import (
 	"github.com/Autarquico/codeflock/internal/adapters/harness/claude"
 	"github.com/Autarquico/codeflock/internal/adapters/harness/codex"
 	"github.com/Autarquico/codeflock/internal/adapters/harness/command"
+	"github.com/Autarquico/codeflock/internal/support/appfirewall"
 	"github.com/Autarquico/codeflock/internal/support/clock"
 	"github.com/Autarquico/codeflock/internal/worker/doctor"
 	"github.com/Autarquico/codeflock/internal/worker/sysinfo"
@@ -436,4 +437,52 @@ func findOpt(cs []doctor.Component, name string) (doctor.Component, bool) {
 		}
 	}
 	return doctor.Component{}, false
+}
+
+func TestFirewall(t *testing.T) {
+	exe, err := appfirewall.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	const on = "Firewall is enabled. (State = 1)\n"
+	listing := func(entries string) string { return "Total number of apps = 1\n\n" + entries }
+	fake := func(state, apps string) appfirewall.Runner {
+		return func(_ context.Context, args ...string) ([]byte, error) {
+			if args[0] == "--getglobalstate" {
+				return []byte(state), nil
+			}
+			return []byte(apps), nil
+		}
+	}
+	for name, c := range map[string]struct {
+		goos string
+		run  appfirewall.Runner
+		warn bool
+	}{
+		"enabled, not listed":     {"darwin", fake(on, listing("1 :  /Applications/Foo.app\n     ( Allow incoming connections )\n")), true},
+		"enabled, listed allowed": {"darwin", fake(on, listing("1 :  "+exe+"\n     ( Allow incoming connections )\n")), false},
+		"disabled":                {"darwin", fake("Firewall is disabled. (State = 0)\n", listing("")), false},
+		"not darwin":              {"linux", fake(on, listing("")), false},
+		"garbage":                 {"darwin", fake("???", "???"), false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			h := &host{home: t.TempDir()}
+			d := doctor.New(doctor.Options{
+				Host: h, Worker: "box", DataDir: t.TempDir(), GOOS: c.goos, Firewall: c.run,
+				Runtime: func(context.Context) error { return nil }, Disk: plenty,
+			})
+			var got *doctor.Component
+			for _, comp := range d.Check(context.Background()) {
+				if comp.Name == "firewall" {
+					got = &comp
+				}
+			}
+			if (got != nil) != c.warn {
+				t.Fatalf("firewall component = %+v, want warn=%v", got, c.warn)
+			}
+			if got != nil && (got.Status != doctor.ComponentWarn || !strings.Contains(got.Action, "--add "+exe+" --unblockapp "+exe) || !strings.Contains(got.Message, "mcp serve --http")) {
+				t.Fatalf("component = %+v", got)
+			}
+		})
+	}
 }

@@ -105,4 +105,14 @@ cflk mcp install --claude --http http://peer:7391/   # or --codex
 - The server writes one line per call to standard error: the tool, its result code and how long it took, never its arguments.
 - It runs in the foreground until Ctrl-C. To keep it running, use a user service of your own, such as a systemd unit with `ExecStart=/usr/local/bin/cflk mcp serve --http 100.101.102.103:7391`.
 
+### On macOS with the firewall on
+
+The application firewall turns away connections to a binary it has no rule for, and an unsigned `cflk` has none. The server starts and prints its address, but a client gets `Empty reply from server` or `ECONNRESET`. `cflk doctor` (component `firewall`) and `cflk mcp serve --http` itself warn when this is the case. Add the rule on the Mac that serves, with the path of the binary as it is (`~/.local/bin/cflk` expanded):
+
+```sh
+sudo /usr/libexec/ApplicationFirewall/socketfilterfw --add ~/.local/bin/cflk --unblockapp ~/.local/bin/cflk
+```
+
+The rule may need repeating after reinstalling or updating the binary (not verified). A signed `cflk` is allowed without a rule if the firewall allows downloaded signed software; the warning does not know that.
+
 Checked with Claude Code 2.1.341 and Codex 0.175.0 (`go test -tags realcli -run RealHTTP ./cmd/cflk`).

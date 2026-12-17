@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"runtime"
 	"syscall"
 
 	"github.com/spf13/cobra"
@@ -14,6 +15,7 @@ import (
 	"github.com/Autarquico/codeflock/internal/domain"
 	"github.com/Autarquico/codeflock/internal/mcp"
 	"github.com/Autarquico/codeflock/internal/peer/discovery"
+	"github.com/Autarquico/codeflock/internal/support/appfirewall"
 )
 
 // newMCPCommand is `cflk mcp`: the server a model talks to over stdio, and the
@@ -62,6 +64,7 @@ func newMCPCommand(jobs cli.Jobs) *cobra.Command {
 			if err := token.Ensure(); err != nil {
 				return err
 			}
+			warnFirewall(cmd)
 			ctx, stop := signal.NotifyContext(cmd.Context(), os.Interrupt, syscall.SIGTERM)
 			defer stop()
 			handler := mcp.Handler(mcp.NewRemoteServer(p, jobs, cmd.ErrOrStderr()), token)
@@ -112,4 +115,14 @@ func mcpToken() (mcp.Token, error) {
 		return mcp.Token{}, err
 	}
 	return mcp.Token{Path: filepath.Join(filepath.Dir(config), "mcp-token")}, nil
+}
+
+// warnFirewall says on stderr that the macOS firewall would turn away the
+// clients of `serve --http`, and the command that lets them in.
+func warnFirewall(cmd *cobra.Command) {
+	exe, err := appfirewall.Executable()
+	if err != nil || !appfirewall.Blocks(cmd.Context(), runtime.GOOS, nil, exe) {
+		return
+	}
+	fmt.Fprintf(cmd.ErrOrStderr(), "cflk mcp: the macOS firewall is on and does not allow incoming connections to %s; clients will get no reply. Run: %s\n", exe, appfirewall.Fix(exe))
 }
