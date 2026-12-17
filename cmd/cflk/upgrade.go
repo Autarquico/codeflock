@@ -115,7 +115,7 @@ func (f *fleet) upgradeTargets(res discovery.Result, req cli.UpgradeRequest) (se
 // not a failure yet: a hello says which version the peer runs now.
 func (f *fleet) settle(ctx context.Context, results []cli.UpgradeResult, r reply, want string) {
 	for i := range results {
-		if results[i].Peer != r.peer.Name {
+		if !strings.EqualFold(results[i].Peer, r.peer.Name) {
 			continue
 		}
 		switch code := codeOf(r.err); {

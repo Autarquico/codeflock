@@ -5,6 +5,7 @@ package job
 import (
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 )
 
@@ -151,7 +152,7 @@ func (j Job) ExpectGen(gen int) error {
 // it is there now, or its history says it was.
 func (j Job) OwnedGen(peer string, gen int) bool {
 	for _, e := range j.History {
-		if e.Gen == gen && e.Peer == peer {
+		if e.Gen == gen && strings.EqualFold(e.Peer, peer) {
 			return true
 		}
 	}

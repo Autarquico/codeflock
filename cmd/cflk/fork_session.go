@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 
 	"github.com/Autarquico/codeflock/internal/cli"
 	"github.com/Autarquico/codeflock/internal/domain"
@@ -63,12 +64,12 @@ func (l *localJobs) forkSession(ctx context.Context, in server.ForkInput) (cli.J
 		return cli.JobView{}, invalid("a fork needs the ids of its Job, of the fork and of the transfer")
 	}
 	var to *discovery.Peer // nil is this peer
-	if in.To != "" && in.To != p.name {
+	if in.To != "" && !strings.EqualFold(in.To, p.name) {
 		t, err := l.reachable(ctx, in.To, in.ToNames)
 		if err != nil {
 			return cli.JobView{}, err
 		}
-		if t.Name != p.name {
+		if !strings.EqualFold(t.Name, p.name) {
 			to = &t
 		}
 	}

@@ -1,6 +1,7 @@
 package stats_test
 
 import (
+	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -120,6 +121,21 @@ func TestAJobWithNoLaunchesHasNoneAndAMovedOneSaysSo(t *testing.T) {
 	got := stats.Summarize(s, addJob(t, s, job.Moved))
 	if got.Launches != 0 || len(got.Last) != 0 || !got.Moved || got.Last == nil {
 		t.Errorf("summary = %+v", got)
+	}
+}
+
+// The body of a stats is read strictly: a key the previous build does not know
+// would make it refuse the whole answer of this one.
+func TestASummaryOfAMovedJobCarriesNoPointer(t *testing.T) {
+	s := newStore(t)
+	j := addJob(t, s, job.Moved)
+	j.MovedTo = &job.Location{Peer: "c", Gen: 2}
+	body, err := json.Marshal(stats.Summarize(s, j))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(body), "moved_to") {
+		t.Errorf("summary = %s", body)
 	}
 }
 

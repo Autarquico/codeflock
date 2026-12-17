@@ -213,7 +213,7 @@ func (r *transcriptRun) watch(v JobView) error {
 }
 
 func (r *transcriptRun) left(v JobView) bool {
-	return r.origin != nil && (v.Peer != r.origin.Peer || v.Gen != r.origin.Gen)
+	return r.origin != nil && (!strings.EqualFold(v.Peer, r.origin.Peer) || v.Gen != r.origin.Gen)
 }
 
 func (r *transcriptRun) sayMoved(v JobView) {

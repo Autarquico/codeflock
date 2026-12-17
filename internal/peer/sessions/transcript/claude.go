@@ -25,8 +25,9 @@ type claudeBlock struct {
 }
 
 // Claude normalizes the main transcript of a Claude Code session. Lines
-// without a message (bookkeeping of the harness) are not conversation and give
-// no entry; a block it does not know is other with its type.
+// without a message, or whose type is not user or assistant (bookkeeping of
+// the harness, copies of requests), are not conversation and give no entry; a
+// block it does not know is other with its type.
 func Claude(raw []byte) ([]Entry, error) { return parse(raw, readClaude) }
 
 func readClaude(line []byte) []Entry {
@@ -34,9 +35,14 @@ func readClaude(line []byte) []Entry {
 	if json.Unmarshal(line, &l) != nil || l.Message == nil {
 		return nil
 	}
-	role := RoleUser
-	if l.Type == "assistant" {
+	var role string
+	switch l.Type {
+	case "user":
+		role = RoleUser
+	case "assistant":
 		role = RoleAssistant
+	default:
+		return nil
 	}
 	at := instant(l.Timestamp)
 

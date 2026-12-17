@@ -343,6 +343,21 @@ func TestAJobThatWentAndCameBackCountsOnceAtItsOwnerAndWithBDownItsTimeIsPartial
 	}
 }
 
+// A Job whose only record is a pointer to a peer that did not answer is that
+// peer's, unconfirmed: the pointer comes from the listing, not from the summary.
+func TestAMovedJobWhoseTargetDidNotAnswerIsGroupedUnderTheTargetAsUnconfirmed(t *testing.T) {
+	n := statsNet(t, "laptop", "mini")
+	p, err := n.peers["mini"].open()
+	must(t, err)
+	_, err = p.store.CreateAs(statsID(1), job.Job{Repo: statsRepo, Harness: claude.ID, Gen: 1, Peer: "mini", State: job.Moved, CreatedBy: "laptop", MovedTo: &job.Location{Peer: "Ghost", Gen: 2}})
+	must(t, err)
+
+	r := n.stats(t, "laptop", stats.ByPeer, time.Time{})
+	if g := groupOf(t, r, "ghost"); len(r.Groups) != 1 || g.Jobs != 1 || g.States[stats.Unconfirmed] != 1 {
+		t.Errorf("groups = %+v", r.Groups)
+	}
+}
+
 func TestSinceLeavesOutTheJobsOfBeforeAtEveryPeer(t *testing.T) {
 	n := statsNet(t, "laptop", "mini")
 	n.seed(t, "laptop", statsID(1), job.Done, 1, statsRepo, ranFor("aaaaaaaa", 0, time.Minute))

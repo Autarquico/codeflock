@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/Autarquico/codeflock/internal/cli"
+	"github.com/Autarquico/codeflock/internal/peer/job"
 	"github.com/Autarquico/codeflock/internal/peer/stats"
 	"github.com/Autarquico/codeflock/internal/peer/wire"
 )
@@ -53,11 +54,36 @@ func (f *fleet) Stats(ctx context.Context, req cli.StatsRequest) (cli.StatsRepor
 		}
 		answers = append(answers, stats.PeerSummaries{Peer: r.peer.Name, Summaries: r.resp.Summaries, Truncated: r.resp.Stats.Truncated})
 	}
-	agg := stats.Aggregate(req.By, answers, len(report.Unreachable) > 0)
+	agg := stats.AggregatePointing(req.By, answers, len(report.Unreachable) > 0, f.pointers(ctx, stats.Unowned(answers)))
 	report.By, report.TruncatedPeers = agg.By, agg.TruncatedPeers
 	report.Groups = make([]cli.StatsGroup, len(agg.Groups))
 	for i, g := range agg.Groups {
 		report.Groups[i] = cli.StatsGroup(g)
 	}
 	return report, nil
+}
+
+// pointers says where the Jobs that no peer that answered owns moved to. The
+// summaries do not carry it (a peer of this minor version that predates the
+// field would refuse them); the listing does, and is read only when there are
+// such Jobs. A listing that fails leaves them unknown.
+func (f *fleet) pointers(ctx context.Context, unowned []string) map[string]string {
+	if len(unowned) == 0 {
+		return nil
+	}
+	list, err := f.List(ctx, "")
+	if err != nil {
+		return nil
+	}
+	wanted := map[string]bool{}
+	for _, id := range unowned {
+		wanted[id] = true
+	}
+	to, gen := map[string]string{}, map[string]int{}
+	for _, v := range list.Jobs {
+		if v.State == string(job.Moved) && wanted[v.ID] && v.MovedTo != "" && v.Gen >= gen[v.ID] {
+			to[v.ID], gen[v.ID] = v.MovedTo, v.Gen
+		}
+	}
+	return to
 }

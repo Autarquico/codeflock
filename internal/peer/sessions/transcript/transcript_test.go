@@ -266,3 +266,18 @@ func TestAHalfWrittenLastLineIsLeftOutAndABrokenOneIsNotObservable(t *testing.T)
 		}
 	}
 }
+
+func TestClaudeOnlyShowsUserAndAssistantLines(t *testing.T) {
+	raw := []byte(`{"type": "user", "timestamp": "2026-01-01T00:00:01.000Z", "message": {"role": "user", "content": "hola"}}
+{"type": "api-request-blob", "message": {"role": "user", "content": "hola"}}
+{"type": "attachment", "message": {"content": "hola"}}
+{"type": "assistant", "timestamp": "2026-01-01T00:00:02.000Z", "message": {"role": "assistant", "content": "que tal"}}
+`)
+	entries, err := transcript.Claude(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) != 2 || entries[0].Role != transcript.RoleUser || entries[1].Role != transcript.RoleAssistant {
+		t.Errorf("entries = %+v, want the user line and the assistant line", entries)
+	}
+}

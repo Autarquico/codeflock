@@ -211,10 +211,11 @@ func peerOf(n tsNode) (Peer, bool) {
 	if host == "" {
 		host = n.HostName
 	}
-	// Tailscale may show the machine's own name ("Mac mini"): typed, it is "Mac-mini".
-	name := strings.ReplaceAll(n.HostName, " ", "-")
+	// Tailscale may show the machine's own name ("Mac mini"); peers are named
+	// in lowercase, so it is "mac-mini".
+	name := strings.ToLower(strings.ReplaceAll(n.HostName, " ", "-"))
 	if name == "" {
-		name, _, _ = strings.Cut(host, ".")
+		name, _, _ = strings.Cut(strings.ToLower(host), ".")
 	}
 	if n.ID == "" || !wire.ValidName(name) || !wire.ValidName(host) {
 		return Peer{}, false
@@ -271,7 +272,7 @@ func (r *Result) applyCflkPaths(paths map[string]string) {
 			continue
 		}
 		for i, p := range r.Peers {
-			if p.Host == k || p.Name == k {
+			if sameName(p.Host, k) || sameName(p.Name, k) {
 				r.Peers[i].Cflk = paths[k]
 			}
 		}
@@ -280,7 +281,7 @@ func (r *Result) applyCflkPaths(paths map[string]string) {
 
 func (r *Result) addConfig(hosts []string) {
 	for _, h := range hosts {
-		name, _, _ := strings.Cut(h, ".")
+		name, _, _ := strings.Cut(strings.ToLower(h), ".")
 		if !wire.ValidName(h) || !wire.ValidName(name) {
 			r.Warnings = append(r.Warnings, fmt.Sprintf("config: peer %q is not a valid host name; skipped", h))
 			continue

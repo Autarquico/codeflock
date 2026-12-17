@@ -81,24 +81,62 @@ func TestAJobThatWentAndCameBackCountsOnceAtItsOwnerWithTheTimeOfEveryLeg(t *tes
 	if len(r.Groups) != 1 {
 		t.Fatalf("groups = %+v", r.Groups)
 	}
-	g := group(t, r, "A")
+	g := group(t, r, "a")
 	if g.Jobs != 1 || g.ActiveP50NS != int64(8*time.Minute) || g.PartialDuration != 0 || g.Launches != 2 || g.LaunchesPerJob != 2 {
 		t.Errorf("group = %+v", g)
 	}
 
 	// B is off: A answers alone, and the time of the leg in B is missing.
-	if g := group(t, stats.Aggregate(stats.ByPeer, peers[:1], true), "A"); g.Jobs != 1 || g.PartialDuration != 1 || g.ActiveP50NS != int64(5*time.Minute) {
+	if g := group(t, stats.Aggregate(stats.ByPeer, peers[:1], true), "a"); g.Jobs != 1 || g.PartialDuration != 1 || g.ActiveP50NS != int64(5*time.Minute) {
 		t.Errorf("with B off: %+v", g)
 	}
 }
 
-func TestAJobOnlyAMovedRecordTellsOfHasNoStateAndAPartialDuration(t *testing.T) {
+func TestAJobOnlyAMovedRecordTellsOfIsGroupedUnderThePeerItPointsToAsUnconfirmed(t *testing.T) {
+	moved := rec(1, "moved", time.Minute)
+	moved.Moved = true
+	peers := []stats.PeerSummaries{{Peer: "B", Summaries: []stats.Summary{moved}}}
+	if got := stats.Unowned(peers); len(got) != 1 || got[0] != moved.Job {
+		t.Fatalf("unowned = %v", got)
+	}
+	r := stats.AggregatePointing(stats.ByPeer, peers, true, map[string]string{moved.Job: "Mac-mini"})
+	if len(r.Groups) != 1 {
+		t.Fatalf("groups = %+v", r.Groups)
+	}
+	g := group(t, r, "mac-mini")
+	if g.Jobs != 1 || g.States[stats.Unconfirmed] != 1 || g.States[stats.Unknown] != 0 || g.Finished != 0 || g.PartialDuration != 1 {
+		t.Errorf("group = %+v", g)
+	}
+}
+
+func TestAPointerDoesNotTakeAJobFromThePeerThatOwnsIt(t *testing.T) {
+	moved, owned := rec(1, "moved", time.Minute), rec(1, "done", time.Minute)
+	moved.Moved = true
+	peers := []stats.PeerSummaries{{Peer: "b", Summaries: []stats.Summary{moved}}, {Peer: "c", Summaries: []stats.Summary{owned}}}
+	if got := stats.Unowned(peers); len(got) != 0 {
+		t.Fatalf("unowned = %v", got)
+	}
+	r := stats.AggregatePointing(stats.ByPeer, peers, false, map[string]string{moved.Job: "elsewhere"})
+	if g := group(t, r, "c"); len(r.Groups) != 1 || g.States["done"] != 1 {
+		t.Errorf("groups = %+v", r.Groups)
+	}
+}
+
+func TestAJobOnlyAPointerWithoutTargetTellsOfIsUnknown(t *testing.T) {
 	b := rec(1, "moved", time.Minute)
 	b.Moved = true
 	r := stats.Aggregate(stats.ByPeer, []stats.PeerSummaries{{Peer: "B", Summaries: []stats.Summary{b}}}, true)
 	g := group(t, r, stats.Unknown)
 	if g.Jobs != 1 || g.States[stats.Unknown] != 1 || g.Finished != 0 || g.PartialDuration != 1 {
 		t.Errorf("group = %+v", g)
+	}
+}
+
+func TestPeerGroupsIgnoreTheCaseOfTheNameARecordWasStoredUnder(t *testing.T) {
+	a, b := rec(1, "done", time.Minute), rec(2, "done", time.Minute)
+	r := stats.Aggregate(stats.ByPeer, []stats.PeerSummaries{{Peer: "Mac-mini", Summaries: []stats.Summary{a}}, {Peer: "mac-mini", Summaries: []stats.Summary{b}}}, false)
+	if g := group(t, r, "mac-mini"); len(r.Groups) != 1 || g.Jobs != 2 {
+		t.Errorf("groups = %+v", r.Groups)
 	}
 }
 

@@ -189,7 +189,7 @@ func (l *localJobs) Run(ctx context.Context, req cli.RunRequest) (cli.JobView, e
 	if !ok {
 		return cli.JobView{}, invalid("unknown harness %q: use claude or codex", req.Harness)
 	}
-	if req.On != "" && req.On != "local" && req.On != p.name {
+	if req.On != "" && req.On != "local" && !strings.EqualFold(req.On, p.name) {
 		return cli.JobView{}, invalid("--on %q: this runs Jobs on this peer (%s); other peers go through the fleet", req.On, p.name)
 	}
 	if err := p.tmux.Check(ctx); err != nil {
