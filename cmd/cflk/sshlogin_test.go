@@ -20,7 +20,7 @@ func TestClaudeStartedOverSSHOnAMacNeedsALoginOutsideTheKeychain(t *testing.T) {
 	}
 	t.Setenv("SSH_CONNECTION", "10.0.0.1 1 10.0.0.2 22")
 	if p := loginProblem("codex"); p != "" {
-		t.Fatalf("codex: %q", p)
+		t.Fatalf("codex has no keychain problem over ssh: %q", p)
 	}
 	if got := loginProblem("claude") != ""; got != (runtime.GOOS == "darwin") {
 		t.Fatalf("over ssh on %s, problem = %v", runtime.GOOS, got)

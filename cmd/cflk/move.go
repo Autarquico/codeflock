@@ -51,11 +51,15 @@ const (
 	pointAborted   = "move:aborted"   // `stopped` written after an abort
 )
 
+// runTimeout is the deadline of an order that makes the peer start an agent: it
+// starts it and waits for its session before it answers.
+const runTimeout = runner.DefaultStartTimeout + runner.DefaultDiscoverTimeout + remote.DefaultOrderTimeout
+
 // Deadlines of the orders of a movement: a prepare carries the code's session, an
 // activate waits for the agent to start.
 const (
 	prepareTimeout  = remote.DefaultPushTimeout
-	activateTimeout = runner.DefaultStartTimeout + runner.DefaultDiscoverTimeout + remote.DefaultOrderTimeout
+	activateTimeout = runTimeout
 	// moveTimeout is how long a peer has to carry out a whole move that someone
 	// else asked it for: stop, seal, push, prepare and activate.
 	moveTimeout = stopTimeout + 2*remote.DefaultPushTimeout + activateTimeout

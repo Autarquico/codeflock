@@ -188,6 +188,7 @@ func (s peerService) RunFromMirror(ctx context.Context, in server.RunInput) (wir
 		return wire.JobView{}, err
 	}
 	defer release()
+	defer p.releaseStartWithoutJob(in.Job) // runs before release: the lock is still held
 	mirror := p.mirrorDir(in.Repo)
 	if in.ForkedFrom != "" && p.forkAborted(in.Job) {
 		_, _ = git(context.WithoutCancel(ctx), mirror, "update-ref", "-d", ref) // what the late sender pushed
@@ -208,6 +209,14 @@ func (s peerService) RunFromMirror(ctx context.Context, in server.RunInput) (wir
 		return wire.JobView{}, err
 	}
 	return wire.JobView(v), nil
+}
+
+// releaseStartWithoutJob unlinks the start lock file of a run that left no Job
+// (refused, or discarded after a launch that failed), the lock being held.
+func (p *peer) releaseStartWithoutJob(id string) {
+	if _, err := p.store.Get(id); errors.Is(err, job.ErrNotFound) {
+		p.store.RemoveStart(id)
+	}
 }
 
 // launchedJob is the Job this peer already has under the id of in, from its repo,

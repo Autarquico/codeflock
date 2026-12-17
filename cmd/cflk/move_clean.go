@@ -76,6 +76,9 @@ func (l *localJobs) Clean(ctx context.Context, id string, force bool) (cli.JobVi
 		}
 		return nil
 	})
+	if err == nil && out.State != job.Moved {
+		p.store.RemoveStart(id) // the Job is gone; a moved Job's record stays
+	}
 	return view(out, ""), mapErr(err)
 }
 

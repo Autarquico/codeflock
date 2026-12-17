@@ -134,6 +134,14 @@ func (s *Store) LockStart(id string) (release func(), err error) {
 	return flock.Lock(filepath.Join(s.root, "jobs", id+".start"))
 }
 
+// RemoveStart deletes the lock file of id. The caller holds the lock and the Job
+// is gone for good: a lock file left behind is an orphan nobody ever unlinks.
+func (s *Store) RemoveStart(id string) {
+	if ValidID(id) {
+		_ = os.Remove(filepath.Join(s.root, "jobs", id+".start"))
+	}
+}
+
 // Get reads a Job. Callers that mean to change it use WithLock.
 func (s *Store) Get(id string) (Job, error) {
 	if !ValidID(id) {

@@ -37,8 +37,9 @@ type Delegation struct {
 	// Retry is the command a failure suggests; empty is the `cflk run --id` that repeats it.
 	Retry string
 	// OrderTimeout bounds each question to the peer and PushTimeout the push;
-	// zero is the default.
-	OrderTimeout, PushTimeout time.Duration
+	// zero is the default. RunTimeout bounds the run order, which waits for the
+	// agent to start: zero is OrderTimeout, and an OrderTimeout set wins.
+	OrderTimeout, PushTimeout, RunTimeout time.Duration
 }
 
 // PushArgv is the `git push` that sends commit to ref of the target: an argv,
@@ -146,16 +147,13 @@ func Delegate(ctx context.Context, t Transport, peer discovery.Peer, d Delegatio
 		return wire.JobView{}, err
 	}
 	retry := cmp.Or(d.Retry, fmt.Sprintf("cflk run --id %s --on %s --harness %s --branch %s -- <the same prompt>", id, peer.Name, d.Harness, d.Commit))
-	order := func() (context.Context, context.CancelFunc) {
-		return context.WithTimeout(ctx, cmp.Or(d.OrderTimeout, DefaultOrderTimeout))
-	}
 	if err := PushCode(ctx, t, peer, PushSpec{
 		RepoDir: d.RepoDir, Repo: d.Repo, Commit: d.Commit, Ref: ref,
 		OrderTimeout: d.OrderTimeout, PushTimeout: d.PushTimeout,
 	}); err != nil {
 		return wire.JobView{}, delegationError(err, id, peer, outcomeNothing, retry)
 	}
-	runCtx, cancel := order()
+	runCtx, cancel := context.WithTimeout(ctx, cmp.Or(d.OrderTimeout, d.RunTimeout, DefaultOrderTimeout))
 	defer cancel()
 	resp, _, err := Call(runCtx, t, peer, wire.Request{
 		Op: wire.OpRun, Job: id, Harness: d.Harness, Repo: d.Repo, Commit: d.Commit, CreatedBy: d.CreatedBy, ForkedFrom: d.ForkedFrom,

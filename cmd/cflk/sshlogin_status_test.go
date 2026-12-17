@@ -13,6 +13,7 @@ import (
 // No test asks the real `claude`: the answer of the probe is always a fake.
 func init() {
 	claudeAuthStatus = func(context.Context) ([]byte, error) { return nil, errors.New("not asked") }
+	codexAuthStatus = func(context.Context) ([]byte, error) { return nil, errors.New("not asked") }
 }
 
 func fakeStatus(t *testing.T, out []byte, err error) {
@@ -40,9 +41,6 @@ func TestAnExpiredClaudeLoginIsAProblemAndAProbeThatFailsIsNot(t *testing.T) {
 	fakeStatus(t, []byte(`{"loggedIn":false}`), errors.New("exit status 1")) // a non-zero exit still carries the verdict
 	if p := loginProblem("claude-code"); p == "" {
 		t.Fatal("a closed login, by id, is offered")
-	}
-	if p := loginProblem("codex"); p != "" {
-		t.Fatalf("codex: %q", p)
 	}
 	fakeStatus(t, nil, context.DeadlineExceeded)
 	if p := loginProblem("claude"); p != "" {
@@ -167,7 +165,7 @@ func TestAVerdictFromTheFutureOrAnotherConfigDirIsNotReused(t *testing.T) {
 	}
 	t.Setenv("CLAUDE_CONFIG_DIR", "")
 	future := time.Now().Add(24 * time.Hour)
-	if err := os.Chtimes(claudeVerdictFile(), future, future); err != nil {
+	if err := os.Chtimes(verdictFile("claude", "CLAUDE_CONFIG_DIR"), future, future); err != nil {
 		t.Fatal(err)
 	}
 	if p := loginProblem("claude"); p != "" {
