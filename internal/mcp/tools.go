@@ -26,6 +26,9 @@ type tools struct {
 	transcriptText bool
 
 	modelsStatus func(context.Context) status.Report
+
+	// names, when set, collects the name of every tool that add registers.
+	names *[]string
 }
 
 type (
@@ -112,6 +115,16 @@ var job = &jsonschema.Schema{Type: "object"}
 
 // maxDiff bounds the diff a model gets.
 const maxDiff = 64 << 10
+
+// ReadToolNames are the tools that only look: the ones of the read profile
+// over HTTP, which leaves out jobs_attach because with the write profile it
+// can take over the terminal of an agent. A client that approves tools by name
+// should approve these and no other.
+func ReadToolNames() []string {
+	var names []string
+	tools{profile: Read, remote: true, names: &names}.read(sdk.NewServer(&sdk.Implementation{Name: "names"}, nil))
+	return names
+}
 
 func (t tools) read(s *sdk.Server) {
 	add(t, s, "peers_list", "List the peers, whether they answer, their harnesses and their number of Jobs. Result: {peers: [Peer]}.",

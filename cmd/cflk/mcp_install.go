@@ -302,6 +302,7 @@ func registration(out []byte) (s served, ok bool) {
 var describing = map[string]bool{
 	"cflk": true, "scope": true, "status": true, "issue": true, "type": true, "transport": true,
 	"remove": true, "to remove this server, run": true, "environment": true, "env": true,
+	toolTimeoutKey: true, // what install itself writes in the configuration of Codex; `codex mcp get` does not print the tools
 }
 
 // ours says whether a registration is the one install writes:
@@ -491,14 +492,19 @@ func installMCP(ctx context.Context, run execCommand, c mcpClient, scope string,
 		}
 		res.Note = note
 	}
-	// A longer timeout that someone set survives the remove and add of a
-	// reinstall; a shorter one, maybe written by an older cflk, is raised.
-	timeout := toolTimeoutSeconds
+	var plan codexPlan
 	if c.timeoutKey && c.managesServer(scope) {
-		if kept, ok := readToolTimeout(codexConfig()); ok {
-			timeout = max(kept, toolTimeoutSeconds)
+		plan = planCodex(codexConfig())
+		for _, setting := range plan.settings {
+			line := fmt.Sprintf("%s = %s in %s", setting.key, setting.value, codexConfig())
+			if slices.Contains(plan.kept, setting.key) {
+				line += " (kept: its value cannot be read)"
+			}
+			res.Settings = append(res.Settings, line)
 		}
-		res.Settings = []string{fmt.Sprintf("%s = %d in %s", toolTimeoutKey, timeout, codexConfig())}
+		if len(plan.approved) > 0 {
+			res.Settings = append(res.Settings, fmt.Sprintf("%s = %q for %s in %s", approvalKey, approvalDefault, strings.Join(plan.approved, ", "), codexConfig()))
+		}
 	}
 	if dryRun {
 		return res, nil
@@ -509,8 +515,8 @@ func installMCP(ctx context.Context, run execCommand, c mcpClient, scope string,
 			return res, err
 		}
 		if c.timeoutKey {
-			if err := setToolTimeout(codexConfig(), timeout); err != nil {
-				timeoutErr = fmt.Errorf("the server was registered and the skills written, but %s could not be set, so Codex cuts calls longer than a minute: %w; run this again once fixed", toolTimeoutKey, err)
+			if err := setCodexConfig(codexConfig(), plan); err != nil {
+				timeoutErr = fmt.Errorf("the server was registered and the skills written, but %s and the approval of the tools that look could not be set, so Codex cuts calls longer than a minute and may refuse to call them: %w; run this again once fixed", toolTimeoutKey, err)
 			}
 		}
 	}
