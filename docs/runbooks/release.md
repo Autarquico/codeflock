@@ -320,6 +320,18 @@ Lleva sobre beta.2:
 
 Mismo flujo que beta.1 desde el paso 3, con el tag `v0.8.0-beta.3` sobre `main`.
 
+#### Repetición con v0.8.0-beta.3 (2026-12-18, 3583c99)
+
+`install.sh` en omarch02 y `cflk peers upgrade --all --version v0.8.0-beta.3` para los otros tres: los cuatro en la beta.3. En el MacBook, tras `cflk mcp install --claude --profile write`:
+
+| Paso | Resultado |
+| --- | --- |
+| `cflk peers` y `cflk ps` a la vez | ok: ningún peer `unreachable` en 5 de 5 |
+| fila propia con `PATH=/usr/bin:/bin` | ok: `claude`, `codex` |
+| `/workers` desde Claude Code | ok: los cuatro `reachable` en 0.8.0-beta.3, con sus Jobs y cuotas |
+
+Sigue sin probar: `cflk models` con admin key, `mcp serve --http` en el Mac mini tras la regla del firewall (#286) y Homebrew (tras el tag `v0.8.0`).
+
 ## 6. Verificar una release a mano
 
 Con la release ya publicada:
