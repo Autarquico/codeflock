@@ -4,7 +4,7 @@ Desde la 0.5 Code Flock es una red de peers iguales sobre Tailscale, ssh, tmux y
 
 ## v0.8.0 — una sola release
 
-Lo que estaba repartido entre la 0.5 final, la 0.6, la 0.7 y la 0.8 sale junto en la 0.8.0: sin release no se puede probar en la flota, y los peers solo se hablan dentro de la misma minor. El código está hecho; falta la prueba en la flota ([runbook](runbooks/release.md), «v0.8.0-beta.1»), arreglar lo que salga y etiquetar.
+Lo que estaba repartido entre la 0.5 final, la 0.6, la 0.7 y la 0.8 sale junto en la 0.8.0: sin release no se puede probar en la flota, y los peers solo se hablan dentro de la misma minor. El código está hecho, y la prueba en la flota con la beta.1 y su repetición con la beta.2 están hechas ([runbook](runbooks/release.md)); falta lo que quedó sin probar y etiquetar.
 
 ### Cerrar la red de peers (#222)
 
