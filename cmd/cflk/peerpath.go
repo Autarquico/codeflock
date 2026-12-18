@@ -3,8 +3,10 @@ package main
 import (
 	"context"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/Autarquico/codeflock/internal/support/loginshell"
@@ -125,4 +127,17 @@ func useToolDirs() {
 	if home, err := os.UserHomeDir(); err == nil {
 		_ = os.Setenv("PATH", peerPath("", os.Getenv("PATH"), home))
 	}
+}
+
+// loginPathOnce applies useLoginPath once per process, for installedHere.
+var loginPathOnce sync.Once
+
+// installedHere says whether a harness's binary is on this machine, looked up
+// as `cflk peer` looks it up, whoever runs this: otherwise this machine's own
+// row in `cflk peers` depends on the PATH of the caller (a thin one, as Claude
+// Code's on a Mac, drops Homebrew's codex).
+func installedHere(name string) bool {
+	loginPathOnce.Do(func() { useLoginPath(context.Background()) })
+	_, err := exec.LookPath(name)
+	return err == nil
 }

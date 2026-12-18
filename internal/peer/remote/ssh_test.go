@@ -110,3 +110,26 @@ func TestACflkPathOfThePeerReplacesTheDefaultAndMustBePlain(t *testing.T) {
 		}
 	}
 }
+
+// A peer dialled by its MagicDNS name keeps its alias for ssh's config and
+// known_hosts, in the requests, the attach and the push alike.
+func TestAPeerWithAnAddrIsDialledThereUnderItsAlias(t *testing.T) {
+	short := discovery.Peer{ID: "config:omarch01", Name: "omarch01", Host: "omarch01", Addr: "omarch01.tail1234.ts.net", Online: true}
+	dial := []string{"-o", "HostName=omarch01.tail1234.ts.net", "-o", "HostKeyAlias=omarch01"}
+	got, err := ssh.ServeArgv(short)
+	want := argv([]string{"ssh"}, sshFixed, dial, []string{"--", "omarch01", ".local/bin/cflk", "peer"})
+	if err != nil || !reflect.DeepEqual(got, want) {
+		t.Errorf("argv = %q, %v\nwant   %q", got, err, want)
+	}
+	if got, err := ssh.AttachArgv(short, "job-abcdefghij", false); err != nil || !strings.Contains(strings.Join(got, " "), strings.Join(dial, " ")) {
+		t.Errorf("attach argv = %q, %v", got, err)
+	}
+	pt, err := ssh.PushTarget(short, "/home/u/.local/share/codeflock/repos/x.git")
+	if err != nil || pt.URL != "ssh://omarch01/home/u/.local/share/codeflock/repos/x.git" || !strings.Contains(strings.Join(pt.Config, " "), strings.Join(dial, " ")) {
+		t.Errorf("push target = %+v, %v", pt, err)
+	}
+	short.Addr = "-oProxyCommand=x"
+	if _, err := ssh.ServeArgv(short); err == nil {
+		t.Error("an Addr that could be an option is accepted")
+	}
+}

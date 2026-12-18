@@ -45,6 +45,10 @@ type Peer struct {
 	Name string
 	// Host is what ssh connects to.
 	Host string
+	// Addr, when set, is the MagicDNS name ssh dials for Host: a peer the config
+	// names by a short name that Tailscale knows. Host stays the alias ssh's
+	// own config and known_hosts are read with.
+	Addr string
 	// Online is what Tailscale says; a peer from the config file is assumed
 	// online until it fails to answer.
 	Online bool
@@ -72,6 +76,10 @@ type Result struct {
 	Self     Peer
 	Peers    []Peer
 	Warnings []string
+	// tailnet is the MagicDNS name of every node of this tailnet, tagged or not,
+	// by its first label: the one name MagicDNS answers for, unique in the
+	// tailnet (the hostname a node reports about itself is not).
+	tailnet map[string]string
 }
 
 // Runner runs a command with a fixed argv and returns its stdout.
@@ -79,7 +87,7 @@ type Runner func(ctx context.Context, name string, args ...string) ([]byte, erro
 
 // ExecRunner is the Runner that runs the real command.
 func ExecRunner(ctx context.Context, name string, args ...string) ([]byte, error) {
-	cmd := exec.CommandContext(ctx, name, args...) //nolint:gosec // a fixed argv: `tailscale status --json`
+	cmd := exec.CommandContext(ctx, name, args...) //nolint:gosec // a fixed argv: `tailscale status --json`, `ssh -G -- <checked host>`
 	var out, errOut bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &out, &errOut
 	if err := cmd.Run(); err != nil {
@@ -127,12 +135,49 @@ func Discover(ctx context.Context, opts Options) (Result, error) {
 		return res, err
 	}
 	res.addConfig(cfg.Peers)
+	res.keepAddrsOfPlainAliases(ctx, run)
 	res.applyCflkPaths(cfg.CflkPath)
 	return res, nil
 }
 
+// keepAddrsOfPlainAliases drops the MagicDNS name of a config peer whose ssh
+// config already says where to connect or which host key to expect (HostName,
+// HostKeyAlias): what the user wrote wins. One that `ssh -G` cannot tell about
+// is dialled as before, by its name.
+func (r *Result) keepAddrsOfPlainAliases(ctx context.Context, run Runner) {
+	for i, p := range r.Peers {
+		if p.Addr == "" {
+			continue
+		}
+		out, err := run(ctx, "ssh", "-G", "--", p.Host)
+		if err != nil || !plainAlias(string(out), p.Host) {
+			r.Peers[i].Addr = ""
+		}
+	}
+}
+
+// plainAlias says whether `ssh -G` resolves host to itself, with no host key
+// alias and no proxy (which would be asked for the MagicDNS name instead):
+// nothing in the ssh config names it otherwise.
+func plainAlias(sshG, host string) bool {
+	plain := false
+	for _, line := range strings.Split(sshG, "\n") {
+		key, value, _ := strings.Cut(strings.TrimSpace(line), " ")
+		switch strings.ToLower(key) {
+		case "hostname":
+			plain = strings.EqualFold(value, host)
+		case "hostkeyalias", "proxyjump", "proxycommand":
+			if !strings.EqualFold(value, "none") {
+				return false
+			}
+		}
+	}
+	return plain
+}
+
 type tsNode struct {
 	ID       string
+	UserID   int64
 	HostName string
 	DNSName  string
 	Online   bool
@@ -159,8 +204,13 @@ func (r *Result) addTailscale(raw []byte) error {
 		byKey = append(byKey, key)
 	}
 	sort.Strings(byKey)
+	r.tailnet = map[string]string{}
 	for _, key := range byKey {
 		n := st.Peer[key]
+		if fqdn := strings.TrimSuffix(n.DNSName, "."); ownNode(st.Self, n) && sameUser(st.Self, n) && wire.ValidName(fqdn) {
+			label, _, _ := strings.Cut(strings.ToLower(fqdn), ".")
+			r.tailnet[label] = fqdn
+		}
 		if !hasTag(n.Tags) || (n.ID != "" && n.ID == st.Self.ID) {
 			continue
 		}
@@ -189,6 +239,11 @@ func ownNode(self, n tsNode) bool {
 	mine := tailnetOf(self.DNSName)
 	return mine == "" || tailnetOf(n.DNSName) == mine
 }
+
+// sameUser says whether n belongs to the user of self: another member's node
+// can hold a label that a short name of the config resolves elsewhere. An
+// unknown user on either side does not count as the same.
+func sameUser(self, n tsNode) bool { return self.UserID != 0 && n.UserID == self.UserID }
 
 // tailnetOf is the domain of a MagicDNS name: what follows its first label.
 func tailnetOf(dnsName string) string {
@@ -289,8 +344,19 @@ func (r *Result) addConfig(hosts []string) {
 		if r.known(h) {
 			continue
 		}
-		r.Peers = append(r.Peers, Peer{ID: "config:" + h, Name: name, Host: h, Online: true, Source: Config})
+		r.Peers = append(r.Peers, Peer{ID: "config:" + h, Name: name, Host: h, Addr: r.magicDNS(h), Online: true, Source: Config})
 	}
+}
+
+// magicDNS is the MagicDNS name of the node a short host name is, or "". ssh
+// dials it instead of the short name: on macOS, short names resolved through
+// the search domains in parallel can take five seconds, past what a peer is
+// given to answer.
+func (r *Result) magicDNS(h string) string {
+	if strings.Contains(h, ".") {
+		return ""
+	}
+	return r.tailnet[strings.ToLower(h)]
 }
 
 // known says whether a peer already answers to the name or host h: the one

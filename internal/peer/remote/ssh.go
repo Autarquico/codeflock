@@ -41,22 +41,31 @@ type SSH struct {
 	ConnectTimeout time.Duration
 }
 
-func (s SSH) options() []string {
+func (s SSH) options(p discovery.Peer) []string {
 	secs := int(s.ConnectTimeout / time.Second)
 	if secs < 1 {
 		secs = 5
 	}
-	return []string{
+	opts := []string{
 		"-o", "BatchMode=yes",
 		"-o", fmt.Sprintf("ConnectTimeout=%d", secs),
 		"-o", "ServerAliveInterval=15",
 		"-o", "ServerAliveCountMax=3",
 	}
+	if p.Addr != "" {
+		// The Host block of the alias still applies (User, IdentityFile), and its
+		// key is the one known_hosts has for the alias.
+		opts = append(opts, "-o", "HostName="+p.Addr, "-o", "HostKeyAlias="+p.Host)
+	}
+	return opts
 }
 
 func checkHost(p discovery.Peer) error {
 	if !wire.ValidName(p.Host) {
 		return fmt.Errorf("%q is not a host name ssh may connect to", p.Host)
+	}
+	if p.Addr != "" && !wire.ValidName(p.Addr) {
+		return fmt.Errorf("%q is not a host name ssh may dial", p.Addr)
 	}
 	return nil
 }
@@ -76,7 +85,7 @@ func (s SSH) argv(p discovery.Peer, tty bool, operands ...string) ([]string, err
 	if tty {
 		argv = append(argv, "-t")
 	}
-	argv = append(argv, s.options()...)
+	argv = append(argv, s.options(p)...)
 	argv = append(argv, "--", p.Host, cflk, "peer")
 	return append(argv, operands...), nil
 }
@@ -163,6 +172,6 @@ func (s SSH) PushTarget(p discovery.Peer, mirror string) (PushTarget, error) {
 	if !mirrorPathPattern.MatchString(mirror) || path.Clean(mirror) != mirror {
 		return PushTarget{}, fmt.Errorf("peer %s answered a mirror path that is not a plain absolute path", p.Name)
 	}
-	ssh := "ssh " + strings.Join(s.options(), " ")
+	ssh := "ssh " + strings.Join(s.options(p), " ")
 	return PushTarget{URL: "ssh://" + p.Host + mirror, Config: []string{"core.sshCommand=" + ssh}}, nil
 }
