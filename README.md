@@ -63,10 +63,6 @@ cflk mcp install --claude
 
 registers the MCP server and the skills of cflk, so Claude Code can use the commands above as tools and gets the `/workers` and `/handto` slash commands. See [Use cflk from Claude Code](docs/guide/mcp.md).
 
-## What is not there any more
-
-The Controller, Projects, Workflows, Environments, the scheduler and centrally stored secrets are gone from 0.5.0. Each machine keeps its own Claude and Codex login and its own git credentials. Upgrading from 0.4: run `cflk doctor --fix` on each machine, and see [the retire runbook](docs/runbooks/retire-controller.md) for what to stop and delete.
-
 ## Documentation
 
 - Guide: [`docs/guide/`](docs/guide/)
