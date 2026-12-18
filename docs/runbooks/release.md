@@ -7,6 +7,59 @@ hacen `release.yml` y `pages.yml` una vez empujado el tag. Los pasos 1 a 4 bloqu
 
 Convenciones fijas: principal `release@codefabric`, namespace `codefabric-release`, repo `Autarquico/codeflock`.
 
+## Flujo de una release
+
+Los pasos 1 a 4 se hacen una vez; cada release repite del 5 en adelante.
+
+```mermaid
+flowchart TD
+    once["1–4 · una vez: clave, install.sh, environment release, Pages"] --> merge
+    merge["PR mergeado a main<br/>checks de required-checks.txt en verde"] --> tag["5 · git tag vX.Y.Z y push"]
+    tag --> gates{"gates: ¿checks en success<br/>en el commit del tag?"}
+    gates -- no --> stop1["release.yml se para"]
+    gates -- sí --> build["build: GoReleaser, sin secretos<br/>registra el digest"]
+    build --> approve{"sign-publish: ¿el owner aprueba<br/>el environment release?"}
+    approve -- no --> stop2["sin publicar"]
+    approve -- sí --> sign["tag en main · digest · firma<br/>checksums.txt e install.sh · check.sh"]
+    sign --> draft["release en borrador"]
+    draft --> verify{"verify-release.sh"}
+    verify -- falla --> del["borra el borrador"]
+    verify -- ok --> pub["release publicada<br/>(prerelease si el tag lleva -)"]
+    pub --> pages["pages.yml: sitio con la versión del tag"]
+    pub --> check["6 · verificar a mano"]
+    pub --> fleet["peers: install.sh en uno,<br/>cflk peers upgrade --all en los demás"]
+    pub -. solo versión estable .-> brew["7 · fórmula de Homebrew"]
+```
+
+Orden en el tiempo, de una beta (`v0.8.0-beta.2`):
+
+```mermaid
+sequenceDiagram
+    actor Owner
+    participant Main as main (ci.yml)
+    participant Rel as release.yml
+    participant Env as environment release
+    participant Pages as pages.yml
+    participant Peers as peers de la flota
+
+    Owner->>Main: mergea los PRs
+    Main-->>Owner: CI en verde en el commit
+    Owner->>Rel: git push origin vX.Y.Z
+    Rel->>Rel: gates (checks del commit)
+    Rel->>Rel: build (GoReleaser)
+    Rel->>Env: sign-publish pide aprobación
+    Env-->>Owner: deployment pendiente
+    Owner->>Env: aprueba (tag y commit esperados)
+    Env->>Rel: firma, borrador, verify-release.sh
+    Rel-->>Owner: release publicada
+    Rel->>Pages: workflow_run completed (success)
+    Pages-->>Owner: landing con la versión nueva
+    Owner->>Peers: install.sh en un peer
+    Owner->>Peers: cflk peers upgrade --all --version vX.Y.Z
+    Peers-->>Owner: todos en la versión nueva
+    Owner->>Peers: prueba real de la flota, anotada aquí
+```
+
 ## 1. Generar la clave y custodiarla
 
 ```sh
