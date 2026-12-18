@@ -3,7 +3,7 @@
 import { cpSync, existsSync, lstatSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { siteVersion } from './version.mjs';
+import { RELEASE_TAG, siteVersion } from './version.mjs';
 
 export const SITE = 'https://autarquico.github.io';
 export const BASE = '/codeflock/';
@@ -126,9 +126,18 @@ function wrapTables(markdown) {
   return out.join('\n');
 }
 
+// The guide's install commands name the release the site is built for, as the landing does: the
+// guide text comes from the tag, and a tag cannot name itself before it exists.
+const PINNED_VERSION = /(releases\/download\/|CFLK_VERSION=|such as `)v\d+\.\d+\.\d+(?:-[0-9A-Za-z.]+)?/g;
+
+export function pinVersion(markdown, ref) {
+  if (!RELEASE_TAG.test(ref ?? '')) return markdown;
+  return markdown.replace(PINNED_VERSION, (_, prefix) => `${prefix}${ref}`);
+}
+
 export function transformPage({ file, source, base = BASE, ref, kindOf }) {
   const { frontMatter, body } = splitFrontMatter(source, `${GUIDE_DIR}/${file}`);
-  const rewritten = wrapTables(rewriteLinks(demoteH1(body), { file, base, ref, kindOf }));
+  const rewritten = wrapTables(rewriteLinks(pinVersion(demoteH1(body), ref), { file, base, ref, kindOf }));
   return `${frontMatter}\n${rewritten.replace(/^\n+/, '\n')}`;
 }
 

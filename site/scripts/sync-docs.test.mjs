@@ -3,7 +3,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, writeFil
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
-import { GUIDE_PAGES, splitFrontMatter, syncDocs, transformPage } from './sync-docs.mjs';
+import { GUIDE_PAGES, pinVersion, splitFrontMatter, syncDocs, transformPage } from './sync-docs.mjs';
 
 const known = new Set(['docs/guide/img/a.webp', 'docs/guide/cli.md', 'docs/guide/mcp.md', 'docs/guide/concepts.md', 'docs/guide/getting-started.md', 'docs/codefabric-spec.md', 'internal/peer', 'README.md']);
 const kindOf = (p) => (!known.has(p) ? null : p === 'internal/peer' ? 'dir' : 'file');
@@ -79,4 +79,19 @@ test('an image of the guide stays relative and is copied with the pages', () => 
   writeFileSync(path.join(root, 'docs', 'guide', 'img', 'a.webp'), 'x');
   syncDocs({ root, out, ref: 'main' });
   assert.equal(readFileSync(path.join(out, 'img', 'a.webp'), 'utf8'), 'x');
+});
+
+test('install commands in the guide name the release the site is built for', () => {
+  const source = [
+    '```sh',
+    'curl -fsSL https://github.com/Autarquico/codeflock/releases/download/v0.8.0-beta.1/install.sh | CFLK_VERSION=v0.8.0-beta.1 sh',
+    '```',
+    '| `CFLK_VERSION` | The version to install, such as `v0.8.0-beta.1`. |',
+    'Coming from the 0.4.0 betas, or `v0.4.0-beta.8`?',
+  ].join('\n');
+  const out = pinVersion(source, 'v0.8.0-beta.2');
+  assert.match(out, /releases\/download\/v0\.8\.0-beta\.2\/install\.sh \| CFLK_VERSION=v0\.8\.0-beta\.2 sh/);
+  assert.match(out, /such as `v0\.8\.0-beta\.2`/);
+  assert.match(out, /`v0\.4\.0-beta\.8`/);
+  assert.equal(pinVersion(source, 'main'), source);
 });

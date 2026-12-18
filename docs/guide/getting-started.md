@@ -8,7 +8,7 @@ Code Flock home: [autarquico.github.io/codeflock](https://autarquico.github.io/c
 This page takes you from nothing to a Job running on another machine of yours. You need two machines on the same [Tailscale](https://tailscale.com) tailnet, and a Git repository.
 
 :::note[What has been verified]
-This guide describes the behaviour of the 0.5.0 betas. Verified with the real CLIs: a Claude Code session moved to another machine, in another directory, is resumed and remembers the conversation; the same for Codex across directories on one machine. Checked by hand on two Macs and a Linux box: a Claude Code Job run on another peer, sent to, pulled here and moved back, remembering the conversation; a Codex Job run on another peer, pulled here, finished with `pull --finish` and cleaned; Claude Code Jobs moved in both directions between the Linux box and the second Mac; `tui` listing the Jobs of the three machines; `cflk mcp install --claude`; `attach` from a Mac to a Job on the Linux box. Not yet checked by hand: entering a Job from `tui`, `cflk mcp install --codex`, a Codex Job moved back, and moves between the two Macs.
+This guide describes the behaviour of the 0.8.0 betas. Checked by hand on four machines (two Macs and two Linux boxes): an upgrade of the whole network with `cflk peers upgrade`; Claude Code and Codex Jobs moved between peers and back, remembering the conversation; notifications; MCP over HTTP; fork, diff, eval and `pull --finish --pr|--merge`; tokens, quota, `models status`, `transcript --follow` and `stats`. Not yet checked by hand: the `tui`, `attach`, `/handto` and `/workers`, an expired login, `models` with an admin key, Homebrew, and `mcp serve --http` on a Mac with the application firewall on.
 :::
 
 ## What a machine needs
