@@ -141,7 +141,7 @@ func openPeer(exe string, over overrides) (*peer, error) {
 	}
 	installed := over.installed
 	if installed == nil {
-		installed = func(name string) bool { _, err := exec.LookPath(name); return err == nil }
+		installed = installedHere
 	}
 	login := over.login
 	if login == nil {

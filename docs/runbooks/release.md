@@ -296,6 +296,30 @@ Sin probar en la flota: el `tui` (entrar en un Job, colores, panel de uso), `att
 
 Queda: los registros anteriores al arreglo conservan el nombre con mayúsculas (`Mac-mini`); `clean --force` de un Job de otro peer se niega y da el `ssh … cflk clean` del dueño; los `.start` huérfanos de antes del arreglo siguen en disco.
 
+#### Pruebas restantes (2026-12-18, v0.8.0-beta.2)
+
+Desde omarch02, con un Job de Claude en omarch01 y el MacBook:
+
+| Paso | Resultado |
+| --- | --- |
+| `tui` | ok: lista los Jobs de los cuatro peers con colores de 24 bits; la cabecera da la cuota por peer y su antigüedad, el detalle los tokens por modelo; `a` entra en el Job, se le escribe y Ctrl+] vuelve al `tui` |
+| `attach` desde el MacBook | ok, Ctrl+] sale con 0. El plazo de 15 s no se ejercitó: ssh conectó en 0,15 s |
+| `/handto omarch02` | ok: con la sesión vacía se niega; con trabajo lanza el Job y este hace el commit pedido |
+| Login caducado | ok, simulado en omarch02 con `CLAUDE_CONFIG_DIR` y credenciales falsas caducadas: `doctor` da `fail` y `peers` deja de ofrecer claude. No probado por sshd en un peer remoto |
+| `/workers` en el MacBook | falla: da los otros tres peers `unreachable` |
+
+`/workers` lanza `cflk peers` y `cflk ps` a la vez. En macOS, varias resoluciones simultáneas de nombres cortos (`omarch01`, del `peers` del config) por el DNS de Tailscale pierden alguna y la repiten a los 5 s, más que los 4 s que tiene cada peer. Además, la fila propia de `cflk peers` buscaba los harnesses con el PATH de quien lo lanza: desde uno sin `/opt/homebrew/bin` desaparecía codex. Los dos se arreglan en la beta.3.
+
+Sin probar: `cflk models` con admin key y `mcp serve --http` en el Mac mini (falta la regla del firewall, #286).
+
+### v0.8.0-beta.3 (peers del config por su nombre MagicDNS)
+
+Lleva sobre beta.2:
+- un peer del config con nombre corto que es un nodo de la tailnet del mismo usuario se marca por su nombre MagicDNS (`-o HostName=…`), con su alias para el `~/.ssh/config` y `known_hosts` (`-o HostKeyAlias=…`). Si el `~/.ssh/config` ya le pone `HostName`, `HostKeyAlias` o un proxy, se respeta;
+- la fila propia de `cflk peers` busca los harnesses con el PATH del shell de login, como `cflk peer`.
+
+Mismo flujo que beta.1 desde el paso 3, con el tag `v0.8.0-beta.3` sobre `main`.
+
 ## 6. Verificar una release a mano
 
 Con la release ya publicada:

@@ -8,7 +8,7 @@ Landing page: <https://autarquico.github.io/codeflock/>
 
 ## Status
 
-Pre-release. The latest is `v0.8.0-beta.2`: the peer network with fleet upkeep (`cflk peers upgrade`, `outdated` peers), notifications, MCP over HTTP, experiments (`fork`, `diff`, `eval`, `pull --finish --pr|--merge`) and visibility (tokens, quota, `models`, `transcript`, `stats`). Peers only talk to peers of the same minor. `v0.4.0-beta.8` is the last release with a Controller, and 0.5 and later cannot read its state.
+Pre-release. The latest is `v0.8.0-beta.3`: the peer network with fleet upkeep (`cflk peers upgrade`, `outdated` peers), notifications, MCP over HTTP, experiments (`fork`, `diff`, `eval`, `pull --finish --pr|--merge`) and visibility (tokens, quota, `models`, `transcript`, `stats`). Peers only talk to peers of the same minor. `v0.4.0-beta.8` is the last release with a Controller, and 0.5 and later cannot read its state.
 
 Checked by hand on four machines (two Macs and two Linux boxes, [runbook](docs/runbooks/release.md)): an upgrade of the whole network with `cflk peers upgrade`; Claude Code and Codex Jobs moved between peers and back, remembering the conversation; notifications; MCP over HTTP; fork, diff, eval and `pull --finish --pr|--merge`; tokens, quota, `models status`, `transcript --follow` and `stats`. Not yet checked by hand: the `tui`, `attach`, `/handto` and `/workers`, an expired login, `models` with an admin key, Homebrew, and `mcp serve --http` on a Mac with the application firewall on.
 
@@ -17,7 +17,7 @@ Checked by hand on four machines (two Macs and two Linux boxes, [runbook](docs/r
 On every machine of the network:
 
 ```bash
-curl -fsSL https://github.com/Autarquico/codeflock/releases/download/v0.8.0-beta.2/install.sh | CFLK_VERSION=v0.8.0-beta.2 sh
+curl -fsSL https://github.com/Autarquico/codeflock/releases/download/v0.8.0-beta.3/install.sh | CFLK_VERSION=v0.8.0-beta.3 sh
 ```
 
 `releases/latest` skips prereleases: pin the version, as above, while 0.8.0 is a beta. A machine needs `git`, `tmux` and at least one harness (`claude`, `codex`). Then follow the [getting started guide](docs/guide/getting-started.md).

@@ -186,3 +186,85 @@ func TestAMachineNamedWithSpacesAndACaseDifferingConfigHostAreTheSamePeer(t *tes
 		}
 	}
 }
+
+// A peer the config names by a short name that this tailnet knows is dialled by
+// its MagicDNS name, found by the DNS label (unique in the tailnet), not by the
+// hostname a node reports: a node that calls itself omarch01 is not omarch01.
+// Its Host stays the short name ssh's own config is read with, and what that
+// config already says about the alias wins.
+func TestAShortConfigNameOfThisTailnetIsDialledByItsMagicDNSName(t *testing.T) {
+	raw := `{"Self": {"ID": "nSELF", "UserID": 7, "HostName": "laptop", "DNSName": "laptop.tail1.ts.net."},
+	  "Peer": {
+	    "a": {"ID": "nOM1", "UserID": 7, "HostName": "omarch01", "DNSName": "omarch01.tail1.ts.net."},
+	    "z": {"ID": "nFAKE", "UserID": 7, "HostName": "omarch01", "DNSName": "omarch01-1.tail1.ts.net."},
+	    "b": {"ID": "nBOX", "UserID": 7, "HostName": "box", "DNSName": "box.tail1.ts.net."},
+	    "c": {"ID": "nKEY", "UserID": 7, "HostName": "keyed", "DNSName": "keyed.tail1.ts.net."},
+	    "d": {"ID": "nBAD", "UserID": 7, "HostName": "broken", "DNSName": "broken.tail1.ts.net."},
+	    "g": {"ID": "nJUMP", "UserID": 7, "HostName": "jumped", "DNSName": "jumped.tail1.ts.net."},
+	    "h": {"ID": "nMATE", "UserID": 9, "HostName": "mate", "DNSName": "mate.tail1.ts.net."},
+	    "e": {"ID": "nFRIEND", "UserID": 7, "HostName": "friend", "DNSName": "friend.tail1.ts.net.", "ShareeNode": true},
+	    "f": {"ID": "nOTHER", "UserID": 7, "HostName": "other", "DNSName": "other.tail9.ts.net."}}}`
+	sshG := map[string]string{
+		"OMARCH01": "user alex\nhostname omarch01\nport 22\n",
+		"box":      "hostname 100.64.0.5\n",                // the user's config names it
+		"keyed":    "hostname keyed\nhostkeyalias kk\n",    // and here its key
+		"jumped":   "hostname jumped\nproxyjump bastion\n", // the proxy would be asked for it
+		"mate":     "hostname mate\n",
+		"friend":   "hostname friend\n",
+		"other":    "hostname other\n",
+	}
+	run := func(_ context.Context, name string, args ...string) ([]byte, error) {
+		switch {
+		case name == "tailscale":
+			return []byte(raw), nil
+		case name == "ssh" && len(args) == 3 && args[0] == "-G" && args[1] == "--":
+			if out, ok := sshG[args[2]]; ok {
+				return []byte(out), nil
+			}
+			return nil, errors.New("ssh -G failed")
+		}
+		t.Errorf("ran %s %v", name, args)
+		return nil, errors.New("unexpected")
+	}
+	path := filepath.Join(t.TempDir(), "config.toml")
+	cfg := `peers = ["OMARCH01", "box", "keyed", "broken", "jumped", "mate", "friend", "other", "printer.lan", "nowhere"]`
+	if err := os.WriteFile(path, []byte(cfg), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	res, err := Discover(t.Context(), Options{Run: run, ConfigPath: path})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]string{
+		"omarch01": "omarch01.tail1.ts.net", // the label, not the impostor that sorts last
+		"box":      "",                      // HostName in the ssh config wins
+		"keyed":    "",                      // so does HostKeyAlias
+		"broken":   "",                      // ssh -G could not tell: dialled as written
+		"jumped":   "",                      // reached through a proxy
+		"mate":     "",                      // another member's node
+		"friend":   "",                      // shared in from another tailnet
+		"other":    "",                      // of another tailnet
+		"printer":  "",                      // a name with a domain is dialled as written
+		"nowhere":  "",                      // unknown to Tailscale
+	}
+	seen := map[string]bool{}
+	for _, p := range res.Peers {
+		seen[p.Name] = true
+		addr, ok := want[p.Name]
+		if !ok {
+			t.Errorf("unexpected peer %+v", p)
+			continue
+		}
+		if p.Addr != addr {
+			t.Errorf("%s: Addr = %q, want %q (%+v)", p.Name, p.Addr, addr, p)
+		}
+	}
+	for name := range want {
+		if !seen[name] {
+			t.Errorf("peer %s is missing: %v", name, names(res.Peers))
+		}
+	}
+	if om, ok := res.Find("omarch01"); !ok || om.Host != "OMARCH01" {
+		t.Errorf("omarch01 = %+v, %v: Host must stay what the config says", om, ok)
+	}
+}
