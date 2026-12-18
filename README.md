@@ -8,19 +8,19 @@ Landing page: <https://autarquico.github.io/codeflock/>
 
 ## Status
 
-Pre-release. `v0.5.0-beta.1` is the first release of the peer network, and `v0.4.0-beta.8` is the last one with a Controller. The 0.5 betas have no compatibility with the Controller.
+Pre-release. The latest is `v0.8.0-beta.2`: the peer network with fleet upkeep (`cflk peers upgrade`, `outdated` peers), notifications, MCP over HTTP, experiments (`fork`, `diff`, `eval`, `pull --finish --pr|--merge`) and visibility (tokens, quota, `models`, `transcript`, `stats`). Peers only talk to peers of the same minor. `v0.4.0-beta.8` is the last release with a Controller, and 0.5 and later cannot read its state.
 
-What has been checked with the real CLIs: a Claude Code session exported on one machine and imported on another, in a different directory, is resumed and remembers the conversation; a Codex session does the same across directories on one machine. Checked by hand on two Macs and a Linux box: a Claude Code Job run on another peer, pulled here and moved back, remembering the conversation; a Codex Job run on another peer, pulled here and finished with `pull --finish`; Claude Code Jobs moved in both directions between the Linux box and the second Mac; `tui` listing the Jobs of the three machines; `cflk mcp install --claude`; `attach` from a Mac to a Job on the Linux box. Not yet checked by hand: entering a Job from `tui`, `cflk mcp install --codex`, a Codex Job moved back, and moves between the two Macs.
+Checked by hand on four machines (two Macs and two Linux boxes, [runbook](docs/runbooks/release.md)): an upgrade of the whole network with `cflk peers upgrade`; Claude Code and Codex Jobs moved between peers and back, remembering the conversation; notifications; MCP over HTTP; fork, diff, eval and `pull --finish --pr|--merge`; tokens, quota, `models status`, `transcript --follow` and `stats`. Not yet checked by hand: the `tui`, `attach`, `/handto` and `/workers`, an expired login, `models` with an admin key, Homebrew, and `mcp serve --http` on a Mac with the application firewall on.
 
 ## Install
 
 On every machine of the network:
 
 ```bash
-curl -fsSL https://github.com/Autarquico/codeflock/releases/download/v0.8.0-beta.1/install.sh | CFLK_VERSION=v0.8.0-beta.1 sh
+curl -fsSL https://github.com/Autarquico/codeflock/releases/download/v0.8.0-beta.2/install.sh | CFLK_VERSION=v0.8.0-beta.2 sh
 ```
 
-`releases/latest` skips prereleases: pin the version, as above, while 0.5.0 is a beta. A machine needs `git`, `tmux` and at least one harness (`claude`, `codex`). Then follow the [getting started guide](docs/guide/getting-started.md).
+`releases/latest` skips prereleases: pin the version, as above, while 0.8.0 is a beta. A machine needs `git`, `tmux` and at least one harness (`claude`, `codex`). Then follow the [getting started guide](docs/guide/getting-started.md).
 
 ## Commands
 
