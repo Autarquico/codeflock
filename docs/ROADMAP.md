@@ -4,13 +4,15 @@ Desde la 0.5 Code Flock es una red de peers iguales sobre Tailscale, ssh, tmux y
 
 ## v0.8.0 — una sola release
 
-Lo que estaba repartido entre la 0.5 final, la 0.6, la 0.7 y la 0.8 sale junto en la 0.8.0: sin release no se puede probar en la flota, y los peers solo se hablan dentro de la misma minor. El código está hecho, y la prueba en la flota con la beta.1 y su repetición con la beta.2 están hechas ([runbook](runbooks/release.md)); falta lo que quedó sin probar y etiquetar.
+Lo que estaba repartido entre la 0.5 final, la 0.6, la 0.7 y la 0.8 sale junto en la 0.8.0: sin release no se puede probar en la flota, y los peers solo se hablan dentro de la misma minor. El código está hecho y publicado como `v0.8.0-beta.2`; la prueba en la flota con la beta.1 y su repetición con la beta.2 están en el [runbook](runbooks/release.md).
 
-### Cerrar la red de peers (#222)
+### Falta para la v0.8.0
 
-- **Fallos de la prueba de la flota** ([runbook](runbooks/release.md), «Prueba real de la flota»): el chequeo de login de Claude ignora que haya caducado; registros `moved` huérfanos en `ps`; `cflk mcp install` no sustituye su propio registro de la 0.4; el texto «Worker dedicado» de `doctor`; `~/.local/bin` fuera del PATH de ssh en un Mac (que `doctor` lo avise); el aviso de `doctor` sobre el symlink de `CLAUDE.md`; `cflk clean` remoto responde `CF_NOT_FOUND` aunque `show` encuentra el Job; un Job parado no se puede limpiar.
-- **Terminar la retirada:** borrar el código muerto (`internal/domain/{lease,project,workflow,plan,task}.go`, `internal/worker/host` si solo lo usan tests) y lo que queda de #177.
-- **Probar en la flota lo que falta:** entrar en un Job desde `tui`, `cflk mcp install --codex`, devolver un Job de Codex, moves entre los dos Macs, omarch02.
+- **Probar en la flota:** `mcp serve --http` en el Mac mini tras abrirle el firewall (#286, necesita sudo); entrar en un Job desde el `tui`, sus colores y el panel de uso; `attach` con el plazo de 15 s; `/handto` y `/workers`; un login caducado; `cflk models` con admin key.
+- **Restos menores** de la beta.2: `clean --force` de un Job de otro peer se niega y da el `ssh … cflk clean` del dueño; los `.start` huérfanos de antes del arreglo siguen en disco; los registros anteriores conservan el nombre del peer con mayúsculas.
+- **Etiquetar** `v0.8.0`, publicar la fórmula de Homebrew (paso 7 del runbook) y probar `brew upgrade`; cerrar #222.
+
+La retirada del Controller y los fallos de la prueba de la 0.5 ya están cerrados (0.5.0-beta.3 y #242–#246).
 
 ### Mantener la flota
 
