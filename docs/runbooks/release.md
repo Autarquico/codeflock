@@ -146,7 +146,7 @@ Con `cflk 0.5.0-beta.1` en el MacBook, omarch01 y el Mac mini, y ssh entre todos
 | `cflk mcp install --claude`, y `peers_list` y `jobs_run` desde Claude Code | ok; una registración de la 0.4 hay que quitarla antes a mano |
 | `cflk doctor --fix` en los tres | ok: retira el Worker de omarch01 y los binarios `cf`/`cf.prev` |
 
-Lo que encontró, sin arreglar todavía:
+Lo que encontró, arreglado en v0.8.0-beta.2 (#294–#300):
 
 - `doctor` y la lista de peers ofrecen `claude` con un login caducado: solo miran que exista.
 - `cflk ps` sigue listando como `moved` Jobs ya limpiados.
@@ -189,7 +189,7 @@ La 0.6 y la 0.7 no se publican sueltas: sin release no hay forma de probarlas en
 
 Todo llega en un único PR de integración (`release/v0.8`) que mergea esos PRs en orden y resuelve sus cruces: `created_at` y `base` quedan como cadena RFC 3339 en `job.json` y en la red, `stats` fecha por `created_at`, y los ops nuevos (`usage`, `quota`, `transcript`, `stats`, `snapshot`, `eval`, `fork-*`) solo se hablan entre peers de la misma minor. Mismo flujo que beta.1 desde el paso 3, con el tag `v0.8.0-beta.1` sobre `main`.
 
-#### Prueba real de la flota (pendiente)
+#### Prueba real de la flota (plan)
 
 Con la beta instalada en el MacBook y la 0.5 en el resto:
 
@@ -202,6 +202,46 @@ Con la beta instalada en el MacBook y la 0.5 en el resto:
 7. **Visibilidad.** `cflk show` con la fila `tokens` en un Job de Claude y en uno de Codex; `cflk peers` con la columna `QUOTA` de Codex; `cflk models status` con las páginas de estado reales y `cflk models` con y sin admin key; `cflk transcript --follow` con un `[transcript] share` en el dueño y latencia por debajo de 2 s; `cflk stats --by peer`; colores y panel de uso del `tui` en una terminal real.
 
 Lo que se haga se anota aquí con fecha y el commit, como en la 0.5. Tras la prueba, `v0.8.0`.
+
+#### Prueba real de la flota (2026-12-17, v0.8.0-beta.1 en d3054d8)
+
+Con `cflk 0.8.0-beta.1` en el MacBook, omarch01, el Mac mini y omarch02, instalado con `install.sh` en los cuatro antes de empezar, y `cflk-sandbox` como repo de prueba:
+
+| Paso | Resultado |
+| --- | --- |
+| 1. Versiones | no probado: los cuatro ya estaban en la beta. `cflk peers` da los cuatro `reachable` con VERSION y QUOTA |
+| 2. Upgrade | solo `peers upgrade --all --version v0.8.0-beta.1 --dry-run`: «already 0.8.0-beta.1» en los cuatro. Sin probar el upgrade real ni la negativa de Homebrew |
+| 3. Moves | ok, recordando la conversación: Claude omarch01 → omarch02, Mac mini → MacBook → Mac mini; Codex omarch01 → omarch02 → omarch01 (devuelto a su peer). Codex en el Mac mini falla por su login (#283); en omarch02 se para en la revisión de hooks (#284) |
+| 3. `mcp install --codex` | registra el servidor, la skill y `tool_timeout_sec`, pero Codex no puede llamar a las herramientas sin aprobación (#285) |
+| 3. `ps` y `clean` | ok: sin registros `moved` huérfanos; `clean` protege commits sin guardar y da el comando del peer dueño. Un Job `failed` no se puede limpiar |
+| 4. Avisos | ok con ntfy en omarch01 y omarch02: `notify test`, un `waits` por turno en Claude y Codex, nada al `stop` ni al `move`, un `done` con `pull --finish`, `failed` al matar el agente |
+| 5. MCP por HTTP | ok con el servidor en omarch01 y el cliente en el MacBook: Claude Code lista los Jobs y `token --rotate` lo corta con 401. En el Mac mini, el firewall de macOS deja sin respuesta las conexiones por la tailnet (#286) |
+| 6. Experimentos | ok: fork Claude → Codex en otro peer y con conversación al MacBook; `diff` entre ambos y `--patch`; `eval --wait` de 25 s sin parar al agente; `pull --finish --eval -- make test` que falla deja el Job `stopped`; `--pr` (cflk-sandbox#1) y `--merge` en terminal (cflk-sandbox#2) |
+| 7. Visibilidad | ok: `tokens` en `show` para Claude y Codex; QUOTA de Codex en `peers`; `models status` con las páginas reales y `models` sin admin key (`unsupported`); `transcript --follow` desde otro peer con la respuesta a ~1,4 s del `send`; `stats --by peer` |
+
+Lo que encontró, sin arreglar todavía:
+
+- #283: se ofrece Codex sin login; un `run` acaba en `CF_PEER_NO_ANSWER` y deja `jobs/<id>.start`.
+- #284: Codex se para en «Hooks need review» si el peer tiene `~/.codex/hooks.json`.
+- #285: `mcp install --codex` deja herramientas que Codex no puede usar sin aprobación.
+- #286: `mcp serve --http` en un Mac con el firewall de aplicaciones activo.
+- Menores: un Job `failed` no se puede limpiar; tras `move` o `resume` el Job sigue `running` hasta el siguiente turno; `move` imprime el Job de antes; `transcript --follow` repite el mensaje del usuario; `show` y `ps` usan el hostname (`Mac-mini`) y `peers` el nombre configurado (`mac-mini`); `stats` agrupa 4 Jobs sin dueño como `unknown`.
+
+Sin probar en la flota: el `tui` (entrar en un Job, colores, panel de uso), `attach` con el plazo de 15 s, `/handto` y `/workers`, un login caducado y `models` con admin key.
+
+#### Repetición con v0.8.0-beta.2 (2026-12-17, 090b587)
+
+`install.sh` en omarch02 y `cflk peers upgrade --all --version v0.8.0-beta.2` (primero con `--dry-run`) para los otros tres: los cuatro en la beta.2. Así quedó probado el upgrade real del paso 2; Homebrew sigue sin probar.
+
+| Hallazgo | Resultado |
+| --- | --- |
+| #283 | ok: `peers` ya no ofrece Codex en el Mac mini; `run --on mac-mini --harness codex` se niega al momento con `CF_HARNESS_UNAVAILABLE` «codex sin login» y no deja `.start` |
+| #284 | ok: Job de Codex en omarch02 (con `hooks.json`) arranca sin diálogo; tras omarch02 → omarch01 → omarch02 el primer `send` llega y recuerda la conversación |
+| #285 | ok: con `mcp install --codex` en omarch01, un Job de Codex llama a `peers_list` sin aprobación (solo las herramientas de lectura van aprobadas) |
+| #286 | `doctor` en el Mac mini avisa (`firewall`, con la orden `sudo`). Sin probar que la orden abra la conexión: necesita sudo en el Mac |
+| Menores | ok: `clean` de un Job `failed`; `waiting` tras `move` (también 8 s después); `move` imprime el Job nuevo; `transcript --follow` sin duplicados; un Job nuevo en el Mac mini sale `mac-mini`; `stats --by peer` sin grupo `unknown` |
+
+Queda: los registros anteriores al arreglo conservan el nombre con mayúsculas (`Mac-mini`); `clean --force` de un Job de otro peer se niega y da el `ssh … cflk clean` del dueño; los `.start` huérfanos de antes del arreglo siguen en disco.
 
 ## 6. Verificar una release a mano
 
