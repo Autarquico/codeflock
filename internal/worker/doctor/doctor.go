@@ -90,6 +90,8 @@ type Options struct {
 	GOOS string
 	// Firewall runs the macOS firewall tool; nil runs the real one.
 	Firewall appfirewall.Runner
+	// FirewallProbe checks a rule that allows cflk; nil connects to itself.
+	FirewallProbe appfirewall.Probe
 	// RuntimeIsolated says the runtime confines the Runs (a container, a VM).
 	// The zero value is the host itself, which is what tmux and a process are.
 	RuntimeIsolated bool

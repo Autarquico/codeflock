@@ -107,12 +107,13 @@ cflk mcp install --claude --http http://peer:7391/   # or --codex
 
 ### On macOS with the firewall on
 
-The application firewall turns away connections to a binary it has no rule for, and an unsigned `cflk` has none. The server starts and prints its address, but a client gets `Empty reply from server` or `ECONNRESET`. `cflk doctor` (component `firewall`) and `cflk mcp serve --http` itself warn when this is the case. Add the rule on the Mac that serves, with the path of the binary as it is (`~/.local/bin/cflk` expanded):
+The application firewall turns away connections to a binary it has no rule for. The server starts and prints its address, but a client gets `Empty reply from server`, `ECONNRESET` or no answer at all. `cflk doctor` (component `firewall`) and `cflk mcp serve --http` itself warn when this is the case. Add the rule on the Mac that serves, with the path of the binary as it is (`~/.local/bin/cflk` expanded):
 
 ```sh
+sudo /usr/libexec/ApplicationFirewall/socketfilterfw --remove ~/.local/bin/cflk
 sudo /usr/libexec/ApplicationFirewall/socketfilterfw --add ~/.local/bin/cflk --unblockapp ~/.local/bin/cflk
 ```
 
-The rule may need repeating after reinstalling or updating the binary (not verified). A signed `cflk` is allowed without a rule if the firewall allows downloaded signed software; the warning does not know that.
+Repeat both after every update or reinstall. The installer and `cflk upgrade` sign `cflk` for this Mac only (ad hoc), and a rule holds only for the binary it was added for: after an update, `socketfilterfw --listapps` still shows the old rule as `Allow incoming connections`, but it lets nothing in, and `--add` alone does not renew it. The warning finds this out by connecting to itself outside loopback. Checked on a Mac mini (Intel, macOS 15.8) with 0.8.0-beta.3.
 
 Checked with Claude Code 2.1.341 and Codex 0.175.0 (`go test -tags realcli -run RealHTTP ./cmd/cflk`).

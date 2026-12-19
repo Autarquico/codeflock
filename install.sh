@@ -194,6 +194,15 @@ place() {
 	dest_dir=$(dirname "$2")
 	TMP_BIN=$(mktemp "$dest_dir/.$(basename "$2").XXXXXX") || return 1
 	{ cp "$1" "$TMP_BIN" && chmod 755 "$TMP_BIN"; } || return 1
+	sign_ad_hoc "$TMP_BIN"
+}
+
+# sign_ad_hoc FILE: on macOS, sign an unsigned binary for this Mac only, as Go's linker does for arm64 and not for amd64.
+# The firewall keeps no working rule for an unsigned one. Best effort: an unsigned cflk still runs.
+sign_ad_hoc() {
+	[ "$OS" = darwin ] && [ -x /usr/bin/codesign ] || return 0
+	/usr/bin/codesign --verify "$1" 2>/dev/null && return 0
+	/usr/bin/codesign --force --sign - "$1" 2>/dev/null || :
 }
 
 install_cflk() {
