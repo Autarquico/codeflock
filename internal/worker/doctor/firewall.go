@@ -16,7 +16,7 @@ func (d *Doctor) firewall(ctx context.Context) (Component, bool) {
 	}
 	return Component{
 		Name: "firewall", Status: ComponentWarn,
-		Message: "el cortafuegos de macOS está activo y no permite conexiones entrantes a este cflk (" + exe + "), o su regla es de un binario anterior (hay que renovarla tras cada actualización): `cflk mcp serve --http` no recibirá nada",
+		Message: "`cflk mcp serve --http` no recibirá nada: el cortafuegos de macOS está activo y no deja entrar conexiones a este cflk, o su regla es de un binario anterior (renuévala tras cada actualización): " + exe,
 		Action:  appfirewall.Fix(exe),
 	}, true
 }
