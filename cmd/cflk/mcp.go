@@ -121,8 +121,8 @@ func mcpToken() (mcp.Token, error) {
 // clients of `serve --http`, and the command that lets them in.
 func warnFirewall(cmd *cobra.Command) {
 	exe, err := appfirewall.Executable()
-	if err != nil || !appfirewall.Blocks(cmd.Context(), runtime.GOOS, nil, exe) {
+	if err != nil || !appfirewall.Blocks(cmd.Context(), runtime.GOOS, nil, nil, exe) {
 		return
 	}
-	fmt.Fprintf(cmd.ErrOrStderr(), "cflk mcp: the macOS firewall is on and does not allow incoming connections to %s; clients will get no reply. Run: %s\n", exe, appfirewall.Fix(exe))
+	fmt.Fprintf(cmd.ErrOrStderr(), "cflk mcp: the macOS firewall is on and does not allow incoming connections to %s, or its rule is of an earlier binary; clients will get no reply. Run: %s\n", exe, appfirewall.Fix(exe))
 }

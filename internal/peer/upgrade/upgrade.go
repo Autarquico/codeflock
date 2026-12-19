@@ -290,6 +290,9 @@ func replace(ctx context.Context, exe string, binary []byte, release string) err
 	if err := os.Chmod(tmp.Name(), 0o755); err != nil { //nolint:gosec // a binary is executable
 		return err
 	}
+	if runtime.GOOS == "darwin" {
+		signAdHoc(ctx, tmp.Name())
+	}
 	out, err := exec.CommandContext(ctx, tmp.Name(), "version", "--json").Output() //nolint:gosec // the candidate, verified above
 	if err != nil {
 		return failed("the new cflk does not run; nothing was installed")
@@ -305,6 +308,19 @@ func replace(ctx context.Context, exe string, binary []byte, release string) err
 	}
 	keep = true
 	return nil
+}
+
+// codesign is macOS's, part of the system.
+const codesign = "/usr/bin/codesign"
+
+// signAdHoc signs an unsigned binary for this Mac only, as Go's linker does
+// for arm64 and not for amd64: the macOS firewall keeps no working rule for an
+// unsigned one. Best effort: an unsigned cflk still runs.
+func signAdHoc(ctx context.Context, path string) {
+	if exec.CommandContext(ctx, codesign, "--verify", path).Run() == nil { //nolint:gosec // a constant tool, our file
+		return
+	}
+	_ = exec.CommandContext(ctx, codesign, "--force", "--sign", "-", path).Run() //nolint:gosec // a constant tool, our file
 }
 
 func writable(dir string) error {

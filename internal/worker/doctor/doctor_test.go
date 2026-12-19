@@ -467,22 +467,26 @@ func TestFirewall(t *testing.T) {
 			return []byte(apps), nil
 		}
 	}
+	allowed := listing("1 :  " + exe + "\n     ( Allow incoming connections )\n")
 	for name, c := range map[string]struct {
-		goos string
-		run  appfirewall.Runner
-		warn bool
+		goos    string
+		run     appfirewall.Runner
+		refused bool
+		warn    bool
 	}{
-		"enabled, not listed":     {"darwin", fake(on, listing("1 :  /Applications/Foo.app\n     ( Allow incoming connections )\n")), true},
-		"enabled, listed allowed": {"darwin", fake(on, listing("1 :  "+exe+"\n     ( Allow incoming connections )\n")), false},
-		"disabled":                {"darwin", fake("Firewall is disabled. (State = 0)\n", listing("")), false},
-		"not darwin":              {"linux", fake(on, listing("")), false},
-		"garbage":                 {"darwin", fake("???", "???"), false},
+		"enabled, not listed":               {"darwin", fake(on, listing("1 :  /Applications/Foo.app\n     ( Allow incoming connections )\n")), false, true},
+		"enabled, listed allowed":           {"darwin", fake(on, allowed), false, false},
+		"listed allowed, of another binary": {"darwin", fake(on, allowed), true, true},
+		"disabled":                          {"darwin", fake("Firewall is disabled. (State = 0)\n", listing("")), true, false},
+		"not darwin":                        {"linux", fake(on, listing("")), true, false},
+		"garbage":                           {"darwin", fake("???", "???"), true, false},
 	} {
 		t.Run(name, func(t *testing.T) {
 			h := &host{home: t.TempDir()}
 			d := doctor.New(doctor.Options{
 				Host: h, Worker: "box", DataDir: t.TempDir(), GOOS: c.goos, Firewall: c.run,
-				Runtime: func(context.Context) error { return nil }, Disk: plenty,
+				FirewallProbe: func(context.Context) bool { return c.refused },
+				Runtime:       func(context.Context) error { return nil }, Disk: plenty,
 			})
 			var got *doctor.Component
 			for _, comp := range d.Check(context.Background()) {
@@ -493,7 +497,7 @@ func TestFirewall(t *testing.T) {
 			if (got != nil) != c.warn {
 				t.Fatalf("firewall component = %+v, want warn=%v", got, c.warn)
 			}
-			if got != nil && (got.Status != doctor.ComponentWarn || !strings.HasPrefix(got.Action, "sudo "+appfirewall.Tool+" --add ") || !strings.Contains(got.Message, "mcp serve --http")) {
+			if got != nil && (got.Status != doctor.ComponentWarn || !strings.HasPrefix(got.Action, "sudo "+appfirewall.Tool+" --remove ") || !strings.Contains(got.Message, "mcp serve --http")) {
 				t.Fatalf("component = %+v", got)
 			}
 		})
