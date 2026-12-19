@@ -8,7 +8,7 @@ Code Flock home: [autarquico.github.io/codeflock](https://autarquico.github.io/c
 This page takes you from nothing to a Job running on another machine of yours. You need two machines on the same [Tailscale](https://tailscale.com) tailnet, and a Git repository.
 
 :::note[What has been verified]
-This guide describes the behaviour of the 0.8.0 betas. Checked by hand on four machines (two Macs and two Linux boxes): an upgrade of the whole network with `cflk peers upgrade`; Claude Code and Codex Jobs moved between peers and back, remembering the conversation; notifications; MCP over HTTP; fork, diff, eval and `pull --finish --pr|--merge`; tokens, quota, `models status`, `transcript --follow` and `stats`; the `tui`, `attach`, `/handto` and `/workers`; an expired login on the local peer; `mcp serve --http` on a Mac with the application firewall on. Not yet checked by hand: `models` with an admin key, an expired login on a peer reached over ssh, and Homebrew.
+This guide describes the behaviour of 0.8.0. Checked by hand on four machines (two Macs and two Linux boxes): an upgrade of the whole network with `cflk peers upgrade`; Claude Code and Codex Jobs moved between peers and back, remembering the conversation; notifications; MCP over HTTP; fork, diff, eval and `pull --finish --pr|--merge`; tokens, quota, `models status`, `transcript --follow` and `stats`; the `tui`, `attach`, `/handto` and `/workers`; an expired login on the local peer; `mcp serve --http` on a Mac with the application firewall on. Not yet checked by hand: `models` with an admin key, an expired login on a peer reached over ssh, and Homebrew.
 :::
 
 ## What a machine needs
@@ -30,14 +30,14 @@ This guide describes the behaviour of the 0.8.0 betas. Checked by hand on four m
 On every machine of the network:
 
 ```sh
-curl -fsSL https://github.com/Autarquico/codeflock/releases/download/v0.8.0-beta.4/install.sh | CFLK_VERSION=v0.8.0-beta.4 sh
+curl -fsSL https://github.com/Autarquico/codeflock/releases/download/v0.8.0/install.sh | CFLK_VERSION=v0.8.0 sh
 ```
 
-`releases/latest` skips prereleases, so while 0.8.0 is a beta, pin the version as above. The installer puts `cflk` in `~/.local/bin`. Two variables change that:
+Pin the version, as above, so every machine gets the same `cflk`. The installer puts `cflk` in `~/.local/bin`. Two variables change that:
 
 | Variable | Meaning |
 | --- | --- |
-| `CFLK_VERSION` | The version to install, such as `v0.8.0-beta.4`. |
+| `CFLK_VERSION` | The version to install, such as `v0.8.0`. |
 | `CFLK_INSTALL_DIR` | Where to put `cflk`. Default: `~/.local/bin`. |
 
 Before it installs anything, the script checks an OpenSSH signature on the list of checksums, then the checksum of the archive. It needs OpenSSH 8.2 or later (`ssh-keygen`). If a check fails, nothing is written. The installer and its signing chain are tested in CI against a throwaway key; it has not yet been verified on a clean machine against a published release.
