@@ -8,7 +8,7 @@ Code Flock home: [autarquico.github.io/codeflock](https://autarquico.github.io/c
 This page takes you from nothing to a Job running on another machine of yours. You need two machines on the same [Tailscale](https://tailscale.com) tailnet, and a Git repository.
 
 :::note[What has been verified]
-This guide describes the behaviour of the 0.8.0 betas. Checked by hand on four machines (two Macs and two Linux boxes): an upgrade of the whole network with `cflk peers upgrade`; Claude Code and Codex Jobs moved between peers and back, remembering the conversation; notifications; MCP over HTTP; fork, diff, eval and `pull --finish --pr|--merge`; tokens, quota, `models status`, `transcript --follow` and `stats`. Not yet checked by hand: the `tui`, `attach`, `/handto` and `/workers`, an expired login, `models` with an admin key, Homebrew, and `mcp serve --http` on a Mac with the application firewall on.
+This guide describes the behaviour of the 0.8.0 betas. Checked by hand on four machines (two Macs and two Linux boxes): an upgrade of the whole network with `cflk peers upgrade`; Claude Code and Codex Jobs moved between peers and back, remembering the conversation; notifications; MCP over HTTP; fork, diff, eval and `pull --finish --pr|--merge`; tokens, quota, `models status`, `transcript --follow` and `stats`; the `tui`, `attach`, `/handto` and `/workers`; an expired login on the local peer; `mcp serve --http` on a Mac with the application firewall on. Not yet checked by hand: `models` with an admin key, an expired login on a peer reached over ssh, and Homebrew.
 :::
 
 ## What a machine needs
