@@ -332,6 +332,27 @@ Mismo flujo que beta.1 desde el paso 3, con el tag `v0.8.0-beta.3` sobre `main`.
 
 Sigue sin probar: `cflk models` con admin key, `mcp serve --http` en el Mac mini tras la regla del firewall (#286) y Homebrew (tras el tag `v0.8.0`).
 
+### v0.8.0-beta.4 (firma ad hoc en macOS y regla del cortafuegos)
+
+Hallado al probar `mcp serve --http` en el Mac mini (Intel, macOS 15.8.3) con la beta.3 y la regla de #286 puesta: por la IP de Tailscale la conexión se cortaba, aunque `--listapps` decía `Allow incoming connections`. Un servidor de Python en la misma IP sí respondía.
+
+- El binario darwin/amd64 iba sin firmar (el enlazador de Go solo firma arm64), y para un binario sin firma la regla no sirve.
+- Una regla vale solo para el binario exacto para el que se añadió. Se comprobó poniendo otro binario firmado en la misma ruta: la conexión se queda colgada y `--listapps` sigue diciendo `Allow`. `--add` solo no la renueva; `--remove` y luego `--add`, sí.
+- PR #307: `install.sh` y `cflk upgrade` firman ad hoc. `doctor` y `serve --http` comprueban una regla que dice permitir conectándose a sí mismos fuera de loopback, y dan los dos comandos.
+
+#### Repetición con v0.8.0-beta.4 (2026-12-19, 0f7ee4b)
+
+`install.sh` en omarch02 y `cflk peers upgrade --all --version v0.8.0-beta.4` para los otros tres. omarch01 dio `CF_PEER_NO_ANSWER` y se actualizó al reintentarlo solo.
+
+| Paso | Resultado |
+| --- | --- |
+| firma en el Mac mini tras `peers upgrade` | sin firmar: lo instaló el `cflk upgrade` de la beta.3, que aún no firma; `install.sh` de la beta.4 lo dejó `Signature=adhoc` |
+| `doctor` con la regla del binario anterior | ok: `firewall warn` con `--remove` y `--add` |
+| `--remove` y `--add` (el usuario, con sudo) y luego `doctor` | ok: sin aviso |
+| `mcp serve --http 100.73.188.38:7391` desde omarch02 | ok: sin aviso al arrancar; 401 sin token; `initialize` con token responde `0.8.0-beta.4` |
+
+Sigue sin probar: `cflk models` con admin key y Homebrew (tras el tag `v0.8.0`). Desde la beta.4, tras cada actualización de un Mac con el cortafuegos activo hay que renovar la regla (`docs/guide/mcp.md`).
+
 ## 6. Verificar una release a mano
 
 Con la release ya publicada:
