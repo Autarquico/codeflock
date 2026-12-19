@@ -404,6 +404,7 @@ dentro de ese checkout para probar el fichero recién copiado:
 ```sh
 rb=/ruta/absoluta/al/codeflock.rb   # la que imprimió el bloque anterior
 brew tap autarquico/tap
+brew trust --formula autarquico/tap/codeflock   # los Homebrew recientes no cargan fórmulas de un tap sin confianza
 cd "$(brew --repository autarquico/tap)"
 cp "$rb" Formula/codeflock.rb
 brew audit --strict --online autarquico/tap/codeflock
@@ -426,6 +427,20 @@ git add Formula/codeflock.rb formula_renames.json
 git status --short   # A codeflock.rb, D codefabric.rb, A formula_renames.json
 git commit -m "codeflock X.Y.Z" && git push
 ```
+
+Para probar la migración en un Mac que tenga `codefabric`, actualiza solo esa fórmula: `brew upgrade` sin nombre actualiza todo lo instalado.
+
+```sh
+brew update && brew upgrade codeflock
+brew link codeflock    # tras migrar desde codefabric puede quedar sin enlazar
+brew test codeflock
+```
+
+### v0.8.0 (2026-12-19, 743d355)
+
+- `brew audit --strict --online` rechazó la línea `version`, que sobraba porque Homebrew la saca de la URL. Se quitó de la fórmula publicada (tap a8d2ea0) y de `packaging/homebrew/codeflock.rb.tmpl`.
+- En el MacBook (arm64), con `codefabric` 0.2.0: tras `brew update` y `brew upgrade`, Homebrew migró `codefabric` a `codeflock` e instaló la 0.8.0. `codeflock` quedó sin enlazar; tras `brew link codeflock`, `brew test` pasa y `/opt/homebrew/bin/cflk version` da 0.8.0. Ese Mac tiene además `~/.local/bin/cflk`, que va antes en el PATH.
+- Flota: `install.sh` en omarch02 y `cflk peers upgrade --all --version v0.8.0`; los cuatro en 0.8.0. El Mac mini, firmado ad hoc por `cflk upgrade`; su regla del cortafuegos hay que renovarla, como tras cada actualización.
 
 ## 8. Rotación y revocación de la clave
 

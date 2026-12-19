@@ -2,7 +2,8 @@
 # shellcheck disable=SC2154,SC2034
 # Scenario "Fórmula derivada": brew-formula.sh over a finalized dist, trust root = KEY_A's install.sh.
 
-BREW_BASE=https://example.invalid/releases/download
+# The real origin: Homebrew reads the version from a GitHub release URL, not from any other (nothing is downloaded).
+BREW_BASE=https://github.com/Autarquico/codeflock/releases/download
 
 # brew_formula [VERSION]: sets rc, $T/out (stdout) and $T/err (stderr).
 brew_formula() {

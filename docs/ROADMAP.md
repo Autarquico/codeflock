@@ -2,15 +2,15 @@
 
 Desde la 0.5 Code Flock es una red de peers iguales sobre Tailscale, ssh, tmux y git, sin Controller ni daemon (ver [la spec de la red de peers](specs/p2p-peers.md)). Lo que dependía del Controller (scheduler, Projects, Tasks, Workflows, Environments, secretos centralizados, presupuestos, auditoría central) se descartó el 2026-11-25: sus specs están en [`specs/archive/`](specs/archive/) como `abandoned`. La [especificación técnica](codefabric-spec.md) describe el producto con Controller y se conserva como registro histórico.
 
-## v0.8.0 — una sola release
+## v0.8.0 — publicada (2026-12-19)
 
-Lo que estaba repartido entre la 0.5 final, la 0.6, la 0.7 y la 0.8 sale junto en la 0.8.0: sin release no se puede probar en la flota, y los peers solo se hablan dentro de la misma minor. El código está hecho y publicado como `v0.8.0-beta.2`; la prueba en la flota con la beta.1 y su repetición con la beta.2 están en el [runbook](runbooks/release.md).
+Lo que estaba repartido entre la 0.5 final, la 0.6, la 0.7 y la 0.8 salió junto en la `v0.8.0`, con la fórmula de Homebrew `codeflock` (migra desde `codefabric`). La prueba en la flota, de la beta.1 a la beta.4, está en el [runbook](runbooks/release.md).
 
-### Falta para la v0.8.0
+### Pendiente tras la v0.8.0
 
-- **Probar en la flota:** `mcp serve --http` en el Mac mini tras abrirle el firewall (#286, necesita sudo); entrar en un Job desde el `tui`, sus colores y el panel de uso; `attach` con el plazo de 15 s; `/handto` y `/workers`; un login caducado; `cflk models` con admin key.
+- **Sin probar a mano:** `cflk models` con admin key y un login caducado en un peer al que se llega por ssh.
+- **Cuota del plan de Claude Code** (los límites que muestra `/usage`): #309.
 - **Restos menores** de la beta.2: `clean --force` de un Job de otro peer se niega y da el `ssh … cflk clean` del dueño; los `.start` huérfanos de antes del arreglo siguen en disco; los registros anteriores conservan el nombre del peer con mayúsculas.
-- **Etiquetar** `v0.8.0`, publicar la fórmula de Homebrew (paso 7 del runbook) y probar `brew upgrade`; cerrar #222.
 
 La retirada del Controller y los fallos de la prueba de la 0.5 ya están cerrados (0.5.0-beta.3 y #242–#246).
 
