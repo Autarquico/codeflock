@@ -2,18 +2,18 @@
 codename: codeflock
 title: Actualizar cflk en los peers
 type: task
-status: draft
+status: shipped
 priority: P1
 size: M
 issue: null
-prs: []
+prs: [249]
 related_issues: []
 sub_issues: []
 depends_on: [peer-versions]
 supersedes: []
 related_specs: [p2p-peers, peer-versions, release-installer-site]
 created: 2026-10-10
-updated: 2026-12-15
+updated: 2026-12-20
 ---
 
 # Actualizar cflk en los peers

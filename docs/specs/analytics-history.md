@@ -2,18 +2,18 @@
 codename: codeflock
 title: cflk stats — historial de Jobs
 type: task
-status: draft
+status: shipped
 priority: P2
 size: M
 issue: null
-prs: []
+prs: [270]
 related_issues: []
 sub_issues: []
 depends_on: [peer-versions, p2p-peers]
 supersedes: []
 related_specs: [usage-attribution, run-insights, fork-compare]
 created: 2026-10-10
-updated: 2026-12-15
+updated: 2026-12-20
 ---
 
 # cflk stats — historial de Jobs

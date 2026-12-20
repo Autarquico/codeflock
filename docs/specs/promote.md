@@ -2,18 +2,18 @@
 codename: codeflock
 title: pull --finish --pr y --merge
 type: task
-status: draft
+status: shipped
 priority: P2
 size: S
 issue: null
-prs: []
+prs: [255]
 related_issues: []
 sub_issues: []
 depends_on: [p2p-peers]
 supersedes: []
 related_specs: [evaluators, fork-compare]
 created: 2026-10-10
-updated: 2026-12-15
+updated: 2026-12-20
 ---
 
 # pull --finish --pr y --merge

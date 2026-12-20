@@ -2,18 +2,18 @@
 codename: codeflock
 title: Snapshot, fork y diff de Jobs
 type: task
-status: draft
+status: shipped
 priority: P1
 size: L
 issue: null
-prs: []
+prs: [256, 257, 261]
 related_issues: []
 sub_issues: []
 depends_on: [p2p-peers, peer-versions]
 supersedes: []
 related_specs: [p2p-peers, evaluators, promote]
 created: 2026-10-10
-updated: 2026-12-15
+updated: 2026-12-20
 ---
 
 # Snapshot, fork y diff de Jobs
