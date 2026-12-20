@@ -24,7 +24,7 @@ func checkWithPeers(f *fleet) func(context.Context, bool) ([]doctor.Component, e
 		}
 		ctx, cancel := context.WithTimeout(ctx, peersCheckTimeout)
 		defer cancel()
-		peers, err := f.Peers(ctx)
+		peers, err := f.Roster(ctx)
 		if err != nil {
 			failed := doctor.Component{Name: "peers", Status: doctor.ComponentWarn, Message: "the peers could not be listed: " + err.Error(), Action: "cflk peers"}
 			return append(components, failed), nil

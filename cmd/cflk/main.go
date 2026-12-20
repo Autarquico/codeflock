@@ -38,6 +38,7 @@ func run() int {
 	return cli.ExecuteWith(cli.Options{
 		Doctor:      checkWithPeers(jobs),
 		Jobs:        jobs,
+		Roster:      jobs.Roster,
 		Commands:    []*cobra.Command{newMCPCommand(jobs), newTUICommand(), newNotifyCommand()},
 		Wrapper:     runWrapper,
 		Notify:      codexNotify,

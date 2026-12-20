@@ -33,7 +33,7 @@ test-integration:
 # without -race: inside the parallel suite a busy machine trips them. A new one goes in a
 # *_timing_test.go and in the -run and packages below.
 test-timing:
-	go test -tags timing -count=1 -run 'NotQuadratic' ./internal/domain
+	go test -tags timing -count=1 -run 'NotQuadratic|PlanQuotaTiming' ./internal/domain ./cmd/cflk
 
 lint:
 	$(GOLANGCI_LINT) run
