@@ -130,8 +130,10 @@ func hold(r *http.Request, d time.Duration) {
 	}
 }
 
+// seams reads the Claude login as Linux does, from .credentials.json, on any
+// runner: on darwin the keychain would come first.
 func (a *planAPI) seams() planSeams {
-	return planSeams{claudeURL: a.URL + "/claude", codexURL: a.URL + "/codex", client: a.Client()}
+	return planSeams{claudeURL: a.URL + "/claude", codexURL: a.URL + "/codex", client: a.Client(), goos: "linux"}
 }
 
 // withToken is the login CLAUDE_CODE_OAUTH_TOKEN gives, read through the

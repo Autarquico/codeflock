@@ -25,12 +25,13 @@ import (
 const planBudget = 2 * time.Second
 
 // planSeams is what a test of this package swaps in the plan APIs of the quota:
-// where they are, how they are reached, the environment and the keychain they
-// read the login from, and the clock. The zero value is production.
+// where they are, how they are reached, the environment, the system and the
+// keychain they read the login from, and the clock. The zero value is production.
 type planSeams struct {
 	claudeURL, codexURL string
 	client              *http.Client
 	getenv              func(string) string
+	goos                string
 	keychain            func(context.Context) ([]byte, error)
 	now                 func() time.Time
 	budget              time.Duration
@@ -152,7 +153,7 @@ func (l *localJobs) askClaude(ctx context.Context, p *peer, f *usage.PlanFetcher
 	if err != nil {
 		dir = ""
 	}
-	reader := usage.ClaudePlan{Fetcher: f, URL: seams.claudeURL, Getenv: seams.getenv, ConfigDir: dir, Keychain: seams.keychain}
+	reader := usage.ClaudePlan{Fetcher: f, URL: seams.claudeURL, Getenv: seams.getenv, GOOS: seams.goos, ConfigDir: dir, Keychain: seams.keychain}
 	got := make(chan usage.PlanResult, 1)
 	go func() { got <- reader.Quota(ctx) }()
 	return func() wire.HarnessQuota {
