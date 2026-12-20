@@ -2,18 +2,18 @@
 codename: codeflock
 title: Versiones en la red de peers
 type: task
-status: draft
+status: shipped
 priority: P1
 size: M
 issue: null
-prs: []
+prs: [248, 253]
 related_issues: []
 sub_issues: []
 depends_on: [p2p-peers]
 supersedes: []
 related_specs: [p2p-peers, binary-distribution-upgrade]
 created: 2026-12-15
-updated: 2026-12-15
+updated: 2026-12-20
 ---
 
 # Versiones en la red de peers

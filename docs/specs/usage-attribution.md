@@ -2,18 +2,18 @@
 codename: codeflock
 title: Tokens por Job
 type: task
-status: draft
+status: shipped
 priority: P1
 size: M
 issue: null
-prs: []
+prs: [262, 263]
 related_issues: []
 sub_issues: []
 depends_on: [p2p-peers, peer-versions]
 supersedes: []
 related_specs: [provider-openrouter-google-harness-quota, run-insights, models-tui, fork-compare]
 created: 2026-10-10
-updated: 2026-12-15
+updated: 2026-12-20
 ---
 
 # Tokens por Job

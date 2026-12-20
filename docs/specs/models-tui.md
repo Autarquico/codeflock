@@ -2,18 +2,18 @@
 codename: codeflock
 title: Panel de uso en el tui
 type: task
-status: draft
+status: shipped
 priority: P1
 size: S
 issue: null
-prs: []
+prs: [271]
 related_issues: []
 sub_issues: []
 depends_on: [usage-attribution, provider-openrouter-google-harness-quota]
 supersedes: []
 related_specs: [provider-anthropic-openai, run-insights]
 created: 2026-10-10
-updated: 2026-12-15
+updated: 2026-12-20
 ---
 
 # Panel de uso en el tui

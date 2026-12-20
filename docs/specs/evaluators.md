@@ -2,18 +2,18 @@
 codename: codeflock
 title: cflk eval — comprobar el trabajo de un Job
 type: task
-status: draft
+status: shipped
 priority: P1
 size: M
 issue: null
-prs: []
+prs: [258, 260]
 related_issues: []
 sub_issues: []
 depends_on: [fork-compare]
 supersedes: []
 related_specs: [fork-compare, promote]
 created: 2026-10-10
-updated: 2026-12-15
+updated: 2026-12-20
 ---
 
 # cflk eval — comprobar el trabajo de un Job

@@ -2,18 +2,18 @@
 codename: codeflock
 title: cflk transcript — la conversación de un Job
 type: task
-status: draft
+status: shipped
 priority: P2
 size: L
 issue: null
-prs: []
+prs: [266, 268, 269]
 related_issues: []
 sub_issues: []
 depends_on: [usage-attribution, peer-versions]
 supersedes: []
 related_specs: [analytics-history, models-tui, fork-compare, mcp-server, mcp-http]
 created: 2026-10-15
-updated: 2026-12-15
+updated: 2026-12-20
 ---
 
 # cflk transcript — la conversación de un Job

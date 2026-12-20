@@ -2,18 +2,18 @@
 codename: codeflock
 title: Avisos cuando un Job espera o termina
 type: task
-status: draft
+status: shipped
 priority: P1
 size: M
 issue: null
-prs: []
+prs: [250]
 related_issues: []
 sub_issues: []
 depends_on: [p2p-peers]
 supersedes: []
 related_specs: [p2p-peers]
 created: 2026-10-10
-updated: 2026-12-15
+updated: 2026-12-20
 ---
 
 # Avisos cuando un Job espera o termina

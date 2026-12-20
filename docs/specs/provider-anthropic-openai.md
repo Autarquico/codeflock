@@ -2,18 +2,18 @@
 codename: codeflock
 title: cflk models — estado y uso de Anthropic y OpenAI
 type: task
-status: draft
+status: shipped
 priority: P1
 size: M
 issue: null
-prs: []
+prs: [265, 267]
 related_issues: []
 sub_issues: []
 depends_on: [p2p-peers]
 supersedes: []
 related_specs: [provider-openrouter-google-harness-quota, usage-attribution, models-tui, mcp-server, evaluators]
 created: 2026-10-10
-updated: 2026-12-15
+updated: 2026-12-20
 ---
 
 # cflk models — estado y uso de Anthropic y OpenAI

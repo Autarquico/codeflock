@@ -2,18 +2,18 @@
 codename: codeflock
 title: Cuota del harness por peer
 type: task
-status: draft
+status: shipped
 priority: P1
 size: S
 issue: null
-prs: []
-related_issues: []
+prs: [264]
+related_issues: [309]
 sub_issues: []
 depends_on: [usage-attribution, peer-versions]
 supersedes: []
 related_specs: [provider-anthropic-openai, models-tui, p2p-peers]
 created: 2026-10-10
-updated: 2026-12-15
+updated: 2026-12-20
 ---
 
 # Cuota del harness por peer

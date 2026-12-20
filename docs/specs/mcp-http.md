@@ -2,18 +2,18 @@
 codename: codeflock
 title: Servidor MCP por HTTP
 type: task
-status: draft
+status: shipped
 priority: P2
 size: M
 issue: 143
-prs: []
+prs: [254]
 related_issues: [143]
 sub_issues: []
 depends_on: [p2p-peers]
 supersedes: []
 related_specs: [mcp-server, p2p-peers]
 created: 2026-12-15
-updated: 2026-12-15
+updated: 2026-12-20
 ---
 
 # Servidor MCP por HTTP
