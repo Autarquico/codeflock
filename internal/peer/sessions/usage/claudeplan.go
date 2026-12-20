@@ -42,7 +42,7 @@ type ClaudePlan struct {
 type claudeCredential struct {
 	origin    string
 	token     string
-	expiresAt time.Time // zero when the source does not say
+	expiresAt *time.Time // nil when the source does not say
 }
 
 // Quota is the plan quota, or why it is not known. The first credential found
@@ -56,7 +56,7 @@ func (c ClaudePlan) Quota(ctx context.Context) PlanResult {
 	if reason != "" {
 		return unknownPlan(reason)
 	}
-	if !cred.expiresAt.IsZero() && !f.now().Before(cred.expiresAt) {
+	if cred.expiresAt != nil && !f.now().Before(*cred.expiresAt) {
 		return unknownPlan(ReasonExpired)
 	}
 	key := PlanKey(cred.origin, c.ConfigDir, cred.token)
@@ -136,7 +136,8 @@ func parseClaudeLogin(origin string, raw []byte) (claudeCredential, Reason) {
 	}
 	cred := claudeCredential{origin: origin, token: strings.TrimSpace(doc.OAuth.AccessToken)}
 	if doc.OAuth.ExpiresAt != nil {
-		cred.expiresAt = time.UnixMilli(*doc.OAuth.ExpiresAt)
+		at := time.UnixMilli(*doc.OAuth.ExpiresAt)
+		cred.expiresAt = &at
 	}
 	return cred, ""
 }
