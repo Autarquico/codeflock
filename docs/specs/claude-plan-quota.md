@@ -43,7 +43,7 @@ Codex no entra: su cuota de ChatGPT ya sale de los `rate_limits` del rollout ([p
   - un solo destino, fijo en el código, `https://api.anthropic.com/api/oauth/usage`, con TLS verificado y sin seguir redirecciones;
   - la respuesta se lee hasta 256 KiB.
   - Para los tests, la URL base se inyecta por una costura que el binario no expone.
-- **Plazo:** el cliente da 4 s a toda la consulta, ssh incluido (`queryTimeout`, `cmd/cflk/fleet.go:29`). El lector tiene 2 s de punta a punta: llavero, lectura del fichero y HTTP, con el `ctx` propagado y `exec.CommandContext` para `security`. Si vence, Claude sale `unknown` (sin respuesta a tiempo) y el peer contesta igual con la cuota de Codex.
+- **Plazo:** el cliente da 4 s a toda la consulta, ssh incluido (`queryTimeout`, `cmd/cflk/fleet.go:29`). El lector tiene 2 s de punta a punta: llavero, lectura del fichero y HTTP, con el `ctx` propagado y `exec.CommandContext` para `security`. Codex se lee antes que Claude. Si vence el plazo del lector, Claude sale `unknown` (sin respuesta a tiempo) y el peer contesta igual con la cuota de Codex. Esto solo se garantiza mientras el plazo de fuera siga vivo: si el arranque por ssh se come los 4 s (`cmd/cflk/fleet.go:816-819`), la consulta entera falla como hoy y el peer sale `unknown` en todos sus harnesses (`:359-360`). Con la caché vigente, el lector contesta sin red.
 - **El token no se refresca.** Refrescarlo rota el `refreshToken` y puede cerrar el login de Claude Code. Con `expiresAt` pasado sale `unknown` (login caducado), sin llamar.
 - **Mapeo a `usage.Quota`:**
   - `five_hour` es una ventana de 300 min y `seven_day` una de 10080 min. `UsedPercent` sale de `utilization` y `ResetsAt` de `resets_at`.
@@ -53,7 +53,10 @@ Codex no entra: su cuota de ChatGPT ya sale de los `rate_limits` del rollout ([p
     |---|---|---|
     | `five_hour` y `seven_day` presentes, las dos `null` | `unknown` | sin ventanas abiertas |
     | `five_hour` y `seven_day` ausentes | `unknown` | formato desconocido |
-    | una ventana válida y la otra `null` | `ok` | — |
+    | una ventana válida y la otra `null` o ausente | `ok` | solo la válida |
+    | una ventana válida y la otra malformada | `unknown` | formato desconocido: se descarta la respuesta entera |
+    | una `null` y la otra ausente | `unknown` | sin ventanas abiertas |
+    | `utilization: 0` | `ok` | 0 % es un valor real |
     | `utilization` ausente, `null`, negativo o que no es un número | `unknown` | formato desconocido |
     | `resets_at` ausente o que no es RFC 3339 | `unknown` | formato desconocido |
     | `utilization` mayor de 100 | `ok` | se recorta a 100 con `clamped`, como en Codex |
@@ -72,6 +75,8 @@ Codex no entra: su cuota de ChatGPT ya sale de los `rate_limits` del rollout ([p
   - Guarda tanto el `ok` como el `unknown`. Un `unknown` por plazo vencido no se guarda.
   - Dos consultas a la vez pueden pedir las dos; ninguna espera a la otra.
   - La comparten todos los clientes, el tui ([models-tui](models-tui.md)) incluido.
+  - **Una entrada por credencial:** la caché guarda la clave `sha256(origen + token)` recortada, como `verdictFile` (`cmd/cflk/sshlogin.go:110-120`). El origen es entorno, fichero (con su `CLAUDE_CONFIG_DIR`) o llavero. Otra cuenta, otro `CLAUDE_CONFIG_DIR` o un login nuevo cambian la clave y la entrada no vale, también si era un `unknown`. Ni el token ni la clave se pueden revertir a partir de lo guardado.
+  - El opt-out y el login caducado se miran antes que la caché.
 - **Wire:**
   - `source: "api"` nuevo en `HarnessQuota` (`internal/peer/wire/wire.go:1383`), que `Validate` acepta. Claude lo lleva en todos sus estados, también `unknown` y `unsupported`; hoy `quotaWithout` y `wireQuota` fijan `harness` (`cmd/cflk/quota.go:38`, `:71`);
   - Codex sigue siendo `harness`;
@@ -85,6 +90,7 @@ Codex no entra: su cuota de ChatGPT ya sale de los `rate_limits` del rollout ([p
 
   Sin la tabla o sin la clave está activado. Desactivado, Claude vuelve a `unsupported` con el motivo «desactivado en este peer», sin leer el login.
 - **Presentación:** sin cambios en `cflk peers`, la cabecera del tui ni `peers_quota`. Ya pintan ventanas, la más llena primero, y la edad de la observación.
+- **Lo que se promete, por escrito:** hoy la guía (`docs/guide/cli.md:51`) y `peers_quota` (`internal/mcp/tools.go:139`) dicen que no se pregunta nada a ningún provider. Las dos pasan a decir que, para Claude, el peer dueño pregunta a `api.anthropic.com` con su propio login como mucho una vez cada 5 min por credencial, y cómo desactivarlo. `cflk peers`, `peers_list` y `peers_quota` piden la cuota (`cmd/cflk/fleet.go:322-343`); así se quedan, con la caché como tope.
 
 **No entra:**
 - Las ventanas por modelo (`seven_day_opus`, `seven_day_sonnet`) y `limits[]`: con la misma duración no se distinguirían sin un campo de nombre en el wire.
@@ -120,17 +126,22 @@ Codex no entra: su cuota de ChatGPT ya sale de los `rate_limits` del rollout ([p
 ### Scenario: Acceso denegado
 - **Given** un servidor que contesta 403
 - **When** se pide la cuota
-- **Then** sale `unknown` con un motivo sin el cuerpo de la respuesta, nunca 0 %
+- **Then** sale `unknown` con un motivo sin el cuerpo de la respuesta, no un 0 % inventado
 
 ### Scenario: Formato cambiado
 - **Given** cada fila de la tabla del mapeo
 - **When** se pide la cuota
-- **Then** sale el estado y el motivo de esa fila, nunca 0 %
+- **Then** sale el estado y el motivo de esa fila: ningún dato ausente o inválido se convierte en un 0 % inventado
 
 ### Scenario: Endpoint lento
 - **Given** un servidor que tarda 1,5 s y otro que no contesta, en un peer con Codex
 - **When** ejecuto `cflk peers`
 - **Then** el primero da la cuota de Claude; con el segundo, Claude sale `unknown` (sin respuesta a tiempo) a los 2 s y la cuota de Codex sale igual
+
+### Scenario: Arranque lento por ssh
+- **Given** un dialer de test que tarda 2,5 s en arrancar el peer y un endpoint que no contesta
+- **When** ejecuto `cflk peers`
+- **Then** el resultado es el que dice el plazo: si queda tiempo, Codex con su cuota y Claude `unknown`; si no, el peer `unknown` en todos sus harnesses, nunca una espera de más de 4 s
 
 ### Scenario: Llavero bloqueado
 - **Given** un `security` falso que no termina
@@ -146,6 +157,16 @@ Codex no entra: su cuota de ChatGPT ya sale de los `rate_limits` del rollout ([p
 - **Given** una cuota pedida hace 2 min por un `cflk peer` que ya terminó
 - **When** otro `cflk peer`, lanzado por ssh desde el tui, la pide
 - **Then** no hay una petición HTTP nueva; a los 5 min, sí. Con un reloj controlado en el test.
+
+### Scenario: Otra cuenta
+- **Given** una cuota en caché de hace 1 min con el token de la cuenta A
+- **When** se pide con el de la cuenta B, con otro `CLAUDE_CONFIG_DIR`, o tras un login nuevo después de un `unknown` guardado
+- **Then** se vuelve a preguntar y nunca sale la cuota de A
+
+### Scenario: MCP lo dice
+- **Given** la descripción de `peers_quota` y la guía de `cflk peers`
+- **When** se leen
+- **Then** dicen que Claude pregunta a `api.anthropic.com`, cada cuánto y cómo desactivarlo; un test cuenta las peticiones HTTP de `peers_list` y `peers_quota` seguidos: una
 
 ### Scenario: Desactivado
 - **Given** `quota.claude_api: false`
