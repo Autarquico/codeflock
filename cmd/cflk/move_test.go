@@ -171,7 +171,7 @@ func newMoveNet(t *testing.T, steps []fakeharness.Step, names ...string) *moveNe
 	}
 	seq := new(int)
 	for _, name := range names {
-		mp := &movePeer{name: name, home: t.TempDir(), config: filepath.Join(t.TempDir(), "config.toml"), faults: &crashFaults{}, have: true}
+		mp := &movePeer{name: name, home: t.TempDir(), config: noPlanAPIs(t), faults: &crashFaults{}, have: true}
 		ss := sessions.New()
 		ss.ConfigDirs = map[string]string{claude.ID: mp.home}
 		mp.localJobs = newLocalJobs("/cflk", overrides{

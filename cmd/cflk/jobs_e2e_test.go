@@ -162,7 +162,7 @@ func requireWorkingTmux(t *testing.T, err error) {
 func peerWrappedBy(t *testing.T, name, exe string, agent func(script string) fakeAgent, steps ...fakeharness.Step) *localJobs {
 	t.Helper()
 	requireTmux(t)
-	over := overrides{name: name, share: t.TempDir(), installed: everyHarness, login: loggedIn}
+	over := overrides{name: name, share: t.TempDir(), installed: everyHarness, login: loggedIn, config: noPlanAPIs(t)}
 	if name == "" {
 		t.Setenv(stateDirVar, t.TempDir())
 	} else {

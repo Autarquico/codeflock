@@ -36,6 +36,10 @@ type Options struct {
 	Doctor func(ctx context.Context, fix bool) ([]doctor.Component, error)
 	// Jobs is the peer the job commands act on; nil answers CF_NOT_IMPLEMENTED.
 	Jobs Jobs
+	// Roster lists the peers without their quota (which may reach out to a
+	// provider): what `cflk doctor` checks them with. nil skips the checks of
+	// the peers; it never falls back to Jobs.Peers.
+	Roster func(ctx context.Context) ([]PeerView, error)
 	// ModelsStatus reads the status of the model providers; nil reads their
 	// public status pages.
 	ModelsStatus func(ctx context.Context) status.Report

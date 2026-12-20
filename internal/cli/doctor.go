@@ -72,10 +72,10 @@ func peerChecks(ctx context.Context, opts Options, machine []doctor.Component) [
 			Action: "instala claude o codex; un peer los busca con el PATH de tu shell de login",
 		})
 	}
-	if opts.Jobs == nil {
+	if opts.Roster == nil {
 		return out
 	}
-	peers, err := opts.Jobs.Peers(ctx)
+	peers, err := opts.Roster(ctx)
 	if err != nil {
 		return append(out, doctor.Component{
 			Name: "peers", Status: doctor.ComponentFail, Message: err.Error(),

@@ -93,6 +93,8 @@ type overrides struct {
 	stopper   runner.Stopper
 	// upgrade stands in for installing a release over this binary.
 	upgrade func(ctx context.Context, release string) (wire.Upgrade, error)
+	// plan stands in for what the quota asks of the plan APIs (see quota.go).
+	plan planSeams
 }
 
 func newLocalJobs(exe string, over ...overrides) *localJobs {

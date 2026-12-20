@@ -46,14 +46,50 @@ func writeRollout(t *testing.T, home, content string) {
 	}
 }
 
-// quotaPeer is a peer that has the harnesses named and whose Codex lives in codexHome.
+// noPlanAPIs is a config file that turns both plan APIs off: a test that does not
+// mean to ask them gives it to its peer, so that none reads a login or reaches out.
+func noPlanAPIs(t *testing.T) string {
+	t.Helper()
+	return planConfig(t, "[quota]\nclaude_api = false\ncodex_api = false\n")
+}
+
+func planConfig(t *testing.T, body string) string {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "config.toml")
+	if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
+// quotaPeer is a peer that has the harnesses named and whose Codex lives in
+// codexHome, with the plan APIs off.
 func quotaPeer(t *testing.T, codexHome string, have ...string) *localJobs {
 	t.Helper()
-	t.Setenv("HOME", t.TempDir())
+	return quotaPeerWith(t, codexHome, noPlanAPIs(t), planSeams{}, have...)
+}
+
+// quotaPeerWith is quotaPeer with the config file and the plan seams given. Its
+// environment holds no login (token, Claude and Codex homes) and its keychain is
+// empty, whatever the machine running the test has; a test that asks the plan APIs
+// must give a client (and the URLs) that stay on the machine.
+func quotaPeerWith(t *testing.T, codexHome, config string, plan planSeams, have ...string) *localJobs {
+	t.Helper()
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("CLAUDE_CODE_OAUTH_TOKEN", "")
+	t.Setenv("CLAUDE_CONFIG_DIR", filepath.Join(home, ".claude"))
+	t.Setenv("CODEX_HOME", codexHome)
+	if plan.getenv == nil {
+		plan.getenv = func(string) string { return "" }
+	}
+	if plan.keychain == nil {
+		plan.keychain = func(context.Context) ([]byte, error) { return nil, os.ErrNotExist }
+	}
 	ss := sessions.New()
 	ss.ConfigDirs = map[string]string{codex.ID: codexHome}
 	return newLocalJobs("/cflk", overrides{
-		name: "laptop", root: shortDir(t), share: t.TempDir(), sessions: ss,
+		name: "laptop", root: shortDir(t), share: t.TempDir(), sessions: ss, config: config, plan: plan,
 		installed: func(name string) bool { return slices.Contains(have, name) }, login: loggedIn,
 	})
 }
@@ -77,7 +113,7 @@ func quotaOf(t *testing.T, l *localJobs) map[string]wire.HarnessQuota {
 // Scenario: Claude.
 func TestAPeerWithOnlyClaudeHasAnUnsupportedQuota(t *testing.T) {
 	got := quotaOf(t, quotaPeer(t, t.TempDir(), "claude"))
-	if len(got) != 1 || got["claude"].Status != wire.QuotaUnsupported || got["claude"].Reason == "" || len(got["claude"].Windows) != 0 || got["claude"].Source != "harness" {
+	if len(got) != 1 || got["claude"].Status != wire.QuotaUnsupported || got["claude"].Reason == "" || len(got["claude"].Windows) != 0 || got["claude"].Source != "api" {
 		t.Errorf("quota = %+v", got)
 	}
 }

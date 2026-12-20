@@ -305,26 +305,55 @@ func hideMoved(jobs []cli.JobView, answered map[string]bool, alias map[string]st
 // reconcile in time.
 const localBusy = "not checked: busy, showing the last record"
 
+// Peers lists the peers with their quota.
 func (f *fleet) Peers(ctx context.Context) ([]cli.PeerView, error) {
-	res, err := f.discover(ctx)
+	views, reachable, err := f.roster(ctx)
 	if err != nil {
 		return nil, err
+	}
+	// This peer's quota may take seconds at the provider: it runs while the others
+	// answer, so the total is the slowest of the two, not their sum.
+	type localQuota struct {
+		q   wire.Quota
+		err error
+	}
+	local := make(chan localQuota, 1)
+	go func() {
+		q, err := f.local.quota(ctx)
+		local <- localQuota{q, err}
+	}()
+	f.addQuotas(ctx, views[1:], reachable)
+	if l := <-local; l.err != nil {
+		views[0].Quota = quotaUnknown(views[0].Harnesses, l.err)
+	} else {
+		views[0].Quota = cliQuota(l.q)
+	}
+	return views, nil
+}
+
+// Roster lists the peers and whether they answer, without asking anyone's
+// quota: what the doctor needs, and quota may reach out to the providers.
+func (f *fleet) Roster(ctx context.Context) ([]cli.PeerView, error) {
+	views, _, err := f.roster(ctx)
+	return views, err
+}
+
+// roster is this peer followed by the others, as a hello says it, and the
+// peers that can be asked more (an outdated one is asked nothing but hello).
+func (f *fleet) roster(ctx context.Context) ([]cli.PeerView, []discovery.Peer, error) {
+	res, err := f.discover(ctx)
+	if err != nil {
+		return nil, nil, err
 	}
 	self, err := f.selfName()
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	hello, err := peerService{f.local}.Hello(ctx)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	this := cli.PeerView{Name: self, This: true, Reachable: true, Version: remote.Version, Harnesses: hello.Harnesses, Jobs: hello.Jobs}
-	if q, err := f.local.quota(ctx); err != nil {
-		this.Quota = quotaUnknown(hello.Harnesses, err)
-	} else {
-		this.Quota = cliQuota(q)
-	}
-	views := []cli.PeerView{this}
+	views := []cli.PeerView{{Name: self, This: true, Reachable: true, Version: remote.Version, Harnesses: hello.Harnesses, Jobs: hello.Jobs}}
 	var reachable []discovery.Peer
 	for _, r := range f.ask(ctx, res.Peers, wire.Request{Op: wire.OpHello}, f.timeout) {
 		v := cli.PeerView{Name: r.peer.Name, Probe: "ssh " + r.peer.Host + " " + cmp.Or(r.peer.Cflk, discovery.DefaultCflk) + " peer"}
@@ -335,13 +364,12 @@ func (f *fleet) Peers(ctx context.Context) ([]cli.PeerView, error) {
 			if !wire.Compatible(h.Version, remote.Version) {
 				v.Outdated, v.Problem = true, remote.UpdateHint(r.peer.Name, h.Version)
 			} else {
-				reachable = append(reachable, r.peer) // an outdated peer is asked nothing but hello
+				reachable = append(reachable, r.peer)
 			}
 		}
 		views = append(views, v)
 	}
-	f.addQuotas(ctx, views[1:], reachable)
-	return views, nil
+	return views, reachable, nil
 }
 
 // addQuotas asks the peers that answered for their quota. One whose answer is

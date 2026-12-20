@@ -1381,6 +1381,7 @@ const (
 	QuotaUnknown       = "unknown"
 	QuotaUnsupported   = "unsupported"
 	QuotaSourceHarness = "harness"
+	QuotaSourceAPI     = "api"
 )
 
 // Bounds of a quota: a peer's figures and texts are printed, never interpreted.
@@ -1409,7 +1410,7 @@ func (h HarnessQuota) validate() error {
 	switch {
 	case !harnessPattern.MatchString(h.Harness):
 		return protocolf("quota: %q is not a harness name", h.Harness)
-	case h.Source != QuotaSourceHarness:
+	case h.Source != QuotaSourceHarness && h.Source != QuotaSourceAPI:
 		return protocolf("quota of %s: source %q", h.Harness, h.Source)
 	case len(h.Reason) > maxQuotaReason || !utf8.ValidString(h.Reason):
 		return protocolf("quota of %s: reason is not valid", h.Harness)

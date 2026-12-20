@@ -544,7 +544,8 @@ func TestAQuotaAnswerWithinTheBoundsIsTheOneQuotaAsksFor(t *testing.T) {
 	req := Request{Op: OpQuota}
 	r := quotaResponse(okQuota(),
 		HarnessQuota{Harness: "claude", Status: QuotaUnsupported, Reason: "Claude Code no escribe su cuota", Source: QuotaSourceHarness},
-		HarnessQuota{Harness: "other", Status: QuotaUnknown, Reason: "formato desconocido", Source: QuotaSourceHarness})
+		HarnessQuota{Harness: "other", Status: QuotaUnknown, Reason: "formato desconocido", Source: QuotaSourceHarness},
+		HarnessQuota{Harness: "claude-api", Status: QuotaUnknown, Reason: "sin red", Source: QuotaSourceAPI})
 	if err := r.Validate(); err != nil {
 		t.Fatal(err)
 	}
@@ -591,7 +592,7 @@ func TestAQuotaAnswerOutOfBoundsIsAProtocolError(t *testing.T) {
 		"a reason of 129 two-byte":     {{Harness: "codex", Status: QuotaUnknown, Reason: strings.Repeat("é", 129), Source: QuotaSourceHarness}},
 		"a reason that is not UTF-8":   {{Harness: "codex", Status: QuotaUnknown, Reason: "\xff", Source: QuotaSourceHarness}},
 		"an unknown status":            {with(func(h *HarnessQuota) { h.Status = "maybe" })},
-		"another source":               {with(func(h *HarnessQuota) { h.Source = "api" })},
+		"another source":               {with(func(h *HarnessQuota) { h.Source = "provider" })},
 		"a harness name with a space":  {with(func(h *HarnessQuota) { h.Harness = "co dex" })},
 	}
 	for name, hs := range bad {
