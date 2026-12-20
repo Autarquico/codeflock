@@ -4,7 +4,7 @@ Desde la 0.5 Code Flock es una red de peers iguales sobre Tailscale, ssh, tmux y
 
 ## Siguiente
 
-- **Cuota del plan de Claude Code** (los límites que muestra `/usage`), y lo mismo para Codex con el login de ChatGPT: #309. Primero un estudio: de dónde saca Claude Code ese dato y si cflk puede pedirlo sin mover el token. Hoy la cuota de Claude sale `unsupported` ([provider-openrouter-google-harness-quota](specs/provider-openrouter-google-harness-quota.md)).
+- **Cuota del plan de Claude Code** (los límites que muestra `/usage`): #309. Hoy sale `unsupported`; la de Codex con el login de ChatGPT ya sale de sus rollouts ([provider-openrouter-google-harness-quota](specs/provider-openrouter-google-harness-quota.md)).
 - **Sin probar a mano:** `cflk models` con admin key y un login caducado en un peer al que se llega por ssh.
 - **Restos menores** de la beta.2: `clean --force` de un Job de otro peer se niega y da el `ssh … cflk clean` del dueño; los `.start` huérfanos de antes del arreglo siguen en disco; los registros anteriores conservan el nombre del peer con mayúsculas.
 
@@ -16,7 +16,7 @@ Desde la 0.5 Code Flock es una red de peers iguales sobre Tailscale, ssh, tmux y
 
 ## v0.8.0 — publicada (2026-12-19)
 
-Lo que estaba repartido entre la 0.5 final, la 0.6, la 0.7 y la 0.8 salió junto en la `v0.8.0` (#272), con la fórmula de Homebrew `codeflock` (migra desde `codefabric`). La prueba en la flota, de la beta.1 a la beta.4, está en el [runbook](runbooks/release.md). La retirada del Controller y los fallos de la prueba de la 0.5 se cerraron en la 0.5.0-beta.3 y #242–#246.
+Lo que estaba repartido entre la 0.5 final, la 0.6, la 0.7 y la 0.8 salió junto en la `v0.8.0` (la rama de la release entró con la beta.1 en #272; la publicación, en #308 y #310), con la fórmula de Homebrew `codeflock` (migra desde `codefabric`). La prueba en la flota, de la beta.1 a la beta.4, está en el [runbook](runbooks/release.md). La retirada del Controller y los fallos de la prueba de la 0.5 se cerraron en la 0.5.0-beta.3 y #242–#246.
 
 **Mantener la flota**
 - Versiones en la red: los peers hablan solo dentro de la misma minor, y uno de otra sale `outdated` ([peer-versions](specs/peer-versions.md), #248 #253).
