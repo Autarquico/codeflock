@@ -1,12 +1,12 @@
 ---
 codename: codeflock
-title: "Cuota del plan de Claude Code y Codex"
+title: Cuota del plan de Claude Code y Codex
 type: task
 status: draft
 priority: P1
 size: M
 issue: 309
-prs: [312]
+prs: [312, 313]
 related_issues: [309]
 sub_issues: []
 depends_on: [provider-openrouter-google-harness-quota]
