@@ -310,3 +310,17 @@ func assertNoSentinel(t *testing.T, s string) {
 		t.Errorf("credential leaked in %q", s)
 	}
 }
+
+// An expiresAt of 0, or below, is a date long past, not a missing one.
+func TestClaudePlanZeroOrNegativeExpiryIsExpired(t *testing.T) {
+	for _, ms := range []int64{0, -1} {
+		r := newClaudeRig(t, 200, `{}`, later())
+		login := fmt.Sprintf(`{"claudeAiOauth":{"accessToken":%q,"expiresAt":%d}}`, claudeAccess, ms)
+		if err := os.WriteFile(r.creds, []byte(login), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if got := r.plan.Quota(context.Background()); got.Reason != ReasonExpired || r.hits.Load() != 0 {
+			t.Errorf("expiresAt %d: %+v, %d requests", ms, got, r.hits.Load())
+		}
+	}
+}

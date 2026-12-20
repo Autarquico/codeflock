@@ -636,6 +636,46 @@ func TestPlanQuota_CodexSinAPIConUn401LeeSusRollouts(t *testing.T) {
 	}
 }
 
+// A quota of the API that the wire would refuse (a window of 367 days) is no
+// quota: Codex keeps its rollouts.
+func TestPlanQuota_CodexConUnaCuotaQueElWireRechazaLeeSusRollouts(t *testing.T) {
+	body := strings.Replace(codexFixture(t), `"limit_window_seconds": 604800`, `"limit_window_seconds": 31708800`, 1)
+	if body == codexFixture(t) {
+		t.Fatal("fixture without the weekly window")
+	}
+	p, api := codexPeer(t, body)
+	writeRollout(t, p.codexHome, tokenCount("2026-01-02T10:00:00Z", 42))
+	got := p.quota(t, "codex")
+	if got.Status != wire.QuotaOK || got.Source != "harness" || got.Windows[0].UsedPercent != 42 || api.count("/codex") != 1 {
+		t.Errorf("codex = %+v, %d requests", got, api.count("/codex"))
+	}
+}
+
+// An answer of Codex that arrived within the budget is kept while Claude takes
+// all of it, every time.
+func TestPlanQuota_CodexQueContestaATiempoNoSePierdeMientrasClaudeAgotaElPlazo(t *testing.T) {
+	api := newPlanAPI(t, func(w http.ResponseWriter, r *http.Request, n int) {
+		if r.URL.Path == "/claude" {
+			hold(r, time.Hour)
+		}
+		fixtures(claudeFixture(t), codexFixture(t))(w, r, n)
+	})
+	plan := api.seams().withToken(fixed("tok"))
+	plan.budget = 200 * time.Millisecond
+	p := newAcceptPeer(t, planConfig(t, ""), plan, "claude", "codex")
+	writeCodexLogin(t, p.codexHome, "chatgpt")
+	writeRollout(t, p.codexHome, tokenCount("2026-01-02T10:00:00Z", 42))
+	for i := range 5 {
+		got := quotaOf(t, p.localJobs)
+		if c := got["claude"]; c.Reason != "sin respuesta a tiempo" {
+			t.Fatalf("round %d: claude = %+v", i, c)
+		}
+		if c := got["codex"]; c.Status != wire.QuotaOK || c.Source != "api" {
+			t.Fatalf("round %d: codex = %+v", i, c)
+		}
+	}
+}
+
 // --- Scenario: Codex sin nada ---------------------------------------------
 
 func TestPlanQuota_CodexSinNadaEsUnknownConElMotivoDeLosRollouts(t *testing.T) {

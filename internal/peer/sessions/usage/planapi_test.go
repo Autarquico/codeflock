@@ -207,8 +207,12 @@ func TestCacheInvalidEntriesAreMiss(t *testing.T) {
 		"bad state":      `{"key":"k","state":"meh","observed_at":"` + obs + `","stored_at":"` + stored + `"}`,
 		"ok no windows":  `{"key":"k","state":"ok","observed_at":"` + obs + `","stored_at":"` + stored + `"}`,
 		"unknown reason": `{"key":"k","state":"unknown","reason":"texto libre","observed_at":"` + obs + `","stored_at":"` + stored + `"}`,
-		"percent":        `{"key":"k","state":"ok","windows":[{"used_percent":101,"window_minutes":300}],"observed_at":"` + obs + `","stored_at":"` + stored + `"}`,
-		"minutes":        `{"key":"k","state":"ok","windows":[{"used_percent":1,"window_minutes":0}],"observed_at":"` + obs + `","stored_at":"` + stored + `"}`,
+		"percent":        `{"key":"k","state":"ok","windows":[{"used_percent":101,"window_minutes":300,"resets_at":"` + obs + `"}],"observed_at":"` + obs + `","stored_at":"` + stored + `"}`,
+		"minutes":        `{"key":"k","state":"ok","windows":[{"used_percent":1,"window_minutes":0,"resets_at":"` + obs + `"}],"observed_at":"` + obs + `","stored_at":"` + stored + `"}`,
+		"no percent":     `{"key":"k","state":"ok","windows":[{"window_minutes":300,"resets_at":"` + obs + `"}],"observed_at":"` + obs + `","stored_at":"` + stored + `"}`,
+		"null percent":   `{"key":"k","state":"ok","windows":[{"used_percent":null,"window_minutes":300,"resets_at":"` + obs + `"}],"observed_at":"` + obs + `","stored_at":"` + stored + `"}`,
+		"no minutes":     `{"key":"k","state":"ok","windows":[{"used_percent":1,"resets_at":"` + obs + `"}],"observed_at":"` + obs + `","stored_at":"` + stored + `"}`,
+		"no resets_at":   `{"key":"k","state":"ok","windows":[{"used_percent":1,"window_minutes":300}],"observed_at":"` + obs + `","stored_at":"` + stored + `"}`,
 		"no stored_at":   `{"key":"k","state":"unknown","reason":"sin red"}`,
 		"future":         `{"key":"k","state":"unknown","reason":"sin red","stored_at":"2027-01-01T00:00:00Z"}`,
 	}
@@ -283,5 +287,24 @@ func TestCacheDisabledAndBadHarness(t *testing.T) {
 	f.Put("claude", "k", okResult(*now))
 	if _, ok := f.Get("claude", "k"); ok {
 		t.Fatal("hit without dir")
+	}
+}
+
+// The client of the plan APIs speaks HTTP/1.1 even to a server that offers
+// HTTP/2: the HTTP/2 transport of Go logs every header under GODEBUG=http2debug.
+func TestPlanClientNeverSpeaksHTTP2(t *testing.T) {
+	proto := make(chan int, 1)
+	s := httptest.NewUnstartedServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) { proto <- r.ProtoMajor }))
+	s.EnableHTTP2 = true
+	s.StartTLS()
+	t.Cleanup(s.Close)
+	c := NewPlanClient()
+	c.Transport.(*http.Transport).TLSClientConfig = s.Client().Transport.(*http.Transport).TLSClientConfig.Clone() //nolint:forcetypeassert // set just above
+	f := &PlanFetcher{Client: c}
+	if _, reason := f.Fetch(context.Background(), s.URL, nil); reason != "" {
+		t.Fatalf("reason %q", reason)
+	}
+	if got := <-proto; got != 1 {
+		t.Errorf("HTTP/%d", got)
 	}
 }

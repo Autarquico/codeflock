@@ -50,13 +50,12 @@ const (
 	ReasonTimeout     Reason = "sin respuesta a tiempo"
 	ReasonFormat      Reason = "formato desconocido"
 	ReasonNoWindows   Reason = "sin ventanas abiertas"
-	ReasonDisabled    Reason = "desactivado en la configuración"
 	ReasonBadConfig   Reason = "configuración inválida"
 )
 
 var knownReasons = []Reason{
 	ReasonNoToken, ReasonExpired, ReasonDenied, ReasonRateLimited, ReasonStatus,
-	ReasonNetwork, ReasonTimeout, ReasonFormat, ReasonNoWindows, ReasonDisabled,
+	ReasonNetwork, ReasonTimeout, ReasonFormat, ReasonNoWindows,
 	ReasonBadConfig,
 }
 
@@ -92,10 +91,16 @@ func NewPlanFetcher(cacheDir string) *PlanFetcher {
 
 var errRedirect = errors.New("redirect not followed")
 
-// NewPlanClient is an http.Client that follows no redirection: the token goes
-// to the address in the code and nowhere else.
+// NewPlanClient is an http.Client that follows no redirection, so the token
+// goes to the address in the code and nowhere else, and speaks only HTTP/1.1:
+// the HTTP/2 transport of Go logs every header under GODEBUG=http2debug.
 func NewPlanClient() *http.Client {
+	t := http.DefaultTransport.(*http.Transport).Clone() //nolint:forcetypeassert // the default of net/http
+	t.ForceAttemptHTTP2 = false
+	t.Protocols = new(http.Protocols)
+	t.Protocols.SetHTTP1(true)
 	return &http.Client{
+		Transport:     t,
 		CheckRedirect: func(*http.Request, []*http.Request) error { return errRedirect },
 	}
 }
@@ -169,11 +174,13 @@ func PlanKey(fields ...string) string {
 	return hex.EncodeToString(h.Sum(nil)[:planKeyBytes])
 }
 
+// planWindowFile is a window of the cache; what a window cannot lack is a
+// pointer, so that a field missing from the file is not read as a zero.
 type planWindowFile struct {
-	UsedPercent   float64   `json:"used_percent"`
-	WindowMinutes int       `json:"window_minutes"`
-	ResetsAt      time.Time `json:"resets_at"`
-	Clamped       bool      `json:"clamped,omitempty"`
+	UsedPercent   *float64   `json:"used_percent"`
+	WindowMinutes *int       `json:"window_minutes"`
+	ResetsAt      *time.Time `json:"resets_at"`
+	Clamped       bool       `json:"clamped,omitempty"`
 }
 
 // planFile is the cache file: the key and the result, never the token or the
@@ -236,10 +243,11 @@ func (p planFile) result() (PlanResult, bool) {
 		return PlanResult{}, false
 	}
 	for _, w := range p.Windows {
-		if w.UsedPercent < 0 || w.UsedPercent > 100 || w.WindowMinutes < 1 {
+		if w.UsedPercent == nil || w.WindowMinutes == nil || w.ResetsAt == nil ||
+			*w.UsedPercent < 0 || *w.UsedPercent > 100 || *w.WindowMinutes < 1 {
 			return PlanResult{}, false
 		}
-		r.Windows = append(r.Windows, Window(w))
+		r.Windows = append(r.Windows, Window{UsedPercent: *w.UsedPercent, WindowMinutes: *w.WindowMinutes, ResetsAt: *w.ResetsAt, Clamped: w.Clamped})
 	}
 	return r, true
 }
@@ -256,7 +264,7 @@ func (f *PlanFetcher) Put(harness, key string, r PlanResult) {
 		ObservedAt: r.ObservedAt, StoredAt: f.now().UTC(),
 	}
 	for _, w := range r.Windows {
-		p.Windows = append(p.Windows, planWindowFile(w))
+		p.Windows = append(p.Windows, planWindowFile{UsedPercent: &w.UsedPercent, WindowMinutes: &w.WindowMinutes, ResetsAt: &w.ResetsAt, Clamped: w.Clamped})
 	}
 	raw, err := json.Marshal(p)
 	if err != nil || os.MkdirAll(f.CacheDir, 0o700) != nil {

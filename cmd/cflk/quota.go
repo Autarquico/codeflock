@@ -99,21 +99,28 @@ func (l *localJobs) quota(ctx context.Context) (wire.Quota, error) {
 		return wire.Quota{}, err
 	}
 	claudeSwitch, codexSwitch := l.planSwitches()
+	hasClaude, hasCodex := p.installed("claude"), p.installed("codex")
 	rollouts := wire.HarnessQuota{}
-	if p.installed("codex") {
+	if hasCodex {
 		rollouts = p.codexRollouts()
 	}
 	apiCtx, cancel := context.WithTimeout(ctx, cmp.Or(l.over.plan.budget, planBudget))
 	defer cancel()
 	fetcher := l.planFetcher(p)
-	claudeAnswer := l.askClaude(apiCtx, p, fetcher, claudeSwitch)
-	codexAnswer := l.askCodex(apiCtx, p, fetcher, codexSwitch)
+	var claudeAnswer func() wire.HarnessQuota
+	if hasClaude {
+		claudeAnswer = l.askClaude(apiCtx, p, fetcher, claudeSwitch)
+	}
+	codexAnswer := func() (wire.HarnessQuota, bool) { return wire.HarnessQuota{}, false }
+	if hasCodex {
+		codexAnswer = l.askCodex(apiCtx, p, fetcher, codexSwitch)
+	}
 
 	out := wire.Quota{Harnesses: []wire.HarnessQuota{}}
-	if p.installed("claude") {
+	if hasClaude {
 		out.Harnesses = append(out.Harnesses, claudeAnswer())
 	}
-	if p.installed("codex") {
+	if hasCodex {
 		if q, ok := codexAnswer(); ok {
 			rollouts = q
 		}
@@ -133,19 +140,34 @@ func (l *localJobs) planFetcher(p *peer) *usage.PlanFetcher {
 	return f
 }
 
-// askClaude starts the question to Anthropic (unless the peer has no Claude or
-// the config forbids it) and returns what waits for its answer until ctx ends.
+// awaitAnswer is the answer on got, unless ctx ends before it arrives. An answer
+// already there wins over a deadline already passed.
+func awaitAnswer[T any](ctx context.Context, got <-chan T) (T, bool) {
+	select {
+	case v := <-got:
+		return v, true
+	default:
+	}
+	select {
+	case v := <-got:
+		return v, true
+	case <-ctx.Done():
+		var none T
+		return none, false
+	}
+}
+
+// askClaude starts the question to Anthropic (unless the config forbids it) and
+// returns what waits for its answer until ctx ends.
 func (l *localJobs) askClaude(ctx context.Context, p *peer, f *usage.PlanFetcher, sw planSwitch) func() wire.HarnessQuota {
-	switch {
-	case !p.installed("claude"):
-		return nil
-	case sw == planOff:
+	switch sw {
+	case planOff:
 		return func() wire.HarnessQuota {
 			return quotaWithout("claude", wire.QuotaUnsupported, "desactivado en este peer")
 		}
-	case sw == planBad:
+	case planBad:
 		return func() wire.HarnessQuota {
-			return planQuota("claude", unknownPlan(usage.ReasonBadConfig), wire.QuotaUnknown)
+			return planQuota("claude", unknownPlan(usage.ReasonBadConfig))
 		}
 	}
 	seams := l.over.plan
@@ -157,12 +179,11 @@ func (l *localJobs) askClaude(ctx context.Context, p *peer, f *usage.PlanFetcher
 	got := make(chan usage.PlanResult, 1)
 	go func() { got <- reader.Quota(ctx) }()
 	return func() wire.HarnessQuota {
-		select {
-		case r := <-got:
-			return planQuota("claude", r, wire.QuotaUnknown)
-		case <-ctx.Done():
-			return planQuota("claude", unknownPlan(usage.ReasonTimeout), wire.QuotaUnknown)
+		r, ok := awaitAnswer(ctx, got)
+		if !ok {
+			r = unknownPlan(usage.ReasonTimeout)
 		}
+		return planQuota("claude", r)
 	}
 }
 
@@ -170,7 +191,7 @@ func (l *localJobs) askClaude(ctx context.Context, p *peer, f *usage.PlanFetcher
 // until ctx ends and says whether there is one to show instead of the rollouts.
 func (l *localJobs) askCodex(ctx context.Context, p *peer, f *usage.PlanFetcher, sw planSwitch) func() (wire.HarnessQuota, bool) {
 	dir, err := p.sessions.ConfigDir(codex.ID)
-	if !p.installed("codex") || sw != planOn || err != nil {
+	if sw != planOn || err != nil {
 		return func() (wire.HarnessQuota, bool) { return wire.HarnessQuota{}, false }
 	}
 	reader := usage.CodexPlan{Fetcher: f, URL: cmp.Or(l.over.plan.codexURL, usage.CodexPlanURL), ConfigDir: dir}
@@ -184,14 +205,12 @@ func (l *localJobs) askCodex(ctx context.Context, p *peer, f *usage.PlanFetcher,
 		got <- answer{res, asked}
 	}()
 	return func() (wire.HarnessQuota, bool) {
-		select {
-		case a := <-got:
-			if a.asked && a.res.State == usage.PlanOK {
-				return planQuota("codex", a.res, wire.QuotaUnknown), true
-			}
-		case <-ctx.Done():
+		a, ok := awaitAnswer(ctx, got)
+		if !ok || !a.asked || a.res.State != usage.PlanOK {
+			return wire.HarnessQuota{}, false
 		}
-		return wire.HarnessQuota{}, false
+		q := planQuota("codex", a.res)
+		return q, q.Status == wire.QuotaOK
 	}
 }
 
@@ -200,10 +219,10 @@ func unknownPlan(reason usage.Reason) usage.PlanResult {
 }
 
 // planQuota is what a plan API said as the wire carries it; a result that is
-// not ok is unknown, or the status given (unsupported, for a switch turned off).
-func planQuota(harness string, r usage.PlanResult, notOK string) wire.HarnessQuota {
+// not ok is unknown.
+func planQuota(harness string, r usage.PlanResult) wire.HarnessQuota {
 	if r.State != usage.PlanOK {
-		return quotaWithout(harness, notOK, string(r.Reason))
+		return quotaWithout(harness, wire.QuotaUnknown, string(r.Reason))
 	}
 	return wireQuota(harness, usage.Quota{Windows: r.Windows, ObservedAt: r.ObservedAt}, wire.QuotaSourceAPI)
 }

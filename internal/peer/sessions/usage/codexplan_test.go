@@ -211,3 +211,27 @@ func TestCodexPlanCacheAnswersWithoutAsking(t *testing.T) {
 		t.Errorf("calls %d, %+v", calls, second)
 	}
 }
+
+// The account the request names is part of the cache key: the same token for
+// another account asks again.
+func TestCodexPlanCacheKeysByAccount(t *testing.T) {
+	calls := 0
+	url := serve(t, func(w http.ResponseWriter, _ *http.Request) {
+		calls++
+		_, _ = w.Write([]byte(codexFixture(t)))
+	})
+	f, _ := fetcher(t)
+	home := t.TempDir()
+	c := CodexPlan{Fetcher: f, URL: url, ConfigDir: home}
+	for _, account := range []string{"a", "b"} {
+		if err := os.WriteFile(filepath.Join(home, "auth.json"), []byte(chatgptAuth(account)), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if _, asked := c.Quota(context.Background()); !asked {
+			t.Fatal("not asked")
+		}
+	}
+	if calls != 2 {
+		t.Errorf("%d requests for two accounts", calls)
+	}
+}

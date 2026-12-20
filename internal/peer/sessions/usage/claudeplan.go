@@ -128,15 +128,15 @@ func parseClaudeLogin(origin string, raw []byte) (claudeCredential, Reason) {
 	var doc struct {
 		OAuth *struct {
 			AccessToken string `json:"accessToken"`
-			ExpiresAt   int64  `json:"expiresAt"`
+			ExpiresAt   *int64 `json:"expiresAt"`
 		} `json:"claudeAiOauth"`
 	}
 	if json.Unmarshal(raw, &doc) != nil || doc.OAuth == nil || strings.TrimSpace(doc.OAuth.AccessToken) == "" {
 		return claudeCredential{}, ReasonNoToken
 	}
 	cred := claudeCredential{origin: origin, token: strings.TrimSpace(doc.OAuth.AccessToken)}
-	if doc.OAuth.ExpiresAt > 0 {
-		cred.expiresAt = time.UnixMilli(doc.OAuth.ExpiresAt)
+	if doc.OAuth.ExpiresAt != nil {
+		cred.expiresAt = time.UnixMilli(*doc.OAuth.ExpiresAt)
 	}
 	return cred, ""
 }

@@ -55,7 +55,7 @@ func (c CodexPlan) Quota(ctx context.Context) (res PlanResult, asked bool) {
 	if !ok {
 		return PlanResult{}, false
 	}
-	key := PlanKey(c.URL, c.ConfigDir, a.Tokens.AccessToken)
+	key := PlanKey(c.URL, c.ConfigDir, a.Tokens.AccessToken, a.Tokens.AccountID)
 	if r, hit := c.Fetcher.Get(codexHarness, key); hit {
 		return r, true
 	}
