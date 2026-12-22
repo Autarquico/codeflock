@@ -6,14 +6,14 @@ status: draft
 priority: P1
 size: M
 issue: 309
-prs: [312, 313]
+prs: [312, 313, 316]
 related_issues: [309]
 sub_issues: []
 depends_on: [provider-openrouter-google-harness-quota]
 supersedes: []
 related_specs: [provider-openrouter-google-harness-quota, models-tui, p2p-peers]
 created: 2026-12-20
-updated: 2026-12-20
+updated: 2026-12-22
 ---
 
 # Cuota del plan de Claude Code y Codex
