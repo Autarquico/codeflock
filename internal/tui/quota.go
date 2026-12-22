@@ -119,17 +119,29 @@ func (e quotaEntry) style(th Theme) lipgloss.Style {
 	return th.Faint
 }
 
-// headerEntry is a quota in the header: in full, and shortened for a narrow
-// terminal.
-type headerEntry struct{ full, short string }
+// headerEntry is a quota in the header: in full, and what its short form is made
+// of for a narrow terminal.
+type headerEntry struct {
+	full, name, figure string
+	style              lipgloss.Style
+}
+
+// short is the name and the figure within width: the name is cut to leave the
+// figure whole, and goes when there is no room for it.
+func (e headerEntry) short(width int) string {
+	text := e.figure
+	if room := width - ansi.StringWidth(" "+e.figure); room > 0 {
+		text = ansi.Truncate(e.name, room, "…") + " " + text
+	}
+	return e.style.Render(text)
+}
 
 // headerQuota is what the header says of the quota when there is no panel. The
 // reading of a failed refresh is never shown as current.
 func (m *Model) headerQuota() []headerEntry {
 	th := m.theme
 	if m.quotaErr != nil {
-		q := th.Faint.Render("quota ?")
-		return []headerEntry{{q, q}}
+		return []headerEntry{{th.Faint.Render("quota ?"), "quota", "?", th.Faint}}
 	}
 	var out []headerEntry
 	for _, e := range m.quotaEntries() {
@@ -138,7 +150,7 @@ func (m *Model) headerQuota() []headerEntry {
 			full += " " + e.age.Text
 		}
 		style := e.style(th)
-		out = append(out, headerEntry{style.Render(full), style.Render(e.peer + " " + e.figure)})
+		out = append(out, headerEntry{style.Render(full), e.peer, e.figure, style})
 	}
 	return out
 }
@@ -153,7 +165,7 @@ func fitQuota(counts string, entries []headerEntry, width int) string {
 	first := entries[0]
 	text := first.full
 	if ansi.StringWidth(counts+gap+text) > width {
-		text = first.short
+		text = first.short(width - len(gap))
 	}
 	if room := width - ansi.StringWidth(gap+text); ansi.StringWidth(counts) > room {
 		counts = ansi.Truncate(counts, max(room, 0), "…")
@@ -196,37 +208,57 @@ func (m *Model) quotaPanel(body int) []string {
 type quotaColumns struct {
 	name, label, windows, bar int
 	reset                     bool // some window shown says `reiniciada`
+	compact                   bool // no `hace` in the age, no space before a bar
+	more                      int  // the column of the `+N` of dropped windows
 }
 
 // cell is the width of one window: label, bar and percent.
 func (c quotaColumns) cell(bar int) int {
 	figure := bar + 1 + percentWidth
-	if c.reset {
-		figure = max(figure, len(resetText))
+	if !c.compact {
+		figure++ // the space after the label
 	}
-	return c.label + 1 + figure
+	if c.reset {
+		figure = max(figure, 1+len(resetText))
+	}
+	return c.label + figure
 }
 
-// quotaColumnsFor makes the bars fit the width: first the peer names are cut,
-// then the bars shrink, and a terminal that still cannot hold every window
-// drops the least full ones.
+// age is the age of an observation as the panel writes it.
+func (c quotaColumns) age(a cli.ObservationAge) string {
+	if c.compact {
+		return strings.Replace(a.Text, "hace ", "", 1)
+	}
+	return a.Text
+}
+
+// quotaColumnsFor makes the bars fit the width: the age and the labels are
+// compacted, then the least full windows are dropped and counted, the peer names
+// are cut and the bars shrink.
 func quotaColumnsFor(entries []quotaEntry, width int) quotaColumns {
 	var c quotaColumns
-	age := 0
 	for _, e := range entries {
 		c.name = max(c.name, ansi.StringWidth(e.peer))
 		c.windows = max(c.windows, len(e.windows))
-		age = max(age, ansi.StringWidth(e.age.Text))
 		for _, w := range e.windows {
 			c.label = max(c.label, len(w.Label))
 			c.reset = c.reset || w.Reset
 		}
 	}
 	const minName = 4
-	fixed := 4*len(gap) + harnessWidth + age // indent and the gaps around the columns
-	need := func(bar int) int { return fixed + c.windows*c.cell(bar) + max(c.windows-1, 0)*len(gap) }
+	most := c.windows
+	need := func(bar int) int {
+		age := 0
+		for _, e := range entries {
+			age = max(age, ansi.StringWidth(c.age(e.age)))
+		}
+		fixed := 4*len(gap) + harnessWidth + age // indent and the gaps around the columns
+		return fixed + c.windows*c.cell(bar) + max(c.windows-1, 0)*len(gap) + c.more
+	}
+	c.compact = minName+need(minBar) > width
 	for c.windows > 1 && minName+need(minBar) > width {
 		c.windows--
+		c.more = len(gap) + len(fmt.Sprintf("+%d", most-c.windows))
 	}
 	c.name = min(c.name, width/4, max(minName, width-need(minBar)))
 	for c.bar = maxBar; c.bar > minBar && c.name+need(c.bar) > width; {
@@ -252,10 +284,13 @@ func (m *Model) quotaRow(e quotaEntry, c quotaColumns) string {
 		var cell string
 		if i < len(e.windows) {
 			w := e.windows[i]
-			label := pad(w.Label, c.label) + " "
+			label := pad(w.Label, c.label)
 			if w.Reset {
-				cell = th.Faint.Render(label + resetText)
+				cell = th.Faint.Render(label + " " + resetText)
 			} else {
+				if !c.compact {
+					label += " "
+				}
 				cell = style.Render(fmt.Sprintf("%s%s %*s", label, bar(w.Used, c.bar), percentWidth, w.Percent+"%"))
 			}
 		}
@@ -265,7 +300,15 @@ func (m *Model) quotaRow(e quotaEntry, c quotaColumns) string {
 	if e.rank == rankWarning {
 		age = style
 	}
-	return row + strings.Join(cells, gap) + gap + age.Render(e.age.Text)
+	row += strings.Join(cells, gap)
+	if c.more > 0 {
+		var more string
+		if n := len(e.windows) - c.windows; n > 0 {
+			more = gap + th.Faint.Render(fmt.Sprintf("+%d", n))
+		}
+		row += pad(more, c.more)
+	}
+	return row + gap + age.Render(c.age(e.age))
 }
 
 // bar is used percent of width cells, rounded down like the figure next to it.

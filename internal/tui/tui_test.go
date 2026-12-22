@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -910,8 +911,8 @@ func TestDetail_ThreeModelsCollapseToTheTotalAndKeepTheScreen(t *testing.T) {
 		if strings.Contains(got, "claude-opus") {
 			t.Errorf("40x%d: per-model rows must collapse:\n%s", h, got)
 		}
-		if h == 13 && !strings.Contains(got, "tokens:") {
-			t.Errorf("40x13: the total row fits and must stay:\n%s", got)
+		if !strings.Contains(got, "tokens:") {
+			t.Errorf("40x%d: the total row must stay:\n%s", h, got)
 		}
 	}
 }
@@ -1044,6 +1045,54 @@ func TestPanel_NarrowTerminalHasTheQuotaInTheHeader(t *testing.T) {
 	assertFits(t, m, 40, 12)
 }
 
+func TestPanel_ALongPeerNameNeverPushesTheFigureOffTheHeader(t *testing.T) {
+	f := fleet()
+	name := strings.Repeat("p", 64)
+	f.peers = []cli.PeerView{peerQuota(name, codexAt(85, time.Minute, time.Hour))}
+	m := opened(t, f, 40, 12)
+	if got := headerOf(m); !strings.Contains(got, "pp… 85%") {
+		t.Errorf("header = %q", got)
+	}
+	if raw := m.View().Content; !strings.Contains(raw, m.theme.Warning.Render(strings.Repeat("p", 33)+"… 85%")) {
+		t.Errorf("not a warning: %q", raw)
+	}
+	assertFits(t, m, 40, 12)
+	m.Update(tea.WindowSizeMsg{Width: 6, Height: 12})
+	if got := headerOf(m); !strings.Contains(got, "85%") {
+		t.Errorf("6 cols: the figure wins: %q", got)
+	}
+	assertFits(t, m, 6, 12)
+}
+
+func TestPanel_AtMinimumWidthCompactsBeforeDroppingAndCountsTheDropped(t *testing.T) {
+	two := []cli.QuotaWindow{windowAt(40, fiveHours, time.Hour), windowAt(10, week, -time.Hour)}
+	for _, tc := range []struct {
+		windows []cli.QuotaWindow
+		want    []string
+		dropped bool
+	}{
+		{two, []string{"5h█", "40%", "7d reiniciada", "vieja 47 h"}, false},
+		{append(slices.Clone(two), windowAt(20, 60, time.Hour)), []string{"5h█", "40%", "1h█", "20%", "+1", "vieja 47 h"}, true},
+	} {
+		f := fleet()
+		f.peers = []cli.PeerView{peerQuota("mac", harnessAt("claude", 47*time.Hour, tc.windows...))}
+		m := opened(t, f, panelMinWidth, 24)
+		rows := rowsWith(screenOf(m), "mac  claude")
+		if len(rows) != 1 {
+			t.Fatalf("rows = %q\n%s", rows, screenOf(m))
+		}
+		for _, want := range tc.want {
+			if !strings.Contains(rows[0], want) {
+				t.Errorf("row %q lacks %q", rows[0], want)
+			}
+		}
+		if strings.Contains(rows[0], "+") != tc.dropped {
+			t.Errorf("marker in %q, want %v", rows[0], tc.dropped)
+		}
+		assertFits(t, m, panelMinWidth, 24)
+	}
+}
+
 func TestPanel_NeedsSixtyColumnsAndSixteenRows(t *testing.T) {
 	for _, tc := range []struct {
 		w, h  int
@@ -1091,13 +1140,11 @@ func TestRender_EverySizeFitsAndNeverPanics(t *testing.T) {
 	}
 }
 
-// jobUsage opens the fleet with models as the usage of the selected Job and no
-// screen under it.
+// jobUsage opens the fleet with models as the usage of the selected Job.
 func jobUsage(t *testing.T, w, h int, models ...cli.ModelUsage) *Model {
 	t.Helper()
 	f := fleet()
 	f.usage["j-01"] = cli.JobUsage{Status: cli.UsageOK, Models: models}
-	f.screens = nil
 	return opened(t, f, w, h)
 }
 
@@ -1148,6 +1195,11 @@ func TestUsoDelJobEnTabla(t *testing.T) {
 	got = screenOf(m)
 	if !strings.Contains(got, "tokens:  total  input 7000  output 3000") || strings.Contains(got, "opus") || strings.Contains(got, "haiku") {
 		t.Errorf("40x12 wants the total only:\n%s", got)
+	}
+	for _, want := range []string{"Do you want to run the tests?", "1. Yes", "2. No"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("40x12: the screen lost %q:\n%s", want, got)
+		}
 	}
 	assertFits(t, m, 40, 12)
 }

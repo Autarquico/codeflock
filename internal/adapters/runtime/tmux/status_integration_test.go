@@ -92,18 +92,29 @@ func statusScreen(t *testing.T, r *Runtime, target string) func() string {
 	}
 }
 
-func statusShows(t *testing.T, screen func() string, want string) {
+// statusStartUp is what a client may take to attach and draw its first state.
+const statusStartUp = 15 * time.Second
+
+// statusStateChange is what the spec promises for a change of state to show,
+// plus what polling the screen adds to it.
+const statusStateChange = 10*time.Second + 500*time.Millisecond
+
+// statusShows waits until the screen has the line want, at most within from since.
+func statusShows(t *testing.T, screen func() string, want string, since time.Time, within time.Duration) {
 	t.Helper()
-	var got string
-	for deadline := time.Now().Add(15 * time.Second); time.Now().Before(deadline); time.Sleep(100 * time.Millisecond) {
-		got = screen()
+	for {
+		got := screen()
+		late := time.Since(since) > within
 		for _, line := range strings.Split(got, "\n") {
-			if strings.TrimRight(line, " ") == want {
+			if !late && strings.TrimRight(line, " ") == want {
 				return
 			}
 		}
+		if late {
+			t.Fatalf("no line %q on the screen within %v:\n%s", want, within, got)
+		}
+		time.Sleep(100 * time.Millisecond)
 	}
-	t.Fatalf("no line %q on the screen:\n%s", want, got)
 }
 
 func TestStatusLine_IsTheSecondLineOfThatSessionOnly(t *testing.T) {
@@ -176,15 +187,17 @@ func TestStatusLine_StateMovesOnAnAttachedClient(t *testing.T) {
 	screen := statusScreen(t, r, statusTarget(t, r, h))
 	const text = "cflk job-abcdefghij · omarch02 <- mac-mini · claude · "
 
-	statusShows(t, screen, text+"running")
+	statusShows(t, screen, text+"running", time.Now(), statusStartUp)
+	changed := time.Now()
 	if err := os.WriteFile(marker, nil, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	statusShows(t, screen, text+"waiting")
+	statusShows(t, screen, text+"waiting", changed, statusStateChange)
+	changed = time.Now()
 	if err := os.Remove(marker); err != nil {
 		t.Fatal(err)
 	}
-	statusShows(t, screen, text+"running")
+	statusShows(t, screen, text+"running", changed, statusStateChange)
 }
 
 func TestStatusLine_NothingOfTheJobRuns(t *testing.T) {
@@ -210,37 +223,46 @@ func TestStatusLine_NothingOfTheJobRuns(t *testing.T) {
 	if got := statusTmux(t, r, "display-message", "-p", "-t", target, "#{E:status-format[1]}"); got != expanded {
 		t.Errorf("expanded = %q, want %q", got, expanded)
 	}
-	statusShows(t, statusScreen(t, r, target), want)
+	statusShows(t, statusScreen(t, r, target), want, time.Now(), statusStartUp)
 	if entries, err := os.ReadDir(dir); err != nil || len(entries) != 0 {
 		t.Errorf("something ran: %v, %v", entries, err)
 	}
 }
 
 func TestStatusLine_AFailureLeavesTheSessionAsItWas(t *testing.T) {
-	r := statusRuntime(t)
-	h := statusSession(t, r, "run_status")
-	target := statusTarget(t, r, h)
-	tmuxPath, err := exec.LookPath(r.binary)
-	if err != nil {
-		t.Fatal(err)
-	}
-	// A tmux that refuses the last step, with the others done.
-	fake := filepath.Join(t.TempDir(), "tmux")
-	script := "#!/bin/sh\ncase \"$*\" in *' status 2') exit 1 ;; esac\nexec " + shellQuote(tmuxPath) + " \"$@\"\n"
-	if err := os.WriteFile(fake, []byte(script), 0o700); err != nil { //nolint:gosec // a script of the test
-		t.Fatal(err)
-	}
-	r.binary = fake
-	err = r.SetStatusLine(t.Context(), h, StatusLine{Job: "job-abcdefghij"})
-	r.binary = tmuxPath
+	// Each step, as the argument of the set-option a tmux refuses.
+	for _, step := range []struct{ option, refused string }{
+		{"status-format[0]", "status-format[0] "},
+		{"status-format[1]", "status-format[1] "},
+		{"status-interval", "status-interval "},
+		{"status", "status 2"},
+	} {
+		t.Run(step.option, func(t *testing.T) {
+			r := statusRuntime(t)
+			h := statusSession(t, r, "run_status")
+			target := statusTarget(t, r, h)
+			tmuxPath, err := exec.LookPath(r.binary)
+			if err != nil {
+				t.Fatal(err)
+			}
+			fake := filepath.Join(t.TempDir(), "tmux")
+			script := "#!/bin/sh\ncase \"$*\" in *' set-option -t '*' '" + shellQuote(step.refused) + "*) exit 1 ;; esac\nexec " + shellQuote(tmuxPath) + " \"$@\"\n"
+			if err := os.WriteFile(fake, []byte(script), 0o700); err != nil { //nolint:gosec // a script of the test
+				t.Fatal(err)
+			}
+			r.binary = fake
+			err = r.SetStatusLine(t.Context(), h, StatusLine{Job: "job-abcdefghij"})
+			r.binary = tmuxPath
 
-	if err == nil {
-		t.Fatal("no error")
-	}
-	if got := statusOwn(t, r, target); got != "" {
-		t.Errorf("the session keeps options of its own:\n%s", got)
-	}
-	if got := statusTmux(t, r, "display-message", "-p", "-t", target, "#{status-format[0]}"); got == "" {
-		t.Error("the first line is empty")
+			if err == nil || !strings.Contains(err.Error(), "setting "+step.option+" of ") {
+				t.Fatalf("err = %v, not the one of %s", err, step.option)
+			}
+			if got := statusOwn(t, r, target); got != "" {
+				t.Errorf("the session keeps options of its own:\n%s", got)
+			}
+			if got := statusTmux(t, r, "display-message", "-p", "-t", target, "#{status-format[0]}"); got == "" {
+				t.Error("the first line is empty")
+			}
+		})
 	}
 }

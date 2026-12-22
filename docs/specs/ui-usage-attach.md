@@ -43,6 +43,7 @@ Esta spec recoge también las mejoras pequeñas que quedaron de #313: los minors
   - **Tamaño.** El panel sale solo con al menos 60 columnas y 16 filas, y solo después de reservar 3 filas a la lista y 6 al detalle. Ocupa como mucho un cuarto del cuerpo, con un mínimo de 2 filas.
   - **Sin panel.** La cabecera vuelve a la línea de hoy, que conserva la cuota más llena con su aviso, ahora de cualquier harness.
   - **Ancho.** Los motivos largos y los nombres de peer se cortan con `…` para que las barras quepan.
+  - **Estrecho.** La edad pierde `hace` y la barra se pega a su etiqueta; si aún no caben, sobran las ventanas menos llenas y la fila dice `+N`. En la cabecera se corta el nombre del peer, nunca la cifra.
   - **Si falla el refresco.** Se ve `quota ?`, y nunca la lectura anterior como actual.
   - **Problemas en el detalle.** Hablan del harness del Job seleccionado.
 - **Uso del Job.** El del Job seleccionado pasa a una tabla: una fila por modelo, más el total, con las columnas input, output, cache read y cache write.

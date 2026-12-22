@@ -3,12 +3,14 @@
 package main
 
 import (
+	"context"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/Autarquico/codeflock/internal/adapters/runtime/tmux"
 	"github.com/Autarquico/codeflock/internal/cli"
@@ -72,23 +74,65 @@ func TestAttachCommand_GivesTheSessionTheStatusLineOfTheJob(t *testing.T) {
 	}
 }
 
-func TestAttachCommand_GoesOnWithoutTheStatusLine(t *testing.T) {
+// attachedScreen runs argv in a terminal of another tmux server and returns the
+// reader of the lines of its screen.
+func attachedScreen(t *testing.T, argv []string) func() []string {
+	t.Helper()
+	socket := tmux.SocketName(t.TempDir())
+	outer, err := tmux.New(tmux.Options{Socket: socket})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = outer.KillServer(context.WithoutCancel(t.Context())) })
+	run := func(args ...string) string {
+		out, err := exec.CommandContext(t.Context(), "tmux", append([]string{"-L", socket, "-f", "/dev/null"}, args...)...).CombinedOutput() //nolint:gosec // the tmux of the test
+		if err != nil {
+			t.Fatalf("tmux %v: %v (%s)", args, err, out)
+		}
+		return strings.TrimSuffix(string(out), "\n")
+	}
+	run(append([]string{"new-session", "-d", "-s", "screen", "-x", "250", "-y", "10"}, argv...)...)
+	return func() []string { return strings.Split(run("capture-pane", "-p", "-t", "=screen:"), "\n") }
+}
+
+func TestAttach_EntersWithOnlyTheFirstBarWhenTheStatusLineFails(t *testing.T) {
 	l, p, j := movedHere(t)
 	tmuxPath, err := exec.LookPath("tmux")
 	if err != nil {
 		t.Fatal(err)
 	}
-	// A tmux that refuses to show the second line. It has to be called tmux.
+	// A tmux that refuses to set options of a session. It has to be called tmux.
 	refusing := filepath.Join(t.TempDir(), "tmux")
-	script := "#!/bin/sh\ncase \"$*\" in *' status 2') exit 1 ;; esac\nexec '" + tmuxPath + "' \"$@\"\n"
+	script := "#!/bin/sh\ncase \"$*\" in *' set-option -t '*) exit 1 ;; esac\nexec '" + tmuxPath + "' \"$@\"\n"
 	if err := os.WriteFile(refusing, []byte(script), 0o700); err != nil { //nolint:gosec // a script of the test
 		t.Fatal(err)
 	}
 	if p.tmux, err = tmux.New(tmux.Options{Socket: tmux.SocketName(p.root), Binary: refusing}); err != nil {
 		t.Fatal(err)
 	}
+	_, attach, err := l.attachCommand(t.Context(), j.ID, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if attach.Path != refusing {
+		t.Fatalf("the client is %s, not the tmux that refuses", attach.Path)
+	}
 
-	// sessionOption fails the test if attachCommand returns an error.
+	screen := attachedScreen(t, windowArgv(attach))
+	// The first bar is the last line of the screen: a second one would be below it.
+	var lines []string
+	for deadline := time.Now().Add(15 * time.Second); ; time.Sleep(100 * time.Millisecond) {
+		lines = screen()
+		if strings.HasPrefix(lines[len(lines)-1], "[cflk") {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("the client did not enter:\n%s", strings.Join(lines, "\n"))
+		}
+	}
+	if got := strings.Join(lines, "\n"); strings.Contains(got, "cflk "+j.ID) {
+		t.Errorf("there is a second line:\n%s", got)
+	}
 	if got := sessionOption(t, l, j.ID, "status"); got != "" {
 		t.Errorf("status = %q, so the line did not fail", got)
 	}

@@ -170,7 +170,9 @@ func (s *Store) RemoveOrphanStarts() (int, error) {
 		if gone {
 			removed++
 		}
-		errs = append(errs, err)
+		if err != nil {
+			errs = append(errs, err)
+		}
 	}
 	return removed, errors.Join(errs...)
 }

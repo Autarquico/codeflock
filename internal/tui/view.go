@@ -36,6 +36,12 @@ func (m *Model) render() string {
 		listMax = min(max(body/2, 1), body-detailReserve)
 	}
 	listH := min(len(listRows), listMax)
+	// The total of the usage keeps its row under the title and over the screen:
+	// the list gives way to it.
+	if m.usage != nil || m.usageErr != nil {
+		need := usageHeadRows + min(minScreenRows, len(m.screenRows()))
+		listH = max(min(listH, body-need), 1)
+	}
 	detailH := max(body-listH, 1)
 	head, screen := m.detail(detailH)
 
@@ -153,6 +159,18 @@ func (m *Model) stateStyle(state string) lipgloss.Style {
 // enough for a question and its options.
 const minScreenRows = 3
 
+// usageHeadRows are the title and the total of the usage.
+const usageHeadRows = 2
+
+// screenRows are the lines of the screen of the selected Job.
+func (m *Model) screenRows() []string {
+	var rows []string
+	for l := range strings.SplitSeq(strings.TrimRight(cleanScreen(m.screen), "\n"), "\n") {
+		rows = append(rows, m.theme.Text.Render(l))
+	}
+	return rows
+}
+
 // detail is the detail of the selected Job in two parts: the head (title,
 // problems, tokens, why a quota is `?`), which gives way to leave the screen
 // minScreenRows, and the screen, of which only the last rows that fit are shown.
@@ -170,9 +188,7 @@ func (m *Model) detail(height int) (head, screen []string) {
 	if m.screenErr != nil {
 		head = append(head, th.Danger.Render("no screen: "+clean(m.screenErr.Error())))
 	}
-	for l := range strings.SplitSeq(strings.TrimRight(cleanScreen(m.screen), "\n"), "\n") {
-		screen = append(screen, th.Text.Render(l))
-	}
+	screen = m.screenRows()
 	budget := height - min(minScreenRows, len(screen))
 	rest := m.quotaProblems(j)
 	full := append(slices.Clone(head), append(m.usageRows(false), rest...)...)
