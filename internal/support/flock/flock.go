@@ -27,6 +27,27 @@ func Lock(path string) (release func(), err error) {
 	}
 }
 
+// TryLock is Lock without waiting and without creating the file. ok is false,
+// with no error, when someone else holds the lock or the path names no file.
+func TryLock(path string) (release func(), ok bool, err error) {
+	f, err := os.OpenFile(path, os.O_RDWR, 0) //nolint:gosec // the caller names its own lock file
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, false, nil
+	}
+	if err != nil {
+		return nil, false, fmt.Errorf("flock: opening %s: %w", path, err)
+	}
+	err = flockFile(f, unix.LOCK_EX|unix.LOCK_NB)
+	if err == nil && stillAt(f, path) {
+		return func() { _ = f.Close() }, true, nil
+	}
+	_ = f.Close()
+	if err != nil && !errors.Is(err, unix.EWOULDBLOCK) {
+		return nil, false, fmt.Errorf("flock: locking %s: %w", path, err)
+	}
+	return nil, false, nil
+}
+
 // lockOnce is the lock of the file now at path, or nil if the path changed
 // while it waited.
 func lockOnce(path string) (*os.File, error) {
@@ -34,13 +55,7 @@ func lockOnce(path string) (*os.File, error) {
 	if err != nil {
 		return nil, fmt.Errorf("flock: opening %s: %w", path, err)
 	}
-	for {
-		err = unix.Flock(int(f.Fd()), unix.LOCK_EX) //nolint:gosec // a descriptor fits an int
-		if !errors.Is(err, unix.EINTR) {
-			break
-		}
-	}
-	if err != nil {
+	if err := flockFile(f, unix.LOCK_EX); err != nil {
 		_ = f.Close()
 		return nil, fmt.Errorf("flock: locking %s: %w", path, err)
 	}
@@ -49,6 +64,16 @@ func lockOnce(path string) (*os.File, error) {
 	}
 	_ = f.Close()
 	return nil, nil
+}
+
+// flockFile is flock(2), retried when a signal interrupts it.
+func flockFile(f *os.File, how int) error {
+	for {
+		err := unix.Flock(int(f.Fd()), how) //nolint:gosec // a descriptor fits an int
+		if !errors.Is(err, unix.EINTR) {
+			return err
+		}
+	}
 }
 
 func stillAt(f *os.File, path string) bool {

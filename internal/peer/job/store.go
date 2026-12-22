@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strings"
 
 	"github.com/Autarquico/codeflock/internal/support/atomicfile"
 	"github.com/Autarquico/codeflock/internal/support/flock"
@@ -76,6 +77,11 @@ func (s *Store) TransferDir(id, transfer string) string {
 
 func (s *Store) jobFile(id string) string  { return filepath.Join(s.Dir(id), "job.json") }
 func (s *Store) lockFile(id string) string { return filepath.Join(s.Dir(id), "lock") }
+func (s *Store) startFile(id string) string {
+	return filepath.Join(s.root, "jobs", id+startSuffix)
+}
+
+const startSuffix = ".start"
 
 // Create gives j a fresh id and its branch cflk/<id>, creates its directory
 // exclusively (a collision draws another id) and writes job.json.
@@ -131,15 +137,62 @@ func (s *Store) LockStart(id string) (release func(), err error) {
 	if err := os.MkdirAll(filepath.Join(s.root, "jobs"), 0o700); err != nil {
 		return nil, fmt.Errorf("job: creating state root: %w", err)
 	}
-	return flock.Lock(filepath.Join(s.root, "jobs", id+".start"))
+	return flock.Lock(s.startFile(id))
 }
 
 // RemoveStart deletes the lock file of id. The caller holds the lock and the Job
 // is gone for good: a lock file left behind is an orphan nobody ever unlinks.
 func (s *Store) RemoveStart(id string) {
 	if ValidID(id) {
-		_ = os.Remove(filepath.Join(s.root, "jobs", id+".start"))
+		_ = os.Remove(s.startFile(id))
 	}
+}
+
+// RemoveOrphanStarts deletes the start locks that have neither a Job nor
+// someone holding them, and says how many it deleted. One that fails does not
+// keep the others from going.
+func (s *Store) RemoveOrphanStarts() (int, error) {
+	entries, err := os.ReadDir(filepath.Join(s.root, "jobs"))
+	if errors.Is(err, os.ErrNotExist) {
+		return 0, nil
+	}
+	if err != nil {
+		return 0, fmt.Errorf("job: listing jobs: %w", err)
+	}
+	removed := 0
+	var errs []error
+	for _, e := range entries {
+		id, isStart := strings.CutSuffix(e.Name(), startSuffix)
+		if !isStart || !ValidID(id) {
+			continue
+		}
+		gone, err := s.removeOrphanStart(id)
+		if gone {
+			removed++
+		}
+		if err != nil {
+			errs = append(errs, err)
+		}
+	}
+	return removed, errors.Join(errs...)
+}
+
+// removeOrphanStart decides under the start lock: nobody is creating the Job
+// while it is held, so a job.json that is not there will not appear. Only its
+// certain absence counts.
+func (s *Store) removeOrphanStart(id string) (bool, error) {
+	release, ok, err := flock.TryLock(s.startFile(id))
+	if !ok {
+		return false, err
+	}
+	defer release()
+	if _, err := os.Stat(s.jobFile(id)); !errors.Is(err, os.ErrNotExist) {
+		return false, nil
+	}
+	if err := os.Remove(s.startFile(id)); err != nil {
+		return false, fmt.Errorf("job: removing the start lock of %s: %w", id, err)
+	}
+	return true, nil
 }
 
 // Get reads a Job. Callers that mean to change it use WithLock.
@@ -296,6 +349,7 @@ func (s *Store) read(id string) (Job, error) {
 	if j.ID != id {
 		return Job{}, fmt.Errorf("job: %s holds the record of %q", id, j.ID)
 	}
+	j.lowerPeerNames()
 	return j, nil
 }
 

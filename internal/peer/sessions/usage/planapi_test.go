@@ -119,7 +119,7 @@ func TestFetchNetworkAndConfig(t *testing.T) {
 	if _, reason := f.Fetch(context.Background(), url, nil); reason != ReasonNetwork {
 		t.Errorf("closed server: %q", reason)
 	}
-	if _, reason := f.Fetch(context.Background(), "http://bad host/\x7f", nil); reason != ReasonBadConfig {
+	if _, reason := f.Fetch(context.Background(), "http://bad host/\x7f", nil); reason != ReasonBadRequest {
 		t.Errorf("bad url: %q", reason)
 	}
 }

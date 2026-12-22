@@ -10,14 +10,29 @@ package main
 import (
 	"testing"
 	"time"
+
+	"github.com/Autarquico/codeflock/internal/peer/wire"
 )
 
-func TestPlanQuotaTiming_EndpointQueNoContestaTardaLos2sDelPlazo(t *testing.T) {
+func TestPlanQuotaTiming_EndpointLentoTardaLos2sDelPlazo(t *testing.T) {
 	p, _ := slowEndpointPeer(t, time.Hour, 0)
 	start := time.Now()
 	quotaOf(t, p.localJobs)
 	if took := time.Since(start); took < 1900*time.Millisecond || took > 3*time.Second {
 		t.Errorf("the quota took %v, want about 2 s", took)
+	}
+}
+
+func TestPlanQuotaTiming_EndpointLentoQueContestaA1500msDaLaCuotaDeClaude(t *testing.T) {
+	p, _ := slowEndpointPeer(t, 1500*time.Millisecond, 0) // the 2 s of the product
+	start := time.Now()
+	got := quotaOf(t, p.localJobs)["claude"]
+	took := time.Since(start)
+	if got.Status != wire.QuotaOK || got.Source != "api" || len(got.Windows) != 1 || got.Windows[0].UsedPercent != 36 {
+		t.Errorf("claude = %+v", got)
+	}
+	if took < 1400*time.Millisecond || took > 2500*time.Millisecond {
+		t.Errorf("the quota took %v, want about 1.5 s", took)
 	}
 }
 
@@ -30,7 +45,7 @@ func TestPlanQuotaTiming_ArranqueLentoPorSshTardaLos4sDelFleet(t *testing.T) {
 
 func TestPlanQuotaTiming_SinArranqueLentoTardaUnos2s500ms(t *testing.T) {
 	_, took := remoteQuotaTimed(t, quotaPeer(t, t.TempDir(), "claude", "codex"), 500*time.Millisecond)
-	if took > 3500*time.Millisecond {
+	if took < 2400*time.Millisecond || took > 3500*time.Millisecond { // 0.5 s + the 2 s of the endpoint
 		t.Errorf("the quota took %v, want about 2.5 s", took)
 	}
 }
@@ -40,7 +55,7 @@ func TestPlanQuotaTiming_SinArranqueLentoTardaUnos2s500ms(t *testing.T) {
 func TestPlanQuotaTiming_LaCuotaLocalYLaRemotaSePidenALaVez(t *testing.T) {
 	local, _ := slowEndpointPeer(t, time.Hour, 0)
 	_, took := remoteQuotaTimed(t, local.localJobs, 2500*time.Millisecond)
-	if took > 4500*time.Millisecond {
+	if took < 3900*time.Millisecond || took > 4500*time.Millisecond {
 		t.Errorf("Peers took %v, want about 4 s (local and remote quota at once, not 6+)", took)
 	}
 }

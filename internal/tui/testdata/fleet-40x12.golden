@@ -3,9 +3,9 @@ CODE FLOCK  3 jobs  1 waiting …  mac 85%
 ▸ waiting    mac  codeflock  cflk/j-01 …
   running    mac  codeflock  cflk/j-02 …
   stopped?   pi   site       cflk/j-03 …
-  unreachable  nas  ssh: timeout
 ────────────────────────────────────────
 j-01  waiting on mac · gen 1
+tokens:  total  input 1200  output 340
 Do you want to run the tests?
 ❯ 1. Yes
   2. No

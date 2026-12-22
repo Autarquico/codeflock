@@ -27,6 +27,7 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"syscall"
 	"testing"
 	"time"
 
@@ -333,6 +334,9 @@ func TestPlanQuota_CuotaDelPlan(t *testing.T) {
 	if c.Status != "ok" || c.Source != "api" || len(c.Windows) != 1 || c.Windows[0].WindowMinutes != 10080 || c.Windows[0].UsedPercent != 36 {
 		t.Errorf("claude = %+v", c)
 	}
+	if api.total() != 1 {
+		t.Errorf("%d requests, want 1", api.total())
+	}
 }
 
 // --- Scenario: Las dos ventanas, la más llena primero ---------------------
@@ -362,6 +366,22 @@ func TestPlanQuota_LoginCaducado(t *testing.T) {
 	after, _ := os.ReadFile(path) //nolint:gosec // a file of the test
 	if got.Status != wire.QuotaUnknown || got.Reason != "login caducado" || api.total() != 0 || !bytes.Equal(before, after) {
 		t.Errorf("claude = %+v, %d requests, file changed: %v", got, api.total(), !bytes.Equal(before, after))
+	}
+}
+
+func TestPlanQuota_LoginCaducadoNoSacaLaCacheVigente(t *testing.T) {
+	clk := newClock()
+	api := newPlanAPI(t, fixtures(claudeFixture(t), ""))
+	plan := api.seams()
+	plan.now = clk.now
+	p := newAcceptPeer(t, planConfig(t, ""), plan, "claude")
+	writeClaudeLogin(t, p.claudeDir, acceptAccess, clk.now().Add(3*time.Minute))
+	if got := p.quota(t, "claude"); got.Status != wire.QuotaOK {
+		t.Fatalf("while valid: %+v", got)
+	}
+	clk.advance(4 * time.Minute) // the cache lives 5 min, the login 3
+	if got := p.quota(t, "claude"); got.Status != wire.QuotaUnknown || got.Reason != "login caducado" || api.total() != 1 {
+		t.Errorf("claude = %+v, %d requests", got, api.total())
 	}
 }
 
@@ -458,7 +478,7 @@ func TestPlanQuota_EndpointLentoQueLlegaDaLaCuotaDeClaude(t *testing.T) {
 	}
 }
 
-func TestPlanQuota_EndpointQueNoContestaClaudeUnknownALos2sYCodexPorSusRollouts(t *testing.T) {
+func TestPlanQuota_EndpointLentoClaudeUnknownALos2sYCodexPorSusRollouts(t *testing.T) {
 	p, _ := slowEndpointPeer(t, time.Hour, 300*time.Millisecond) // the 2 s of the spec are in quota_timing_test.go
 	got := quotaOf(t, p.localJobs)
 	if c := got["claude"]; c.Status != wire.QuotaUnknown || c.Reason != "sin respuesta a tiempo" || c.Source != "api" {
@@ -466,6 +486,53 @@ func TestPlanQuota_EndpointQueNoContestaClaudeUnknownALos2sYCodexPorSusRollouts(
 	}
 	if c := got["codex"]; c.Status != wire.QuotaOK || c.Source != "harness" || c.Windows[0].UsedPercent != 42 {
 		t.Errorf("codex = %+v", c)
+	}
+}
+
+// An answer of Codex that arrived within the budget is kept while Claude takes
+// all of it, every time.
+func TestPlanQuota_EndpointLentoDeClaudeNoPierdeLoQueCodexContestoATiempo(t *testing.T) {
+	api := newPlanAPI(t, func(w http.ResponseWriter, r *http.Request, n int) {
+		if r.URL.Path == "/claude" {
+			hold(r, time.Hour)
+		}
+		fixtures(claudeFixture(t), codexFixture(t))(w, r, n)
+	})
+	plan := api.seams().withToken(fixed("tok"))
+	plan.budget = 200 * time.Millisecond
+	p := newAcceptPeer(t, planConfig(t, ""), plan, "claude", "codex")
+	writeCodexLogin(t, p.codexHome, "chatgpt")
+	writeRollout(t, p.codexHome, tokenCount("2026-01-02T10:00:00Z", 42))
+	for i := range 5 {
+		got := quotaOf(t, p.localJobs)
+		if c := got["claude"]; c.Reason != "sin respuesta a tiempo" {
+			t.Fatalf("round %d: claude = %+v", i, c)
+		}
+		if c := got["codex"]; c.Status != wire.QuotaOK || c.Source != "api" {
+			t.Fatalf("round %d: codex = %+v", i, c)
+		}
+	}
+}
+
+func TestPlanQuota_EndpointLentoDeCodexDejaAClaudeSuCuotaYCodexSusRollouts(t *testing.T) {
+	api := newPlanAPI(t, func(w http.ResponseWriter, r *http.Request, n int) {
+		if r.URL.Path == "/codex" {
+			hold(r, time.Hour)
+			return
+		}
+		fixtures(claudeFixture(t), "")(w, r, n)
+	})
+	plan := api.seams().withToken(fixed("tok"))
+	plan.budget = time.Second
+	p := newAcceptPeer(t, planConfig(t, ""), plan, "claude", "codex")
+	writeCodexLogin(t, p.codexHome, "chatgpt")
+	writeRollout(t, p.codexHome, tokenCount("2026-01-02T10:00:00Z", 42))
+	got := quotaOf(t, p.localJobs)
+	if c := got["claude"]; c.Status != wire.QuotaOK || c.Source != "api" || len(c.Windows) != 1 || c.Windows[0].UsedPercent != 36 {
+		t.Errorf("claude = %+v", c)
+	}
+	if c := got["codex"]; c.Status != wire.QuotaOK || c.Source != "harness" || c.Windows[0].UsedPercent != 42 || api.count("/codex") != 1 {
+		t.Errorf("codex = %+v, %d requests", c, api.count("/codex"))
 	}
 }
 
@@ -623,6 +690,13 @@ func TestPlanQuota_CodexSinAPIConAPIKeyLeeSusRollouts(t *testing.T) {
 	if got.Status != wire.QuotaOK || got.Source != "harness" || got.Windows[0].UsedPercent != 42 || api.total() != 0 {
 		t.Errorf("codex = %+v, %d requests", got, api.total())
 	}
+	if err := os.Remove(filepath.Join(p.codexHome, "auth.json")); err != nil {
+		t.Fatal(err)
+	}
+	got = p.quota(t, "codex")
+	if got.Status != wire.QuotaOK || got.Source != "harness" || got.Windows[0].UsedPercent != 42 || api.total() != 0 {
+		t.Errorf("without auth.json: codex = %+v, %d requests", got, api.total())
+	}
 }
 
 func TestPlanQuota_CodexSinAPIConUn401LeeSusRollouts(t *testing.T) {
@@ -648,31 +722,6 @@ func TestPlanQuota_CodexConUnaCuotaQueElWireRechazaLeeSusRollouts(t *testing.T) 
 	got := p.quota(t, "codex")
 	if got.Status != wire.QuotaOK || got.Source != "harness" || got.Windows[0].UsedPercent != 42 || api.count("/codex") != 1 {
 		t.Errorf("codex = %+v, %d requests", got, api.count("/codex"))
-	}
-}
-
-// An answer of Codex that arrived within the budget is kept while Claude takes
-// all of it, every time.
-func TestPlanQuota_CodexQueContestaATiempoNoSePierdeMientrasClaudeAgotaElPlazo(t *testing.T) {
-	api := newPlanAPI(t, func(w http.ResponseWriter, r *http.Request, n int) {
-		if r.URL.Path == "/claude" {
-			hold(r, time.Hour)
-		}
-		fixtures(claudeFixture(t), codexFixture(t))(w, r, n)
-	})
-	plan := api.seams().withToken(fixed("tok"))
-	plan.budget = 200 * time.Millisecond
-	p := newAcceptPeer(t, planConfig(t, ""), plan, "claude", "codex")
-	writeCodexLogin(t, p.codexHome, "chatgpt")
-	writeRollout(t, p.codexHome, tokenCount("2026-01-02T10:00:00Z", 42))
-	for i := range 5 {
-		got := quotaOf(t, p.localJobs)
-		if c := got["claude"]; c.Reason != "sin respuesta a tiempo" {
-			t.Fatalf("round %d: claude = %+v", i, c)
-		}
-		if c := got["codex"]; c.Status != wire.QuotaOK || c.Source != "api" {
-			t.Fatalf("round %d: codex = %+v", i, c)
-		}
 	}
 }
 
@@ -771,24 +820,6 @@ func TestPlanQuota_OtraCuentaUnLoginNuevoTrasUnUnknownGuardadoPreguntaDeNuevo(t 
 	token = "account-A"
 	if got := p.quota(t, "claude"); got.Status != wire.QuotaOK || sevenDays(t, got) != 36 || api.total() != 2 {
 		t.Errorf("after the login: %+v, %d requests", got, api.total())
-	}
-}
-
-// --- Scenario: Caducado con caché vigente ---------------------------------
-
-func TestPlanQuota_UnLoginCaducadoNoSacaLaCacheVigente(t *testing.T) {
-	clk := newClock()
-	api := newPlanAPI(t, fixtures(claudeFixture(t), ""))
-	plan := api.seams()
-	plan.now = clk.now
-	p := newAcceptPeer(t, planConfig(t, ""), plan, "claude")
-	writeClaudeLogin(t, p.claudeDir, acceptAccess, clk.now().Add(3*time.Minute))
-	if got := p.quota(t, "claude"); got.Status != wire.QuotaOK {
-		t.Fatalf("while valid: %+v", got)
-	}
-	clk.advance(4 * time.Minute) // the cache lives 5 min, the login 3
-	if got := p.quota(t, "claude"); got.Status != wire.QuotaUnknown || got.Reason != "login caducado" || api.total() != 1 {
-		t.Errorf("claude = %+v, %d requests", got, api.total())
 	}
 }
 
@@ -911,9 +942,13 @@ func TestPlanQuota_ConfiguracionInvalidaNoLeeElLoginNiPregunta(t *testing.T) {
 	if got, reads, api := claudeWith(t, ""); got.Status != wire.QuotaOK || reads.env.Load() == 0 || api.total() != 1 {
 		t.Fatalf("with the switch on the login is read and asked: %+v, %d reads, %d requests", got, reads.env.Load(), api.total())
 	}
-	for _, config := range []string{"[quota]\nclaude_api = \"no\"\n", "[quota\n", "[quota]\nclaude_api = 0\n"} {
+	for config, reason := range map[string]string{
+		"[quota]\nclaude_api = \"no\"\n": "configuración inválida: [quota] claude_api",
+		"[quota]\nclaude_api = 0\n":      "configuración inválida: [quota] claude_api",
+		"[quota\n":                       "configuración inválida: config.toml",
+	} {
 		got, reads, api := claudeWith(t, config)
-		if got.Status != wire.QuotaUnknown || got.Reason != "configuración inválida" || reads.env.Load() != 0 || reads.keychain.Load() != 0 || api.total() != 0 {
+		if got.Status != wire.QuotaUnknown || got.Reason != reason || reads.env.Load() != 0 || reads.keychain.Load() != 0 || api.total() != 0 {
 			t.Errorf("%q: claude = %+v, %d env reads, %d keychain reads, %d requests", config, got, reads.env.Load(), reads.keychain.Load(), api.total())
 		}
 	}
@@ -921,7 +956,55 @@ func TestPlanQuota_ConfiguracionInvalidaNoLeeElLoginNiPregunta(t *testing.T) {
 
 func TestPlanQuota_DesactivadoEsUnsupportedSinLeerElLogin(t *testing.T) {
 	got, reads, api := claudeWith(t, "[quota]\nclaude_api = false\n")
-	if got.Status != wire.QuotaUnsupported || got.Reason != "desactivado en este peer" || reads.env.Load() != 0 || reads.keychain.Load() != 0 || api.total() != 0 {
+	if got.Status != wire.QuotaUnsupported || got.Reason != "desactivado en este peer" || got.Source != "api" || reads.env.Load() != 0 || reads.keychain.Load() != 0 || api.total() != 0 {
 		t.Errorf("claude = %+v, %d env reads, %d keychain reads, %d requests", got, reads.env.Load(), reads.keychain.Load(), api.total())
+	}
+}
+
+// fifoCodexLogin is an auth.json that tells whether it was opened: a named pipe
+// whose writer only gets through once somebody reads it, and then hands over a
+// valid ChatGPT login.
+func fifoCodexLogin(t *testing.T, home string) (opened *atomic.Bool) {
+	t.Helper()
+	path := filepath.Join(home, "auth.json")
+	if err := syscall.Mkfifo(path, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	opened = &atomic.Bool{}
+	var closing atomic.Bool
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		w, err := os.OpenFile(path, os.O_WRONLY, 0) //nolint:gosec // a file of the test
+		if err != nil {
+			return
+		}
+		defer func() { _ = w.Close() }()
+		if closing.Load() {
+			return
+		}
+		opened.Store(true)
+		_, _ = fmt.Fprintf(w, `{"auth_mode":"chatgpt","tokens":{"access_token":%q}}`, codexAccess)
+	}()
+	t.Cleanup(func() {
+		closing.Store(true)
+		// Lets the writer go when nobody read: a reader that does not wait.
+		if r, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NONBLOCK, 0); err == nil { //nolint:gosec // a file of the test
+			defer func() { <-done; _ = r.Close() }()
+		}
+	})
+	return opened
+}
+
+func TestPlanQuota_DesactivadoEnCodexLeeSusRolloutsSinAuthNiPreguntar(t *testing.T) {
+	for _, config := range []string{"[quota]\ncodex_api = false\n", "[quota]\ncodex_api = 1\n"} {
+		api := newPlanAPI(t, fixtures("", codexFixture(t)))
+		p := newAcceptPeer(t, planConfig(t, config), api.seams(), "codex")
+		opened := fifoCodexLogin(t, p.codexHome)
+		writeRollout(t, p.codexHome, tokenCount("2026-01-02T10:00:00Z", 42))
+		got := p.quota(t, "codex")
+		if got.Status != wire.QuotaOK || got.Source != "harness" || got.Windows[0].UsedPercent != 42 || api.total() != 0 || opened.Load() {
+			t.Errorf("%q: codex = %+v, %d requests, auth.json read: %v", config, got, api.total(), opened.Load())
+		}
 	}
 }

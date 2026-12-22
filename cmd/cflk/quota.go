@@ -43,12 +43,13 @@ type planSwitch int
 const (
 	planOn planSwitch = iota
 	planOff
-	planBad
+	planBadKey    // its value is not a boolean
+	planBadConfig // the config cannot be read, or is not TOML
 )
 
 // planSwitches reads the [quota] table of the config: claude_api and codex_api,
-// booleans, true when absent. A value that is not a boolean (or a file that does
-// not parse) is bad, and the login it guards is never read.
+// booleans, true when absent. With a value that is not a boolean, or a config
+// that cannot be read, the login it guards is never read.
 func (l *localJobs) planSwitches() (claude, codexAPI planSwitch) {
 	path := l.over.config
 	if path == "" {
@@ -62,7 +63,7 @@ func (l *localJobs) planSwitches() (claude, codexAPI planSwitch) {
 		return planOn, planOn
 	}
 	if err != nil {
-		return planBad, planBad
+		return planBadConfig, planBadConfig
 	}
 	var cfg struct {
 		Quota struct {
@@ -71,7 +72,7 @@ func (l *localJobs) planSwitches() (claude, codexAPI planSwitch) {
 		} `toml:"quota"`
 	}
 	if toml.Unmarshal(raw, &cfg) != nil {
-		return planBad, planBad
+		return planBadConfig, planBadConfig
 	}
 	return switchOf(cfg.Quota.Claude), switchOf(cfg.Quota.Codex)
 }
@@ -86,7 +87,7 @@ func switchOf(v any) planSwitch {
 		}
 		return planOff
 	}
-	return planBad
+	return planBadKey
 }
 
 // quota is the quota of the harnesses installed here: what the plan API of each
@@ -165,10 +166,10 @@ func (l *localJobs) askClaude(ctx context.Context, p *peer, f *usage.PlanFetcher
 		return func() wire.HarnessQuota {
 			return quotaWithout("claude", wire.QuotaUnsupported, "desactivado en este peer")
 		}
-	case planBad:
-		return func() wire.HarnessQuota {
-			return planQuota("claude", unknownPlan(usage.ReasonBadConfig))
-		}
+	case planBadKey:
+		return badConfig("[quota] claude_api")
+	case planBadConfig:
+		return badConfig("config.toml")
 	}
 	seams := l.over.plan
 	dir, err := p.sessions.ConfigDir(claude.ID)
@@ -181,9 +182,16 @@ func (l *localJobs) askClaude(ctx context.Context, p *peer, f *usage.PlanFetcher
 	return func() wire.HarnessQuota {
 		r, ok := awaitAnswer(ctx, got)
 		if !ok {
-			r = unknownPlan(usage.ReasonTimeout)
+			r = usage.UnknownPlan(usage.ReasonTimeout)
 		}
 		return planQuota("claude", r)
+	}
+}
+
+// badConfig is Claude's answer when the config does not let it be asked.
+func badConfig(what string) func() wire.HarnessQuota {
+	return func() wire.HarnessQuota {
+		return quotaWithout("claude", wire.QuotaUnknown, string(usage.ReasonBadConfig)+": "+what)
 	}
 }
 
@@ -194,7 +202,7 @@ func (l *localJobs) askCodex(ctx context.Context, p *peer, f *usage.PlanFetcher,
 	if sw != planOn || err != nil {
 		return func() (wire.HarnessQuota, bool) { return wire.HarnessQuota{}, false }
 	}
-	reader := usage.CodexPlan{Fetcher: f, URL: cmp.Or(l.over.plan.codexURL, usage.CodexPlanURL), ConfigDir: dir}
+	reader := usage.CodexPlan{Fetcher: f, URL: l.over.plan.codexURL, ConfigDir: dir}
 	type answer struct {
 		res   usage.PlanResult
 		asked bool
@@ -212,10 +220,6 @@ func (l *localJobs) askCodex(ctx context.Context, p *peer, f *usage.PlanFetcher,
 		q := planQuota("codex", a.res)
 		return q, q.Status == wire.QuotaOK
 	}
-}
-
-func unknownPlan(reason usage.Reason) usage.PlanResult {
-	return usage.PlanResult{State: usage.PlanUnknown, Reason: reason}
 }
 
 // planQuota is what a plan API said as the wire carries it; a result that is

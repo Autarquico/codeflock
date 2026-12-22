@@ -62,81 +62,72 @@ func harnessQuotaText(h HarnessQuota, now time.Time) string {
 	case QuotaOK:
 		return okQuotaText(h, now)
 	case QuotaUnsupported:
+		if h.Reason != "" {
+			return fmt.Sprintf("%s unsupported (%s)", h.Harness, h.Reason)
+		}
 		return h.Harness + " unsupported"
 	}
 	return fmt.Sprintf("%s unknown (%s)", h.Harness, h.Reason)
 }
 
-type quotaShown struct {
-	text  string
-	used  float64
-	reset bool
+// ShownWindow is a window as it is presented: the one representation behind
+// `cflk peers` and the tui.
+type ShownWindow struct {
+	Label   string  // `7d`, `5h`, `90m`
+	Percent string  // Used as a whole number, rounded down; empty when Reset
+	Used    float64 // percent of the window; 0 when Reset
+	Reset   bool    // the window has reset: there is no figure to show
 }
 
-// orderedWindows are the windows that have not reset, the fullest first, then
-// the ones that have, as `reiniciada`.
-func orderedWindows(h HarnessQuota, now time.Time) []quotaShown {
-	var windows []quotaShown
+// ShownWindows are the windows that have not reset at time now, the fullest
+// first, then the ones that have.
+func (h HarnessQuota) ShownWindows(now time.Time) []ShownWindow {
+	var windows []ShownWindow
 	for _, w := range h.Windows {
 		label := windowLabel(w.WindowMinutes)
 		if at, err := time.Parse(time.RFC3339, w.ResetsAt); err == nil && !at.After(now) {
-			windows = append(windows, quotaShown{text: "reiniciada/" + label, reset: true})
+			windows = append(windows, ShownWindow{Label: label, Reset: true})
 			continue
 		}
-		windows = append(windows, quotaShown{text: fmt.Sprintf("%s%%/%s", percent(w.UsedPercent), label), used: w.UsedPercent})
+		windows = append(windows, ShownWindow{Label: label, Percent: percent(w.UsedPercent), Used: w.UsedPercent})
 	}
-	slices.SortStableFunc(windows, func(a, b quotaShown) int {
-		if a.reset != b.reset {
-			if a.reset {
+	slices.SortStableFunc(windows, func(a, b ShownWindow) int {
+		if a.Reset != b.Reset {
+			if a.Reset {
 				return 1
 			}
 			return -1
 		}
-		return cmp.Compare(b.used, a.used)
+		return cmp.Compare(b.Used, a.Used)
 	})
 	return windows
 }
 
-// okQuotaText shows the windows in the order of orderedWindows, then how old the
+// ObservationAge is how old an observation is: `hace 3 min`, `vieja hace 3 h`
+// or `sin fecha`.
+type ObservationAge struct {
+	Text  string
+	Stale bool // more than an hour old: not to be shown as current
+}
+
+// Age is how old the observation of h is at time now.
+func (h HarnessQuota) Age(now time.Time) ObservationAge {
+	return ObservationAge{observationAge(h.ObservedAt, now), observationStale(h.ObservedAt, now)}
+}
+
+// okQuotaText shows the windows in the order of ShownWindows, then how old the
 // observation is.
 func okQuotaText(h HarnessQuota, now time.Time) string {
-	windows := orderedWindows(h, now)
+	windows := h.ShownWindows(now)
 	texts := make([]string, len(windows))
 	for i, w := range windows {
-		texts[i] = w.text
+		figure := "reiniciada"
+		if !w.Reset {
+			figure = w.Percent + "%"
+		}
+		texts[i] = figure + "/" + w.Label
 	}
-	return fmt.Sprintf("%s %s · %s", h.Harness, strings.Join(texts, " "), observationAge(h.ObservedAt, now))
-}
-
-// QuotaHeadline is the one figure of a harness with a quota that a narrow place
-// shows: the fullest window that has not reset (or `reiniciada` when all have)
-// and how old the observation is, by the same rules as `cflk peers`.
-type QuotaHeadline struct {
-	Used  float64 // percent of the window; 0 when Reset
-	Reset bool    // every window has reset: there is no figure to show
-	Age   string  // `hace 3 min`, `vieja hace 3 h`
-	Stale bool    // the observation is older than an hour
-}
-
-// Percent is Used as a whole number, rounded down like `cflk peers`.
-func (q QuotaHeadline) Percent() string { return percent(q.Used) }
-
-// Headline is the headline of h at time now; false when h has no usable windows.
-func (h HarnessQuota) Headline(now time.Time) (QuotaHeadline, bool) {
-	if h.Status != QuotaOK {
-		return QuotaHeadline{}, false
-	}
-	windows := orderedWindows(h, now)
-	if len(windows) == 0 {
-		return QuotaHeadline{}, false
-	}
-	first := windows[0]
-	return QuotaHeadline{
-		Used:  first.used,
-		Reset: first.reset,
-		Age:   observationAge(h.ObservedAt, now),
-		Stale: observationStale(h.ObservedAt, now),
-	}, true
+	return fmt.Sprintf("%s %s · %s", h.Harness, strings.Join(texts, " "), h.Age(now).Text)
 }
 
 // observationStale is the one rule for an old observation: more than an hour

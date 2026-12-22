@@ -47,7 +47,8 @@ func (c CodexPlan) login() (codexAuth, bool) {
 	return a, true
 }
 
-// Quota asks the plan quota. asked is false when there is no ChatGPT login: the
+// Quota asks the plan quota. An empty URL is CodexPlanURL and a nil Fetcher one
+// without a cache. asked is false when there is no ChatGPT login: the
 // caller falls back to the rollouts. When asked is true the result is the answer
 // or the reason there is none.
 func (c CodexPlan) Quota(ctx context.Context) (res PlanResult, asked bool) {
@@ -55,21 +56,30 @@ func (c CodexPlan) Quota(ctx context.Context) (res PlanResult, asked bool) {
 	if !ok {
 		return PlanResult{}, false
 	}
-	key := PlanKey(c.URL, c.ConfigDir, a.Tokens.AccessToken, a.Tokens.AccountID)
-	if r, hit := c.Fetcher.Get(codexHarness, key); hit {
+	f := c.Fetcher
+	if f == nil {
+		f = NewPlanFetcher("")
+	}
+	url := c.URL
+	if url == "" {
+		url = CodexPlanURL
+	}
+	key := PlanKey(url, c.ConfigDir, a.Tokens.AccessToken, a.Tokens.AccountID)
+	if r, hit := f.Get(codexHarness, key); hit {
 		return r, true
 	}
 	headers := http.Header{"Authorization": {"Bearer " + a.Tokens.AccessToken}}
 	if a.Tokens.AccountID != "" {
 		headers.Set("ChatGPT-Account-Id", a.Tokens.AccountID)
 	}
-	body, reason := c.Fetcher.Fetch(ctx, c.URL, headers)
+	body, reason := f.Fetch(ctx, url, headers)
 	if reason != "" {
-		res = PlanResult{State: PlanUnknown, Reason: reason, ObservedAt: c.Fetcher.now()}
+		res = UnknownPlan(reason)
+		res.ObservedAt = f.now()
 	} else {
-		res = codexResult(body, c.Fetcher.now())
+		res = codexResult(body, f.now())
 	}
-	c.Fetcher.Put(codexHarness, key, res)
+	f.Put(codexHarness, key, res)
 	return res, true
 }
 
@@ -88,7 +98,9 @@ func codexResult(body []byte, now time.Time) PlanResult {
 		} `json:"rate_limit"`
 	}
 	unknown := func(r Reason) PlanResult {
-		return PlanResult{State: PlanUnknown, Reason: r, ObservedAt: now}
+		res := UnknownPlan(r)
+		res.ObservedAt = now
+		return res
 	}
 	if json.Unmarshal(body, &resp) != nil || resp.RateLimit == nil {
 		return unknown(ReasonFormat)

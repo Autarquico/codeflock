@@ -75,6 +75,21 @@ type Job struct {
 	MovedTo *Location `json:"moved_to,omitempty"` // set when Moved
 }
 
+// lowerPeerNames puts the peer names of a record written before they were
+// lowercase in the form they are compared and shown in.
+func (j *Job) lowerPeerNames() {
+	j.Peer = strings.ToLower(j.Peer)
+	for i := range j.History {
+		j.History[i].Peer = strings.ToLower(j.History[i].Peer)
+	}
+	if j.Move != nil {
+		j.Move.To = strings.ToLower(j.Move.To)
+	}
+	if j.MovedTo != nil {
+		j.MovedTo.Peer = strings.ToLower(j.MovedTo.Peer)
+	}
+}
+
 // Imported is the transcript a session was imported as: its id and its length.
 type Imported struct {
 	SessionID string `json:"session_id"`

@@ -4,9 +4,9 @@ Desde la 0.5 Code Flock es una red de peers iguales sobre Tailscale, ssh, tmux y
 
 ## Siguiente
 
-- **Cuota del plan de Claude Code** (los límites que muestra `/usage`): #309. Hoy sale `unsupported`; la de Codex con el login de ChatGPT ya sale de sus rollouts ([provider-openrouter-google-harness-quota](specs/provider-openrouter-google-harness-quota.md)).
+- **UI del tui y del attach** (#314): uso y cuota en tabla con barras, y la máquina, el origen y el estado del Job en el attach ([ui-usage-attach](specs/ui-usage-attach.md)). Recoge los restos de #313 y de la beta.2.
 - **Sin probar a mano:** `cflk models` con admin key y un login caducado en un peer al que se llega por ssh.
-- **Restos menores** de la beta.2: `clean --force` de un Job de otro peer se niega y da el `ssh … cflk clean` del dueño; los `.start` huérfanos de antes del arreglo siguen en disco; los registros anteriores conservan el nombre del peer con mayúsculas.
+- **Resto de la beta.2:** `clean --force` de un Job de otro peer se niega y da el `ssh … cflk clean` del dueño; reenviarlo pide un op nuevo en el wire, para la 0.10. Los `.start` huérfanos y los nombres en mayúsculas los resuelve #314.
 
 ## Después
 
