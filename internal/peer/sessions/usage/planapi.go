@@ -86,7 +86,7 @@ type PlanFetcher struct {
 	CacheDir string
 }
 
-// NewPlanFetcher is the production fetcher: default TLS, no redirect followed.
+// NewPlanFetcher is the production fetcher: system roots, HTTP/1.1 only by ALPN, no redirect followed.
 func NewPlanFetcher(cacheDir string) *PlanFetcher {
 	return &PlanFetcher{Client: NewPlanClient(), Now: time.Now, CacheDir: cacheDir}
 }
