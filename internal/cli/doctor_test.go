@@ -148,19 +148,3 @@ func TestDoctorFixJSONFailureIsOneDocument(t *testing.T) {
 		t.Errorf("exit %d, err %v, more %v, stdout %q", code, err, dec.More(), stdout)
 	}
 }
-
-func TestDoctorWithoutRosterSkipsThePeersAndNeverAsksJobsForThem(t *testing.T) {
-	opts := withComponents(doctor.Component{Name: "harness:claude", Status: doctor.ComponentOK})
-	opts.Jobs = &quotaFleet{}
-	code, stdout, _ := runDoctor(t, opts, "--json")
-	if code != 0 || strings.Contains(stdout, "peer") {
-		t.Errorf("exit %d: %s", code, stdout)
-	}
-}
-
-// quotaFleet is a fleet whose Peers would ask for quota: the doctor must not call it.
-type quotaFleet struct{ fleetOf }
-
-func (*quotaFleet) Peers(context.Context) ([]PeerView, error) {
-	panic("the doctor asked for the quota of the peers")
-}

@@ -498,8 +498,26 @@ func (l *localJobs) attachCommand(ctx context.Context, id string, readOnly bool)
 	if err := p.tmux.Check(ctx); err != nil {
 		return j, cfruntime.Command{}, err
 	}
-	attach, err := p.tmux.AttachCommand(p.tmux.HandleFor(j.Launch.Session), readOnly)
+	session := p.tmux.HandleFor(j.Launch.Session)
+	// The status line only informs: without it the attach goes on.
+	_ = p.tmux.SetStatusLine(ctx, session, statusLine(j, p.name, p.store.WaitingPath(j.ID, j.Launch.ID)))
+	attach, err := p.tmux.AttachCommand(session, readOnly)
 	return j, attach, err
+}
+
+// statusLine says where the Job runs, on the peer named here, and where it was
+// before if it moved. A name that could not name a peer is left out.
+func statusLine(j job.Job, here, waitingMarker string) tmux.StatusLine {
+	line := tmux.StatusLine{Job: j.ID, Harness: j.Harness, WaitingMarker: waitingMarker}
+	if wire.ValidName(here) {
+		line.Peer = here
+	}
+	if n := len(j.History); n >= 2 {
+		if from := j.History[n-2].Peer; wire.ValidName(from) && !strings.EqualFold(from, here) {
+			line.From = from
+		}
+	}
+	return line
 }
 
 // read is the Job as it is now: reconciled under its lock.

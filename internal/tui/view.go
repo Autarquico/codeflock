@@ -1,7 +1,6 @@
 package tui
 
 import (
-	"cmp"
 	"fmt"
 	"slices"
 	"strings"
@@ -21,32 +20,46 @@ func (m *Model) View() tea.View {
 	return v
 }
 
+// render fills the terminal exactly: the footer stays at its bottom.
 func (m *Model) render() string {
 	th := m.theme
 	rule := th.Rule.Render(strings.Repeat("─", max(m.width, 1)))
 
 	listRows := m.listRows()
 
-	// header + rule + list + rule + detail + footer
+	// header + rule + [quota + rule] + list + rule + detail + footer
 	body := max(m.height-4, 2)
-	listH := min(len(listRows), max(body/2, 1))
+	quota := m.quotaPanel(body)
+	listMax := max(body/2, 1)
+	if len(quota) > 0 {
+		body -= len(quota) + 1
+		listMax = min(max(body/2, 1), body-detailReserve)
+	}
+	listH := min(len(listRows), listMax)
 	detailH := max(body-listH, 1)
 	head, screen := m.detail(detailH)
 
-	lines := []string{m.header(), rule}
+	lines := []string{m.header(len(quota) == 0), rule}
+	if len(quota) > 0 {
+		lines = append(append(lines, quota...), rule)
+	}
 	lines = append(lines, window(listRows, listH, m.cursorRow())...)
 	lines = append(lines, rule)
-	head = head[:min(len(head), detailH-min(minScreenRows, len(screen)))]
-	lines = append(lines, head...)
-	lines = append(lines, tail(screen, detailH-len(head))...)
+	head = head[:max(min(len(head), detailH-min(minScreenRows, len(screen))), 0)]
+	detail := append(head, tail(screen, detailH-len(head))...)
+	lines = append(lines, detail...)
+	lines = append(lines, make([]string, max(detailH-len(detail), 0))...)
 	lines = append(lines, m.footer())
+	lines = lines[:min(len(lines), max(m.height, 0))]
 	for i, l := range lines {
 		lines[i] = ansi.Truncate(l, m.width, "…")
 	}
 	return strings.Join(lines, "\n")
 }
 
-func (m *Model) header() string {
+// header is the counts of the fleet and, when there is no panel to hold it, the
+// quota.
+func (m *Model) header(withQuota bool) string {
 	th := m.theme
 	waiting := 0
 	for _, j := range m.list.Jobs {
@@ -61,107 +74,10 @@ func (m *Model) header() string {
 	if n := len(m.list.Unreachable); n > 0 {
 		h += "  " + th.Danger.Render(fmt.Sprintf("%d unreachable", n))
 	}
-	return fitQuota(h, m.quotaEntries(), m.width)
-}
-
-// quotaWarn is the percent from which a quota is shown as a warning.
-const quotaWarn = 80
-
-// quotaEntry is one peer's quota in the header: in full, and shortened for a
-// narrow terminal.
-type quotaEntry struct {
-	rank        int // 0 warning, 1 current, 2 old, 3 no figure: what survives truncation first
-	used        float64
-	full, short string
-}
-
-// quotaEntries is one entry per peer with Codex, the ones that matter first: a
-// warning, the fullest first, then the current, the old, and the ones without a
-// figure. A quota that cannot be had is `?`, its reason in the detail; one
-// observed long ago is faint, with its age; the reading of a failed refresh is
-// never shown as current.
-func (m *Model) quotaEntries() []quotaEntry {
-	th := m.theme
-	if m.quotaErr != nil {
-		q := th.Faint.Render("quota ?")
-		return []quotaEntry{{rank: 3, full: q, short: q}}
+	if !withQuota {
+		return h
 	}
-	now := m.now()
-	var entries []quotaEntry
-	for _, p := range m.quota {
-		h, ok := codexQuota(p)
-		if !ok {
-			continue
-		}
-		name := clean(p.Name)
-		entry := func(style lipgloss.Style, rank int, used float64, figure string) quotaEntry {
-			return quotaEntry{rank, used, style.Render(name + " codex " + figure), style.Render(name + " " + strings.Fields(figure)[0])}
-		}
-		head, usable := h.Headline(now)
-		switch {
-		case !usable && h.Status == cli.QuotaUnsupported:
-			entries = append(entries, entry(th.Faint, 3, 0, "unsupported"))
-		case !usable:
-			entries = append(entries, entry(th.Faint, 3, 0, "?"))
-		case head.Stale:
-			entries = append(entries, entry(th.Faint, 2, head.Used, quotaFigure(head)+" "+clean(head.Age)))
-		case !head.Reset && head.Used >= quotaWarn:
-			entries = append(entries, entry(th.Warning, 0, head.Used, quotaFigure(head)))
-		default:
-			entries = append(entries, entry(th.Text, 1, head.Used, quotaFigure(head)))
-		}
-	}
-	slices.SortStableFunc(entries, func(a, b quotaEntry) int {
-		return cmp.Or(cmp.Compare(a.rank, b.rank), cmp.Compare(b.used, a.used))
-	})
-	return entries
-}
-
-// fitQuota appends the entries that fit after the counts. The first one, the
-// one that matters most, is always there: shortened if it must, and the counts
-// give way to it.
-func fitQuota(counts string, entries []quotaEntry, width int) string {
-	if len(entries) == 0 {
-		return counts
-	}
-	const gap = "  "
-	first := entries[0]
-	text := first.full
-	if ansi.StringWidth(counts+gap+text) > width {
-		text = first.short
-	}
-	if room := width - ansi.StringWidth(gap+text); ansi.StringWidth(counts) > room {
-		counts = ansi.Truncate(counts, max(room, 0), "…")
-	}
-	out := counts + gap + text
-	for _, e := range entries[1:] {
-		if ansi.StringWidth(out+gap+e.full) > width {
-			break
-		}
-		out += gap + e.full
-	}
-	return out
-}
-
-func quotaFigure(h cli.QuotaHeadline) string {
-	if h.Reset {
-		return "reiniciada"
-	}
-	return h.Percent() + "%"
-}
-
-// codexQuota is the quota a peer says for Codex; false when the peer did not
-// answer or has no Codex.
-func codexQuota(p cli.PeerView) (cli.HarnessQuota, bool) {
-	if p.Quota == nil {
-		return cli.HarnessQuota{}, false
-	}
-	for _, h := range p.Quota.Harnesses {
-		if h.Harness == "codex" {
-			return h, true
-		}
-	}
-	return cli.HarnessQuota{}, false
+	return fitQuota(h, m.headerQuota(), m.width)
 }
 
 // cursorRow is the index of the selected Job among the list rows.
@@ -240,7 +156,7 @@ const minScreenRows = 3
 // detail is the detail of the selected Job in two parts: the head (title,
 // problems, tokens, why a quota is `?`), which gives way to leave the screen
 // minScreenRows, and the screen, of which only the last rows that fit are shown.
-// When the head does not fit, tokens collapse to their total.
+// When the head does not fit, the tokens table collapses to its total.
 func (m *Model) detail(height int) (head, screen []string) {
 	th := m.theme
 	j, ok := m.selected()
@@ -266,40 +182,22 @@ func (m *Model) detail(height int) (head, screen []string) {
 	return append(head, append(m.usageRows(true), rest...)...), screen
 }
 
-// usageRows are the `tokens` rows of the selected Job: what `cflk show` prints,
-// labels with their colon and aligned, or why there is nothing yet.
-// With compact it is the total only.
-func (m *Model) usageRows(compact bool) []string {
-	th := m.theme
-	var pairs [][2]string
-	switch {
-	case m.usageErr != nil:
-		pairs = [][2]string{{"tokens", "error (" + m.usageErr.Error() + ")"}}
-	case m.usage == nil:
-		return []string{th.Faint.Render("tokens …")}
-	default:
-		pairs = cli.UsageRows(*m.usage)
-		if compact {
-			pairs = pairs[:1]
+// harnessQuota is the quota a peer says for a harness; false when the peer did
+// not answer or does not have it.
+func harnessQuota(p cli.PeerView, harness string) (cli.HarnessQuota, bool) {
+	if p.Quota == nil {
+		return cli.HarnessQuota{}, false
+	}
+	for _, h := range p.Quota.Harnesses {
+		if h.Harness == harness {
+			return h, true
 		}
 	}
-	w, wide := 0, 0
-	for _, r := range pairs {
-		w = max(w, ansi.StringWidth(clean(r[0]))+1)
-		wide = max(wide, ansi.StringWidth(clean(r[1])))
-	}
-	if w+2+wide > m.width { // aligned it would cut the numbers: drop the padding
-		w = 0
-	}
-	rows := make([]string, len(pairs))
-	for i, r := range pairs {
-		rows[i] = th.Faint.Render(pad(clean(r[0])+":", w)) + "  " + th.Text.Render(clean(r[1]))
-	}
-	return rows
+	return cli.HarnessQuota{}, false
 }
 
-// quotaProblems say why a quota is `?` in the header: the refresh failed, or the
-// Codex of the Job's peer did not give one.
+// quotaProblems say why the quota of the selected Job is `?`: the refresh
+// failed, or its peer did not give one for its harness.
 func (m *Model) quotaProblems(j cli.JobView) []string {
 	th := m.theme
 	if m.quotaErr != nil {
@@ -309,15 +207,15 @@ func (m *Model) quotaProblems(j cli.JobView) []string {
 		if !strings.EqualFold(p.Name, j.Peer) {
 			continue
 		}
-		h, ok := codexQuota(p)
+		h, ok := harnessQuota(p, j.Harness)
 		if !ok {
 			continue
 		}
-		if _, usable := h.Headline(m.now()); usable || h.Status == cli.QuotaUnsupported {
+		if h.Status == cli.QuotaUnsupported || h.Status == cli.QuotaOK && len(h.ShownWindows(m.now())) > 0 {
 			continue
 		}
 		if h.Status == cli.QuotaOK { // it answered, but with no window to read
-			return []string{th.Warning.Render("quota ?: codex has not reported any window yet")}
+			return []string{th.Warning.Render(clean("quota ?: " + h.Harness + ": sin ventanas abiertas"))}
 		}
 		return []string{th.Warning.Render(clean(fmt.Sprintf("quota ? (%s): %s", h.Status, h.Reason)))}
 	}

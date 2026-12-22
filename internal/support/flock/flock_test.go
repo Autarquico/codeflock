@@ -76,3 +76,30 @@ func TestLock_AnUnlinkedFileDoesNotLetTwoHoldersIn(t *testing.T) {
 		t.Error("two holders held the lock together")
 	}
 }
+
+func TestTryLock_SkipsAHeldLockAndTakesAFreeOne(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "x.lock")
+	release, err := flock.Lock(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok, err := flock.TryLock(path); ok || err != nil {
+		t.Fatalf("held: ok=%v err=%v", ok, err)
+	}
+	release()
+	again, ok, err := flock.TryLock(path)
+	if !ok || err != nil {
+		t.Fatalf("free: ok=%v err=%v", ok, err)
+	}
+	again()
+}
+
+func TestTryLock_DoesNotCreateTheFile(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "x.lock")
+	if _, ok, err := flock.TryLock(path); ok || err != nil {
+		t.Fatalf("missing: ok=%v err=%v", ok, err)
+	}
+	if _, err := os.Stat(path); !os.IsNotExist(err) {
+		t.Errorf("the file was created: %v", err)
+	}
+}

@@ -268,6 +268,12 @@ type Jobs interface {
 	Attach(ctx context.Context, id string, readOnly bool) error
 }
 
+// OrphanCleaner is the Jobs that can also delete, on this peer, the start locks
+// left without a Job.
+type OrphanCleaner interface {
+	CleanOrphans(ctx context.Context) (int, error)
+}
+
 func jobsOf(opts Options) (Jobs, error) {
 	if opts.Jobs == nil {
 		return nil, domain.NewError(domain.CodeNotImplemented, "this build has no Jobs", nil)
@@ -291,6 +297,30 @@ func jobCmd(opts Options, use, short string, extra cobra.PositionalArgs, do func
 
 func emitJob(cmd *cobra.Command, v JobView) error {
 	return emit(cmd, v, func(w io.Writer) error { return printJob(w, v) })
+}
+
+func cleanArgs(cmd *cobra.Command, args []string) error {
+	if orphans, _ := cmd.Flags().GetBool("orphans"); orphans {
+		return cobra.NoArgs(cmd, args)
+	}
+	return cobra.ExactArgs(1)(cmd, args)
+}
+
+func cleanOrphans(cmd *cobra.Command, jobs Jobs) error {
+	cleaner, ok := jobs.(OrphanCleaner)
+	if !ok {
+		return domain.NewError(domain.CodeNotImplemented, "this build cannot clean orphans", nil)
+	}
+	n, err := cleaner.CleanOrphans(cmd.Context())
+	if err != nil {
+		return err
+	}
+	return emit(cmd, struct {
+		Removed int `json:"removed"`
+	}{n}, func(w io.Writer) error {
+		_, err := fmt.Fprintf(w, "removed %d orphan start lock(s)\n", n)
+		return err
+	})
 }
 
 func newJobCmds(opts Options) []*cobra.Command {
@@ -490,9 +520,15 @@ func newJobCmds(opts Options) []*cobra.Command {
 	pull.Flags().Bool("eval", false, "with --finish, run the command after -- over what it would bring, first: if it does not pass, nothing is brought")
 	pull.Flags().Duration("eval-timeout", 0, "how long the --eval command may take, up to 2h (default 10m)")
 
-	clean := jobCmd(opts, "clean JOB", "Delete what is left on this peer of a moved, done, stopped, failed or lost Job (worktrees, trust, mirror refs)", cobra.ExactArgs(1),
+	clean := jobCmd(opts, "clean (JOB | --orphans)", "Delete what is left on this peer of a moved, done, stopped, failed or lost Job (worktrees, trust, mirror refs), or with --orphans the start locks left without a Job", cleanArgs,
 		func(cmd *cobra.Command, jobs Jobs, args []string) error {
 			force, _ := cmd.Flags().GetBool("force")
+			if orphans, _ := cmd.Flags().GetBool("orphans"); orphans {
+				if force {
+					return domain.NewError(domain.CodeInvalidRequest, "--force goes with a Job, not with --orphans", nil)
+				}
+				return cleanOrphans(cmd, jobs)
+			}
 			v, err := jobs.Clean(cmd.Context(), args[0], force)
 			if err != nil {
 				return err
@@ -510,8 +546,12 @@ else holds:
   - a Job that ended by itself, is stopped, failed or lost has commits that no branch, tag or remote-tracking
     ref of the repository keeps (the mirror's own cflk/<id> branch does not count).
 
-Work that moved to another peer, or was fetched by a finish, is theirs.`
+Work that moved to another peer, or was fetched by a finish, is theirs.
+
+With --orphans, and no JOB, delete instead the start locks of this peer that
+have no Job and that no start is holding.`
 	clean.Flags().Bool("force", false, "delete the work even if nothing else holds it")
+	clean.Flags().Bool("orphans", false, "delete the start locks left on this peer without a Job")
 
 	screen := jobCmd(opts, "screen JOB", "Show what the terminal of the Job's agent shows now", cobra.ExactArgs(1),
 		func(cmd *cobra.Command, jobs Jobs, args []string) error {

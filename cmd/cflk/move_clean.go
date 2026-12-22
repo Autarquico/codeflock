@@ -86,6 +86,21 @@ func (l *localJobs) Clean(ctx context.Context, id string, force bool) (cli.JobVi
 	return view(out, ""), mapErr(err)
 }
 
+var _ cli.OrphanCleaner = (*fleet)(nil)
+
+// CleanOrphans sweeps this peer only, as Clean does.
+func (f *fleet) CleanOrphans(ctx context.Context) (int, error) { return f.local.CleanOrphans(ctx) }
+
+// CleanOrphans deletes the start locks left without a Job.
+func (l *localJobs) CleanOrphans(context.Context) (int, error) {
+	p, err := l.open()
+	if err != nil {
+		return 0, err
+	}
+	n, err := p.store.RemoveOrphanStarts()
+	return n, mapErr(err)
+}
+
 // cleanable says which states leave nothing running: a moved Job's agent is on
 // the destination, and the rest ended or were stopped.
 func cleanable(s job.State) bool {

@@ -41,7 +41,7 @@ type Reason string
 
 // Why a plan quota is unknown or unavailable; the text is shown to the user.
 const (
-	ReasonNoToken     Reason = "sin token"
+	ReasonNoToken     Reason = "sin login de Claude (claude /login)" //nolint:gosec // a message, not a credential
 	ReasonExpired     Reason = "login caducado"
 	ReasonDenied      Reason = "el login no da acceso a la cuota"
 	ReasonRateLimited Reason = "límite de peticiones del servicio"
@@ -51,12 +51,13 @@ const (
 	ReasonFormat      Reason = "formato desconocido"
 	ReasonNoWindows   Reason = "sin ventanas abiertas"
 	ReasonBadConfig   Reason = "configuración inválida"
+	ReasonBadRequest  Reason = "petición inválida"
 )
 
 var knownReasons = []Reason{
 	ReasonNoToken, ReasonExpired, ReasonDenied, ReasonRateLimited, ReasonStatus,
 	ReasonNetwork, ReasonTimeout, ReasonFormat, ReasonNoWindows,
-	ReasonBadConfig,
+	ReasonBadConfig, ReasonBadRequest,
 }
 
 // PlanResult is what a plan API said about a quota. Reason is empty when State
@@ -117,7 +118,7 @@ func (f *PlanFetcher) now() time.Time {
 func (f *PlanFetcher) Fetch(ctx context.Context, url string, headers http.Header) ([]byte, Reason) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 	if err != nil {
-		return nil, ReasonBadConfig
+		return nil, ReasonBadRequest
 	}
 	req.Header = headers.Clone()
 	if req.Header == nil {

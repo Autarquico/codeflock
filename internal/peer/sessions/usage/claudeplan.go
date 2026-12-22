@@ -54,10 +54,10 @@ func (c ClaudePlan) Quota(ctx context.Context) PlanResult {
 	}
 	cred, reason := c.credential(ctx)
 	if reason != "" {
-		return unknownPlan(reason)
+		return UnknownPlan(reason)
 	}
 	if cred.expiresAt != nil && !f.now().Before(*cred.expiresAt) {
-		return unknownPlan(ReasonExpired)
+		return UnknownPlan(ReasonExpired)
 	}
 	key := PlanKey(cred.origin, c.ConfigDir, cred.token)
 	if r, ok := f.Get(claudePlanHarness, key); ok {
@@ -71,7 +71,7 @@ func (c ClaudePlan) Quota(ctx context.Context) PlanResult {
 		"Authorization":  {"Bearer " + cred.token},
 		"Anthropic-Beta": {claudeBeta},
 	})
-	r := unknownPlan(reason)
+	r := UnknownPlan(reason)
 	if reason == "" {
 		r = mapClaudePlan(body, f.now())
 	}
@@ -79,7 +79,8 @@ func (c ClaudePlan) Quota(ctx context.Context) PlanResult {
 	return r
 }
 
-func unknownPlan(reason Reason) PlanResult {
+// UnknownPlan is a plan quota that is not known, and why.
+func UnknownPlan(reason Reason) PlanResult {
 	return PlanResult{State: PlanUnknown, Reason: reason}
 }
 
@@ -160,7 +161,7 @@ var claudeWindows = []claudeWindowSpec{{"five_hour", 300}, {"seven_day", 10080}}
 func mapClaudePlan(body []byte, now time.Time) PlanResult {
 	var doc map[string]json.RawMessage
 	if json.Unmarshal(body, &doc) != nil || doc == nil {
-		return unknownPlan(ReasonFormat)
+		return UnknownPlan(ReasonFormat)
 	}
 	var windows []Window
 	present := 0
@@ -175,15 +176,15 @@ func mapClaudePlan(body []byte, now time.Time) PlanResult {
 		}
 		w, ok := parseClaudeWindow(raw, spec.minutes)
 		if !ok {
-			return unknownPlan(ReasonFormat)
+			return UnknownPlan(ReasonFormat)
 		}
 		windows = append(windows, w)
 	}
 	switch {
 	case present == 0:
-		return unknownPlan(ReasonFormat)
+		return UnknownPlan(ReasonFormat)
 	case len(windows) == 0:
-		return unknownPlan(ReasonNoWindows)
+		return UnknownPlan(ReasonNoWindows)
 	}
 	return PlanResult{State: PlanOK, Windows: windows, ObservedAt: now}
 }
