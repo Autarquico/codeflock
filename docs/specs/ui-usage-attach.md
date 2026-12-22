@@ -6,7 +6,7 @@ status: active
 priority: P2
 size: M
 issue: 314
-prs: []
+prs: [315]
 related_issues: [314, 309]
 sub_issues: []
 depends_on: [claude-plan-quota]
