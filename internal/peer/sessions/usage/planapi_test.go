@@ -2,6 +2,7 @@ package usage
 
 import (
 	"context"
+	"crypto/x509"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -299,7 +300,11 @@ func TestPlanClientNeverSpeaksHTTP2(t *testing.T) {
 	s.StartTLS()
 	t.Cleanup(s.Close)
 	c := NewPlanClient()
-	c.Transport.(*http.Transport).TLSClientConfig = s.Client().Transport.(*http.Transport).TLSClientConfig.Clone() //nolint:forcetypeassert // set just above
+	// Only the CA of the test server is added: the rest of the TLS config, the
+	// protocols offered by ALPN included, is the client's own.
+	pool := x509.NewCertPool()
+	pool.AddCert(s.Certificate())
+	c.Transport.(*http.Transport).TLSClientConfig.RootCAs = pool //nolint:forcetypeassert // set by NewPlanClient
 	f := &PlanFetcher{Client: c}
 	if _, reason := f.Fetch(context.Background(), s.URL, nil); reason != "" {
 		t.Fatalf("reason %q", reason)

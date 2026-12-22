@@ -3,6 +3,7 @@ package usage
 import (
 	"context"
 	"crypto/sha256"
+	"crypto/tls"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -85,7 +86,7 @@ type PlanFetcher struct {
 	CacheDir string
 }
 
-// NewPlanFetcher is the production fetcher: default TLS, no redirect followed.
+// NewPlanFetcher is the production fetcher: system roots, HTTP/1.1 only by ALPN, no redirect followed.
 func NewPlanFetcher(cacheDir string) *PlanFetcher {
 	return &PlanFetcher{Client: NewPlanClient(), Now: time.Now, CacheDir: cacheDir}
 }
@@ -100,6 +101,13 @@ func NewPlanClient() *http.Client {
 	t.ForceAttemptHTTP2 = false
 	t.Protocols = new(http.Protocols)
 	t.Protocols.SetHTTP1(true)
+	// Clone configures HTTP/2 on the default transport first, so the inherited
+	// TLS config offers h2 by ALPN; a server that takes it answers in frames this
+	// transport cannot read.
+	if t.TLSClientConfig == nil {
+		t.TLSClientConfig = &tls.Config{MinVersion: tls.VersionTLS12}
+	}
+	t.TLSClientConfig.NextProtos = []string{"http/1.1"}
 	return &http.Client{
 		Transport:     t,
 		CheckRedirect: func(*http.Request, []*http.Request) error { return errRedirect },
